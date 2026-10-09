@@ -4,8 +4,9 @@
 .vs/
 *.user
 
-# GitHub 單檔上限 100MB。架構說明影片另傳，不進版本庫。
-docs/*.mp4
+# 討論筆記與架構影片留在本機，不進版本庫。
+docs/
+.cursorrules
 
 # 本機密鑰
 .env
