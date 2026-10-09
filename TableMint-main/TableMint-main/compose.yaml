@@ -1,0 +1,37 @@
+name: tablemint
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: tablemint
+      POSTGRES_USER: tablemint
+      POSTGRES_PASSWORD: tablemint
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tablemint -d tablemint"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - tablemint-postgres:/var/lib/postgresql/data
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=tablemint;Username=tablemint;Password=tablemint
+      Authgear__Enabled: "true"
+      Authgear__Endpoint: https://feel-xhjlt9.authgear.cloud
+      Authgear__ClientId: 55015bfb59d586f5
+      Database__ApplyMigrationsOnStartup: "true"
+      SeedData__Enabled: "false"
+    ports:
+      - "8080:8080"
+
+volumes:
+  tablemint-postgres:

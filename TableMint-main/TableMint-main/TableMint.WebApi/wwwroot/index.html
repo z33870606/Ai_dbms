@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="TableMint — 用簡單表單建立與管理動態資料。">
+  <title>TableMint 工作台</title>
+  <link rel="stylesheet" href="/styles.css?v=20260928-2">
+</head>
+<body class="auth-loading">
+  <section class="auth-gate" id="auth-gate" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <span class="brand-mark auth-brand">T</span>
+      <p class="eyebrow">TABLEMINT WORKSPACE</p>
+      <h1 id="auth-title">登入後開始整理資料</h1>
+      <p id="auth-message">正在確認登入狀態…</p>
+      <button class="primary-button large" id="login-button" type="button" hidden>登入或註冊</button>
+      <p class="auth-error" id="auth-error" role="alert" hidden></p>
+    </div>
+  </section>
+
+  <div class="app-shell" id="app-shell" aria-hidden="true">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="TableMint 首頁">
+        <span class="brand-mark">T</span>
+        <span>TableMint</span>
+      </a>
+
+      <div class="workspace-switcher" id="workspace-switcher" hidden>
+        <label for="workspace-select">目前工作區</label>
+        <div>
+          <select id="workspace-select" aria-label="切換工作區"></select>
+          <button class="icon-button" id="new-workspace-button" type="button" aria-label="建立工作區">＋</button>
+        </div>
+      </div>
+
+      <div class="sidebar-heading">
+        <span>我的 Tables</span>
+        <button class="icon-button" id="new-table-button" type="button" aria-label="建立 Table">＋</button>
+      </div>
+      <nav id="table-list" class="table-list" aria-label="Table 清單">
+        <div class="table-list-loading">正在載入…</div>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="status-dot"></span>
+        <span id="workspace-name">工作區</span>
+        <a href="/swagger" target="_blank" rel="noreferrer">API</a>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <button class="mobile-menu" id="mobile-menu" type="button" aria-label="開啟選單">☰</button>
+        <div>
+          <p class="eyebrow">資料工作台</p>
+          <h1 id="page-title">TABLEMINT</h1>
+        </div>
+        <div class="topbar-actions">
+          <div class="user-chip" id="user-chip" hidden>
+            <span class="user-avatar" id="user-avatar">U</span>
+            <span><b id="user-name">使用者</b><small id="user-role">尚未設定角色</small></span>
+          </div>
+          <button class="text-button logout-button" id="logout-button" type="button" hidden>登出</button>
+        </div>
+      </header>
+
+      <section id="app-content">
+      <section class="hero-card" id="welcome-panel">
+        <div>
+          <span class="hero-kicker">把資料結構變得簡單</span>
+          <h2>建立一張 Table，<br>開始整理你的資料。</h2>
+          <p>定義欄位、填寫資料，TableMint 會替你檢查格式並安全保存。</p>
+          <button class="primary-button large" id="hero-new-table" type="button">建立第一張 Table</button>
+        </div>
+        <div class="schema-preview" aria-hidden="true">
+          <div class="preview-head"><span></span><span></span><span></span></div>
+          <div class="preview-row strong"><i></i><b>專案名稱</b><em>文字</em></div>
+          <div class="preview-row"><i></i><b>狀態</b><em>單選</em></div>
+          <div class="preview-row"><i></i><b>截止日期</b><em>日期</em></div>
+        </div>
+      </section>
+
+      <section class="content-grid" id="overview-panel">
+        <article class="stat-card">
+          <span>Tables</span>
+          <strong id="table-count">—</strong>
+          <small>目前建立的資料集合</small>
+        </article>
+        <article class="stat-card accent table-list-card">
+          <div class="table-list-card-head">
+            <span>Table List</span>
+            <small id="overview-table-count">0 張</small>
+          </div>
+          <nav class="overview-table-list" id="overview-table-list" aria-label="首頁 Table 清單">
+            <small>正在載入…</small>
+          </nav>
+        </article>
+        <article class="guide-card">
+          <h3 class="guide-title">步驟</h3>
+          <span class="guide-number">01</span>
+          <div><b>建立 Table</b><p>替資料集合命名。</p></div>
+          <span class="guide-number">02</span>
+          <div><b>定義 Fields</b><p>設定欄位型態與規則。</p></div>
+          <span class="guide-number">03</span>
+          <div><b>新增 Records</b><p>用表單輸入實際資料。</p></div>
+        </article>
+      </section>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="modal workspace-modal" id="workspace-dialog">
+    <form method="dialog" id="workspace-form">
+      <div class="modal-head">
+        <div><p class="eyebrow">NEW WORKSPACE</p><h2>建立工作區</h2></div>
+        <button class="close-button" type="button" data-close-dialog="#workspace-dialog" aria-label="關閉">×</button>
+      </div>
+      <label class="form-field">
+        <span>工作區名稱 <b>*</b></span>
+        <input id="workspace-input" name="name" required maxlength="200" placeholder="例如：畢業專題組">
+      </label>
+      <div class="modal-actions">
+        <button class="text-button" type="button" data-close-dialog="#workspace-dialog">取消</button>
+        <button class="primary-button" id="save-workspace-button" type="button">建立工作區</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal" id="table-dialog">
+    <form method="dialog" id="table-form">
+      <div class="modal-head">
+        <div><p class="eyebrow">NEW TABLE</p><h2>建立新的 Table</h2></div>
+        <button class="close-button" type="button" data-close-dialog="#table-dialog" aria-label="關閉">×</button>
+      </div>
+      <label class="form-field">
+        <span>Table 名稱 <b>*</b></span>
+        <input id="table-name" name="name" required maxlength="200" placeholder="例如：客戶名單">
+      </label>
+      <div class="field-builder-head">
+        <div><strong>Fields</strong><small>設定這張 Table 要保存哪些資料</small></div>
+        <button class="secondary-button" id="add-field-button" type="button">＋ 新增欄位</button>
+      </div>
+      <div class="field-builder" id="field-builder"></div>
+      <div class="modal-actions">
+        <button class="text-button" type="button" data-close-dialog="#table-dialog">取消</button>
+        <button class="primary-button" id="save-table-button" type="button">建立 Table</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal record-modal" id="record-dialog">
+    <form method="dialog" id="record-form">
+      <div class="modal-head">
+        <div><p class="eyebrow" id="record-dialog-kicker">NEW RECORD</p><h2 id="record-dialog-title">新增資料</h2></div>
+        <button class="close-button" type="button" data-close-dialog="#record-dialog" aria-label="關閉">×</button>
+      </div>
+      <div class="record-fields" id="record-fields"></div>
+      <div class="modal-actions">
+        <button class="text-button" type="button" data-close-dialog="#record-dialog">取消</button>
+        <button class="primary-button" id="save-record-button" type="button">儲存資料</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal workspace-modal" id="field-dialog">
+    <form method="dialog" id="field-form">
+      <div class="modal-head">
+        <div><p class="eyebrow">NEW FIELD</p><h2>新增欄位</h2></div>
+        <button class="close-button" type="button" data-close-dialog="#field-dialog" aria-label="關閉">×</button>
+      </div>
+      <div class="record-fields">
+        <label class="form-field">
+          <span>顯示名稱 <b>*</b></span>
+          <input id="new-field-label" required maxlength="100" placeholder="例如：電子郵件">
+        </label>
+        <label class="form-field">
+          <span>Field Key <b>*</b></span>
+          <input id="new-field-key" required maxlength="100" pattern="[A-Za-z][A-Za-z0-9_]*" placeholder="例如：email">
+        </label>
+        <label class="form-field wide">
+          <span>欄位型態 <b>*</b></span>
+          <select id="new-field-type">
+            <option value="text">文字</option>
+            <option value="number">數字</option>
+            <option value="date">日期</option>
+            <option value="singleSelect">單選</option>
+          </select>
+        </label>
+        <label class="form-field wide" id="new-field-options-wrap" hidden>
+          <span>單選選項 <b>*</b></span>
+          <input id="new-field-options" placeholder="例如：待處理,進行中,已完成">
+          <small>請使用半形逗號分隔選項。</small>
+        </label>
+        <label class="required-check wide">
+          <input id="new-field-required" type="checkbox"> 設為必填欄位
+        </label>
+        <small class="field-dialog-note wide" id="field-required-note" hidden>這張 Table 已有資料。新欄位必須先設為非必填，避免既有資料缺少內容。</small>
+      </div>
+      <div class="modal-actions">
+        <button class="text-button" type="button" data-close-dialog="#field-dialog">取消</button>
+        <button class="primary-button" id="save-field-button" type="button">新增欄位</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="confirm-dialog" id="confirm-dialog">
+    <form method="dialog">
+      <span class="confirm-icon">!</span>
+      <h2 id="confirm-title">確定刪除？</h2>
+      <p id="confirm-message">刪除後將不會出現在一般查詢中。</p>
+      <div class="modal-actions compact">
+        <button class="text-button" value="cancel">取消</button>
+        <button class="danger-button" id="confirm-action" value="confirm">確認刪除</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="https://unpkg.com/@authgear/web@6.0.0/dist/authgear-web.iife.js"></script>
+  <script src="/app.js?v=20260928-3" defer></script>
+</body>
+</html>
