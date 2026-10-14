@@ -13,6 +13,8 @@ namespace TableMint.WebApi.Controllers;
 public sealed class WorkspacesController(IWorkspaceProvisioner workspaces)
     : ControllerBase
 {
+    private const int WorkspaceNameMaxLength = 200;
+
     [HttpGet]
     [ProducesResponseType<IReadOnlyList<WorkspaceView>>(StatusCodes.Status200OK)]
     public async Task<ActionResult<IReadOnlyList<WorkspaceView>>> List(
@@ -33,6 +35,14 @@ public sealed class WorkspacesController(IWorkspaceProvisioner workspaces)
             throw new RequestValidationException(
                 "workspace_name_required",
                 "Workspace name is required.");
+        }
+
+        // 須與 workspaces.Name 欄位長度一致。
+        if (request.Name.Trim().Length > WorkspaceNameMaxLength)
+        {
+            throw new RequestValidationException(
+                "workspace_name_too_long",
+                $"Workspace name must contain at most {WorkspaceNameMaxLength} characters.");
         }
 
         var workspace = await workspaces.CreateAsync(

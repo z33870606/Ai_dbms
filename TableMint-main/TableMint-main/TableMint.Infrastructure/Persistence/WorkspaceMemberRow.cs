@@ -8,5 +8,7 @@ internal sealed class WorkspaceMemberRow
 
     public required string Role { get; set; }
 
+    public string? DisplayName { get; set; }
+
     public DateTimeOffset JoinedAt { get; set; }
 }

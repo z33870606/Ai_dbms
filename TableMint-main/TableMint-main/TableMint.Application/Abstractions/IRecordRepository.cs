@@ -12,11 +12,6 @@ public interface IRecordRepository
         Guid recordId,
         CancellationToken cancellationToken);
 
-    Task<IReadOnlyList<Record>> ListAsync(
-        Guid tenantId,
-        Guid tableId,
-        CancellationToken cancellationToken);
-
     Task<RecordPage> QueryAsync(
         Guid tenantId,
         Guid tableId,

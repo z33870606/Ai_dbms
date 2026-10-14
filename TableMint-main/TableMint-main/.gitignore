@@ -2,3 +2,8 @@
 **/obj/
 .DS_Store
 .tools/
+tablemint-web/node_modules/
+tablemint-web/dist/
+.debug-wwwroot/
+# Vite 建置結果。Docker 映像與 compose.ui.yaml 會自行產生。
+TableMint.WebApi/wwwroot/

@@ -141,6 +141,25 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             storedField.IsActive = field.IsActive;
         }
 
+        var liveFieldIds = table.Fields.Select(field => field.Id).ToHashSet();
+        foreach (var removed in storedFields.Where(row => !liveFieldIds.Contains(row.Id)))
+        {
+            // 與欄位列放在同一筆交易：資料裡若還留著這個鍵，一併拿掉，避免定義已刪、JSON 仍在。
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                UPDATE records
+                SET "Data" = "Data" - {removed.FieldKey},
+                    "Version" = "Version" + 1,
+                    "UpdatedAt" = {table.UpdatedAt},
+                    "SchemaVersion" = {table.SchemaVersion}
+                WHERE "TenantId" = {table.TenantId}
+                  AND "TableId" = {table.Id}
+                  AND jsonb_exists("Data", {removed.FieldKey})
+                """,
+                cancellationToken);
+            dbContext.Fields.Remove(removed);
+        }
+
         await dbContext.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -176,6 +195,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             SelectOptions = JsonSerializer.SerializeToElement(field.SelectOptions),
             Position = field.Position,
             IsActive = field.IsActive,
+            LinkedTableId = field.LinkedTableId,
         };
 
     private static FieldDefinition ToDomain(FieldRow field) =>
@@ -214,6 +234,15 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                 field.Label,
                 field.Required,
                 field.SelectOptions.Deserialize<SelectOption[]>() ?? [],
+                field.Position,
+                field.IsActive),
+            FieldType.Link => FieldDefinition.CreateLink(
+                field.Id,
+                field.FieldKey,
+                field.Label,
+                field.Required,
+                field.LinkedTableId ?? throw new InvalidOperationException(
+                    $"Link field {field.Id} has no linked table."),
                 field.Position,
                 field.IsActive),
             _ => throw new InvalidOperationException(

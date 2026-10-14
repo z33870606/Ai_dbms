@@ -9,11 +9,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     internal DbSet<WorkspaceMemberRow> WorkspaceMembers => Set<WorkspaceMemberRow>();
 
+    internal DbSet<WorkspaceInvitationRow> WorkspaceInvitations => Set<WorkspaceInvitationRow>();
+
     internal DbSet<TableRow> Tables => Set<TableRow>();
 
     internal DbSet<FieldRow> Fields => Set<FieldRow>();
 
     internal DbSet<RecordRow> Records => Set<RecordRow>();
+
+    internal DbSet<FieldPresetRow> FieldPresets => Set<FieldPresetRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -32,10 +36,27 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.HasKey(member => new { member.WorkspaceId, member.UserId });
             builder.Property(member => member.UserId).HasMaxLength(200);
             builder.Property(member => member.Role).HasMaxLength(20);
+            builder.Property(member => member.DisplayName).HasMaxLength(200);
             builder.HasIndex(member => member.UserId);
             builder.HasOne<WorkspaceRow>()
                 .WithMany()
                 .HasForeignKey(member => member.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<WorkspaceInvitationRow>(builder =>
+        {
+            builder.ToTable("workspace_invitations");
+            builder.HasKey(invitation => invitation.Id);
+            builder.Property(invitation => invitation.Role).HasMaxLength(20);
+            builder.Property(invitation => invitation.TokenHash).HasMaxLength(64);
+            builder.Property(invitation => invitation.CreatedByUserId).HasMaxLength(200);
+            builder.Property(invitation => invitation.AcceptedByUserId).HasMaxLength(200);
+            builder.HasIndex(invitation => invitation.TokenHash).IsUnique();
+            builder.HasIndex(invitation => invitation.WorkspaceId);
+            builder.HasOne<WorkspaceRow>()
+                .WithMany()
+                .HasForeignKey(invitation => invitation.WorkspaceId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -64,6 +85,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 record.TableId,
                 record.Id,
             });
+            // JsonContains 等值篩選走 @>，GIN 讓單張表資料變多時不必掃全部 jsonb。
+            builder.HasIndex(record => record.Data)
+                .HasMethod("gin")
+                .HasDatabaseName("IX_records_Data");
             builder.HasOne<TableRow>()
                 .WithMany()
                 .HasForeignKey(record => record.TableId)
@@ -83,6 +108,24 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 .WithMany()
                 .HasForeignKey(field => field.TableId)
                 .OnDelete(DeleteBehavior.Restrict);
+            builder.HasOne<TableRow>()
+                .WithMany()
+                .HasForeignKey(field => field.LinkedTableId)
+                .OnDelete(DeleteBehavior.Restrict);
+            builder.HasIndex(field => field.LinkedTableId);
+        });
+
+        modelBuilder.Entity<FieldPresetRow>(builder =>
+        {
+            builder.ToTable("field_presets");
+            builder.HasKey(preset => preset.Id);
+            builder.Property(preset => preset.Label).HasMaxLength(200);
+            builder.Property(preset => preset.Options).HasColumnType("jsonb");
+            builder.HasIndex(preset => new { preset.WorkspaceId, preset.CreatedAt });
+            builder.HasOne<WorkspaceRow>()
+                .WithMany()
+                .HasForeignKey(preset => preset.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

@@ -8,6 +8,11 @@ namespace TableMint.Application.Tables;
 
 public sealed class TableManagement
 {
+    // 須與 AppDbContext 的 HasMaxLength 一致，超過時資料庫會拒絕寫入。
+    public const int TableNameMaxLength = 200;
+    public const int FieldKeyMaxLength = 100;
+    public const int FieldLabelMaxLength = 200;
+
     private readonly ITableRepository tables;
     private readonly IRecordRepository? records;
     private readonly ITenantContext tenantContext;
@@ -36,12 +41,7 @@ public sealed class TableManagement
         CreateTableRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
-        {
-            throw new RequestValidationException(
-                "table_name_required",
-                "Table name is required.");
-        }
+        ValidateTableName(request.Name);
 
         var table = Table.Create(
             Guid.NewGuid(),
@@ -52,6 +52,7 @@ public sealed class TableManagement
         foreach (var fieldRequest in request.Fields ?? [])
         {
             ValidateAddFieldRequest(fieldRequest);
+            await EnsureLinkTargetExistsAsync(fieldRequest, owningTableId: null, cancellationToken);
 
             if (table.Fields.Any(field => field.FieldKey == fieldRequest.FieldKey))
             {
@@ -97,12 +98,7 @@ public sealed class TableManagement
         UpdateTableRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(request.Name))
-        {
-            throw new RequestValidationException(
-                "table_name_required",
-                "Table name is required.");
-        }
+        ValidateTableName(request.Name);
 
         var table = await GetTableOrThrowAsync(tableId, cancellationToken);
         EnsureCurrentVersion(table, request.ExpectedVersion);
@@ -120,6 +116,21 @@ public sealed class TableManagement
     {
         var table = await GetTableOrThrowAsync(tableId, cancellationToken);
         EnsureCurrentVersion(table, expectedVersion);
+
+        // 其他 Table 的 Link 欄位（含停用）仍指向這張表時拒絕刪除，避免連結懸空。
+        var referencingTables = (await tables.ListAsync(tenantContext.TenantId, cancellationToken))
+            .Where(candidate =>
+                candidate.Id != tableId &&
+                candidate.Fields.Any(field =>
+                    field.Type is FieldType.Link && field.LinkedTableId == tableId))
+            .Select(candidate => candidate.Name)
+            .ToArray();
+        if (referencingTables.Length > 0)
+        {
+            throw new ConflictException(
+                "table_referenced",
+                $"The table is linked from {string.Join(", ", referencingTables)}.");
+        }
 
         table.Delete(clock.UtcNow);
         await tables.UpdateAsync(table, cancellationToken);
@@ -163,74 +174,147 @@ public sealed class TableManagement
         }
 
         var field = CreateFieldDefinition(request, table.Fields.Count);
+        await EnsureLinkTargetExistsAsync(request, owningTableId: tableId, cancellationToken);
 
-        IReadOnlyList<Record> existingRecords = records is null
-            ? []
-            : await records.ListAsync(
+        var hasRecords = records is not null &&
+            (await records.QueryAsync(
                 tenantContext.TenantId,
                 tableId,
-                cancellationToken);
-        if (existingRecords.Count > 0 && request.Required && request.DefaultValue is null)
+                new RecordQuery(Page: 1, PageSize: 1),
+                cancellationToken)).TotalCount > 0;
+        if (hasRecords && request.Required && request.DefaultValue is null)
         {
             throw new RequestValidationException(
                 "default_value_required",
                 "A default value is required when adding a required field to existing records.");
         }
 
-        var recordsToBackfill = new List<(Record Record, JsonElement Data)>();
         if (request.DefaultValue is not null)
         {
             var proposedSchema = new TableSchema(
                 table.SchemaVersion + 1,
                 [.. table.Fields, field]);
             var dynamicValidator = new DynamicValidator();
-
-            if (existingRecords.Count == 0)
+            var sample = AddValue(
+                JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement>()),
+                field.FieldKey,
+                request.DefaultValue.Value);
+            if (!dynamicValidator.Validate(
+                    new TableSchema(proposedSchema.Version, [field]),
+                    sample).IsValid)
             {
-                var sample = AddValue(
-                    JsonSerializer.SerializeToElement(new Dictionary<string, JsonElement>()),
-                    field.FieldKey,
-                    request.DefaultValue.Value);
-                if (!dynamicValidator.Validate(
-                        new TableSchema(proposedSchema.Version, [field]),
-                        sample).IsValid)
+                throw new RequestValidationException(
+                    "invalid_default_value",
+                    "Default value does not satisfy the field rules.");
+            }
+
+            if (field.Type is FieldType.Link)
+            {
+                var recordRepository = records ?? throw new InvalidOperationException(
+                    "Record repository is required for link default values.");
+                var missing = await LinkTargetValidator.FindMissingTargetsAsync(
+                    recordRepository,
+                    tenantContext.TenantId,
+                    [field],
+                    sample,
+                    existingData: null,
+                    cancellationToken);
+                if (missing.Count > 0)
                 {
                     throw new RequestValidationException(
                         "invalid_default_value",
-                        "Default value does not satisfy the field rules.");
+                        "Default value must reference an existing record.");
                 }
             }
 
-            foreach (var record in existingRecords)
+            // 第一輪只驗證，全部通過才改 Schema，避免回填到一半才發現衝突。
+            if (hasRecords)
             {
-                var data = AddValue(
-                    record.Data,
-                    field.FieldKey,
-                    request.DefaultValue.Value);
-                if (!dynamicValidator.Validate(
-                        proposedSchema,
-                        data,
-                        record.Data).IsValid)
+                await foreach (var record in EnumerateRecordsAsync(tableId, cancellationToken))
                 {
-                    throw new RequestValidationException(
-                        "invalid_default_value",
-                        "Default value does not satisfy the table schema.");
+                    var data = AddValue(record.Data, field.FieldKey, request.DefaultValue.Value);
+                    if (!dynamicValidator.Validate(proposedSchema, data, record.Data).IsValid)
+                    {
+                        throw new RequestValidationException(
+                            "invalid_default_value",
+                            "Default value does not satisfy the table schema.");
+                    }
                 }
-
-                recordsToBackfill.Add((record, data));
             }
         }
 
         table.AddField(field, clock.UtcNow);
         await tables.UpdateAsync(table, cancellationToken);
 
-        foreach (var (record, data) in recordsToBackfill)
+        if (request.DefaultValue is not null && hasRecords)
         {
-            record.Update(data, table.SchemaVersion, clock.UtcNow);
-            await records!.UpdateAsync(record, cancellationToken);
+            await foreach (var record in EnumerateRecordsAsync(tableId, cancellationToken))
+            {
+                var data = AddValue(record.Data, field.FieldKey, request.DefaultValue.Value);
+                record.Update(data, table.SchemaVersion, clock.UtcNow);
+                await records!.UpdateAsync(record, cancellationToken);
+            }
         }
 
         return ToView(table);
+    }
+
+    /// <summary>每批讀取的 Record 數，避免 Schema 檢查一次把整張表的 jsonb 載入記憶體。</summary>
+    public const int ScanBatchSize = 500;
+
+    /// <summary>
+    /// 依建立時間與 Id 遞增分批讀取。回填只改 data／updatedAt，不影響排序，
+    /// 所以邊讀邊寫不會跳過或重複 Record。
+    /// </summary>
+    private async IAsyncEnumerable<Record> EnumerateRecordsAsync(
+        Guid tableId,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var recordRepository = records ?? throw new InvalidOperationException(
+            "Record repository is required to scan records.");
+        for (var page = 1; ; page++)
+        {
+            var batch = await recordRepository.QueryAsync(
+                tenantContext.TenantId,
+                tableId,
+                new RecordQuery(
+                    page,
+                    ScanBatchSize,
+                    RecordSortBy.CreatedAt,
+                    SortDirection.Ascending),
+                cancellationToken);
+            foreach (var record in batch.Items)
+            {
+                yield return record;
+            }
+
+            if (batch.Items.Count < ScanBatchSize)
+            {
+                yield break;
+            }
+        }
+    }
+
+    private async Task EnsureLinkTargetExistsAsync(
+        AddFieldRequest request,
+        Guid? owningTableId,
+        CancellationToken cancellationToken)
+    {
+        if (request.Type is not FieldType.Link || request.LinkedTableId == owningTableId)
+        {
+            return;
+        }
+
+        var target = await tables.GetAsync(
+            tenantContext.TenantId,
+            request.LinkedTableId!.Value,
+            cancellationToken);
+        if (target is null || target.DeletedAt is not null)
+        {
+            throw new RequestValidationException(
+                "invalid_link_target",
+                "Linked table was not found in this workspace.");
+        }
     }
 
     private static FieldDefinition CreateFieldDefinition(
@@ -271,10 +355,76 @@ public sealed class TableManagement
                 request.Required,
                 request.SelectOptions,
                 position),
+            FieldType.Link => FieldDefinition.CreateLink(
+                fieldId,
+                request.FieldKey,
+                request.Label,
+                request.Required,
+                request.LinkedTableId!.Value,
+                position),
             _ => throw new RequestValidationException(
                 "unsupported_field_type",
                 "The field type is not supported."),
         };
+    }
+
+    private static void ValidateTableName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new RequestValidationException(
+                "table_name_required",
+                "Table name is required.");
+        }
+
+        if (name.Length > TableNameMaxLength)
+        {
+            throw new RequestValidationException(
+                "table_name_too_long",
+                $"Table name must contain at most {TableNameMaxLength} characters.");
+        }
+    }
+
+    private static void ValidateFieldLabelLength(string label)
+    {
+        if (label.Length > FieldLabelMaxLength)
+        {
+            throw new RequestValidationException(
+                "field_label_too_long",
+                $"Field label must contain at most {FieldLabelMaxLength} characters.");
+        }
+    }
+
+    /// <summary>
+    /// Field Key 會成為 Record JSON 的屬性名稱，且建立後不可修改，
+    /// 因此限定為英文字母開頭、其後為英數或底線。
+    /// 工作台由前端產生符合這個規則的代號，API 仍接收 fieldKey。
+    /// </summary>
+    private static bool IsValidFieldKey(string fieldKey) =>
+        char.IsAsciiLetter(fieldKey[0]) &&
+        fieldKey.All(character => char.IsAsciiLetterOrDigit(character) || character == '_');
+
+    private static void ValidateTextLengthRules(int? minLength, int? maxLength)
+    {
+        if (minLength is < 0 || maxLength is < 0 ||
+            minLength is not null && maxLength is not null && minLength > maxLength)
+        {
+            throw new RequestValidationException(
+                "invalid_field_rules",
+                "Text length rules must be non-negative and minimum cannot exceed maximum.");
+        }
+    }
+
+    /// <summary>只檢查本次請求帶入的值，避免既有欄位的舊規則阻擋無關的修改。</summary>
+    private static void ValidateRequestedTextLengthLimit(int? minLength, int? maxLength)
+    {
+        if (minLength > DynamicValidator.TextMaxLengthLimit ||
+            maxLength > DynamicValidator.TextMaxLengthLimit)
+        {
+            throw new RequestValidationException(
+                "invalid_field_rules",
+                $"Text length rules cannot exceed {DynamicValidator.TextMaxLengthLimit} characters.");
+        }
     }
 
     private static void ValidateAddFieldRequest(AddFieldRequest request)
@@ -286,6 +436,20 @@ public sealed class TableManagement
                 "Field key is required.");
         }
 
+        if (request.FieldKey.Length > FieldKeyMaxLength)
+        {
+            throw new RequestValidationException(
+                "field_key_too_long",
+                $"Field key must contain at most {FieldKeyMaxLength} characters.");
+        }
+
+        if (!IsValidFieldKey(request.FieldKey))
+        {
+            throw new RequestValidationException(
+                "invalid_field_key",
+                "Field key must start with a letter and contain only letters, digits or underscores.");
+        }
+
         if (string.IsNullOrWhiteSpace(request.Label))
         {
             throw new RequestValidationException(
@@ -293,14 +457,26 @@ public sealed class TableManagement
                 "Field label is required.");
         }
 
-        if (request.Type is FieldType.Text &&
-            (request.MinLength is < 0 || request.MaxLength is < 0 ||
-             request.MinLength is not null && request.MaxLength is not null &&
-             request.MinLength > request.MaxLength))
+        ValidateFieldLabelLength(request.Label);
+
+        if (request.Type is FieldType.Text)
+        {
+            ValidateTextLengthRules(request.MinLength, request.MaxLength);
+            ValidateRequestedTextLengthLimit(request.MinLength, request.MaxLength);
+        }
+
+        if (request.Type is FieldType.Link && request.LinkedTableId is null)
+        {
+            throw new RequestValidationException(
+                "link_target_required",
+                "Link fields must specify the linked table.");
+        }
+
+        if (request.Type is not FieldType.Link && request.LinkedTableId is not null)
         {
             throw new RequestValidationException(
                 "invalid_field_rules",
-                "Text length rules must be non-negative and minimum cannot exceed maximum.");
+                "Only link fields can specify a linked table.");
         }
 
         if (request.Type is FieldType.Number &&
@@ -339,6 +515,17 @@ public sealed class TableManagement
         return JsonSerializer.SerializeToElement(values);
     }
 
+    private static JsonElement RemoveValue(JsonElement data, string fieldKey)
+    {
+        var values = data.EnumerateObject()
+            .Where(property => !string.Equals(property.Name, fieldKey, StringComparison.Ordinal))
+            .ToDictionary(
+                property => property.Name,
+                property => property.Value.Clone(),
+                StringComparer.Ordinal);
+        return JsonSerializer.SerializeToElement(values);
+    }
+
     public async Task<TableView> UpdateFieldAsync(
         Guid tableId,
         Guid fieldId,
@@ -350,6 +537,11 @@ public sealed class TableManagement
             throw new RequestValidationException(
                 "field_label_required",
                 "Field label is required.");
+        }
+
+        if (request.Label is not null)
+        {
+            ValidateFieldLabelLength(request.Label);
         }
 
         var hasRuleChanges = request.MinLength is not null ||
@@ -378,22 +570,23 @@ public sealed class TableManagement
         ValidateRuleRequest(field, request);
         if (hasRuleChanges)
         {
-            var recordRepository = records ?? throw new InvalidOperationException(
+            _ = records ?? throw new InvalidOperationException(
                 "Record repository is required for schema rule changes.");
             var proposedField = CreateProposedField(field, request);
-            var proposedFields = table.Fields
-                .Select(candidate => candidate.Id == fieldId ? proposedField : candidate)
-                .ToArray();
-            var existingRecords = await recordRepository.ListAsync(
-                tenantContext.TenantId,
-                tableId,
-                cancellationToken);
+            var proposedSchema = new TableSchema(
+                table.SchemaVersion + 1,
+                table.Fields
+                    .Select(candidate => candidate.Id == fieldId ? proposedField : candidate)
+                    .ToArray());
             var validator = new DynamicValidator();
-            var affectedCount = existingRecords.Count(record =>
-                !validator.Validate(
-                    new TableSchema(table.SchemaVersion + 1, proposedFields),
-                    record.Data,
-                    record.Data).IsValid);
+            var affectedCount = 0;
+            await foreach (var record in EnumerateRecordsAsync(tableId, cancellationToken))
+            {
+                if (!validator.Validate(proposedSchema, record.Data, record.Data).IsValid)
+                {
+                    affectedCount++;
+                }
+            }
 
             if (affectedCount > 0)
             {
@@ -437,15 +630,10 @@ public sealed class TableManagement
 
         if (field.Type is FieldType.Text)
         {
-            var minLength = request.MinLength ?? field.MinLength;
-            var maxLength = request.MaxLength ?? field.MaxLength;
-            if (minLength is < 0 || maxLength is < 0 ||
-                minLength is not null && maxLength is not null && minLength > maxLength)
-            {
-                throw new RequestValidationException(
-                    "invalid_field_rules",
-                    "Text length rules must be non-negative and minimum cannot exceed maximum.");
-            }
+            ValidateTextLengthRules(
+                request.MinLength ?? field.MinLength,
+                request.MaxLength ?? field.MaxLength);
+            ValidateRequestedTextLengthLimit(request.MinLength, request.MaxLength);
         }
 
         if ((request.Min is not null || request.Max is not null) &&
@@ -540,6 +728,14 @@ public sealed class TableManagement
                 request.Options ?? field.SelectOptions,
                 field.Position,
                 request.IsActive ?? field.IsActive),
+            FieldType.Link => FieldDefinition.CreateLink(
+                field.Id,
+                field.FieldKey,
+                request.Label ?? field.Label,
+                request.Required ?? field.Required,
+                field.LinkedTableId!.Value,
+                field.Position,
+                request.IsActive ?? field.IsActive),
             _ => field,
         };
 
@@ -562,6 +758,52 @@ public sealed class TableManagement
         }
 
         table.ReorderFields(request.FieldIds, clock.UtcNow);
+        await tables.UpdateAsync(table, cancellationToken);
+        return ToView(table);
+    }
+
+    public async Task<TableView> DeleteFieldAsync(
+        Guid tableId,
+        Guid fieldId,
+        int expectedVersion,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await GetTableOrThrowAsync(tableId, cancellationToken);
+        EnsureCurrentVersion(table, expectedVersion);
+        var field = table.Fields.SingleOrDefault(candidate => candidate.Id == fieldId);
+        if (field is null)
+        {
+            throw new NotFoundException(
+                "field_not_found",
+                "Field was not found.");
+        }
+
+        var fieldKey = field.FieldKey;
+        // 先從每筆資料拿掉這個鍵，再刪欄位定義。若順序相反，驗證器會把留下的舊鍵當成 unknown_field。
+        if (records is not null)
+        {
+            await foreach (var record in EnumerateRecordsAsync(tableId, cancellationToken))
+            {
+                if (!record.Data.TryGetProperty(fieldKey, out _))
+                {
+                    continue;
+                }
+
+                record.Update(
+                    RemoveValue(record.Data, fieldKey),
+                    table.SchemaVersion + 1,
+                    clock.UtcNow);
+                await records.UpdateAsync(record, cancellationToken);
+            }
+        }
+
+        if (!table.RemoveField(fieldId, clock.UtcNow))
+        {
+            throw new NotFoundException(
+                "field_not_found",
+                "Field was not found.");
+        }
+
         await tables.UpdateAsync(table, cancellationToken);
         return ToView(table);
     }
@@ -620,6 +862,7 @@ public sealed class TableManagement
                     field.NumberMode,
                     field.NumberMin,
                     field.NumberMax,
-                    field.SelectOptions))
+                    field.SelectOptions,
+                    field.LinkedTableId))
                 .ToArray());
 }

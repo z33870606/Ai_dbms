@@ -18,7 +18,8 @@ public sealed class AddFieldRequest
         decimal? numberMin,
         decimal? numberMax,
         IReadOnlyList<SelectOption> selectOptions,
-        JsonElement? defaultValue)
+        JsonElement? defaultValue,
+        Guid? linkedTableId = null)
     {
         FieldKey = fieldKey;
         Label = label;
@@ -33,6 +34,7 @@ public sealed class AddFieldRequest
         NumberMax = numberMax;
         SelectOptions = selectOptions;
         DefaultValue = defaultValue?.Clone();
+        LinkedTableId = linkedTableId;
     }
 
     public string FieldKey { get; }
@@ -60,6 +62,8 @@ public sealed class AddFieldRequest
     public IReadOnlyList<SelectOption> SelectOptions { get; }
 
     public JsonElement? DefaultValue { get; }
+
+    public Guid? LinkedTableId { get; }
 
     public static AddFieldRequest Text(
         string fieldKey,
@@ -151,4 +155,27 @@ public sealed class AddFieldRequest
             numberMax: null,
             selectOptions: options,
             defaultValue);
+
+    public static AddFieldRequest Link(
+        string fieldKey,
+        string label,
+        bool required,
+        int expectedVersion,
+        Guid? linkedTableId,
+        JsonElement? defaultValue = null) =>
+        new(
+            fieldKey,
+            label,
+            FieldType.Link,
+            required,
+            expectedVersion,
+            minLength: null,
+            maxLength: null,
+            textFormat: global::TableMint.Domain.Tables.TextFormat.Plain,
+            numberMode: null,
+            numberMin: null,
+            numberMax: null,
+            selectOptions: [],
+            defaultValue,
+            linkedTableId);
 }

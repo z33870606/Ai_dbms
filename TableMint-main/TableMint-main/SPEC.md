@@ -1,12 +1,15 @@
-                                                          # TableMint MVP 規格整理
+# TableMint MVP 規格
 
-更新日期：2026-09-17
+決策日期：2026-09-17
+
+這是當時確認的 MVP 決策與驗收情境（Q1–Q43）。之後做完的能力、以及還沒做的項目，以 [PROGRESS.md](PROGRESS.md) 為準。領域用語以 [GLOSSARY.md](GLOSSARY.md) 為準。
+
+當時列為非目標、後來已經做完的有：Authgear 登入與 Workspace 角色、Vue 工作台、Table 之間的 Link 欄位。第 12 節仍保留當初的範圍，用來對照原始決策，不要把它讀成現況。
 
 ## 文件狀態
 
 - Q1–Q43：已確認
 - 測試 seams：DynamicValidator、Application use cases、Persistence、HTTP API
-- 專案已開始以 TDD 實作
 
 ## 1. 專案定位
 

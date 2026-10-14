@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using TableMint.Application.Abstractions;
+using TableMint.Application.Imports;
+using TableMint.Application.Presets;
 using TableMint.Application.Records;
 using TableMint.Application.Tables;
 using TableMint.Application.Validation;
@@ -15,10 +17,18 @@ var builder = WebApplication.CreateBuilder(args);
 var authgearEnabled = builder.Configuration.GetValue("Authgear:Enabled", true);
 var authgearEndpoint = builder.Configuration["Authgear:Endpoint"]?.TrimEnd('/');
 var authgearClientId = builder.Configuration["Authgear:ClientId"];
+var authgearAudience = builder.Configuration["Authgear:Audience"];
 
 if (authgearEnabled && string.IsNullOrWhiteSpace(authgearEndpoint))
 {
     throw new InvalidOperationException("Authgear:Endpoint is required when authentication is enabled.");
+}
+
+// 關閉登入時所有請求共用同一個 Tenant 且不檢查角色，只能用於本機開發與測試。
+if (!authgearEnabled && builder.Environment.IsProduction())
+{
+    throw new InvalidOperationException(
+        "Authgear:Enabled=false is not allowed in the Production environment.");
 }
 
 // Add services to the container.
@@ -39,7 +49,9 @@ builder.Services
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = authgearEndpoint,
-            ValidateAudience = false,
+            // 設定 Authgear:Audience 後才驗證 aud；未設定時維持原本行為，避免既有部署突然全部 401。
+            ValidateAudience = !string.IsNullOrWhiteSpace(authgearAudience),
+            ValidAudience = authgearAudience,
             ValidateLifetime = true,
             ValidateIssuerSigningKey = true,
             NameClaimType = "email",
@@ -59,8 +71,12 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddScoped<ITableRepository, PostgresTableRepository>();
 builder.Services.AddScoped<IRecordRepository, PostgresRecordRepository>();
 builder.Services.AddScoped<IWorkspaceProvisioner, PostgresWorkspaceProvisioner>();
+builder.Services.AddScoped<IWorkspaceMembership, PostgresWorkspaceMembership>();
 builder.Services.AddScoped<TableManagement>();
 builder.Services.AddScoped<RecordManagement>();
+builder.Services.AddScoped<TableImport>();
+builder.Services.AddScoped<FieldPresetManagement>();
+builder.Services.AddScoped<IFieldPresetRepository, PostgresFieldPresetRepository>();
 builder.Services.AddSingleton<DynamicValidator>();
 builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.AddScoped<CurrentWorkspaceContext>();
@@ -79,6 +95,23 @@ builder.Services.AddScoped<DemoDataSeeder>();
 
 var app = builder.Build();
 
+if (!authgearEnabled)
+{
+    // 關閉登入時所有寫入共用 DefaultTenantId，必須先有對應的 Workspace 列，否則 tables 外鍵會失敗。
+    await using var localScope = app.Services.CreateAsyncScope();
+    var dbContext = localScope.ServiceProvider.GetRequiredService<AppDbContext>();
+    if (await dbContext.Database.CanConnectAsync())
+    {
+        var tenantId = localScope.ServiceProvider.GetRequiredService<ITenantContext>().TenantId;
+        await dbContext.Database.ExecuteSqlInterpolatedAsync(
+            $"""
+            INSERT INTO workspaces ("Id", "Name", "CreatedAt")
+            VALUES ({tenantId}, {"本機工作區"}, {DateTimeOffset.UtcNow})
+            ON CONFLICT ("Id") DO NOTHING;
+            """);
+    }
+}
+
 if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
 {
     await using var scope = app.Services.CreateAsyncScope();
@@ -95,8 +128,18 @@ if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
 
 app.UseExceptionHandler();
 
-app.UseDefaultFiles();
-app.UseStaticFiles();
+// 只有 compose.ui.yaml 會設定 Vite:DevServer。沒設定時仍提供 wwwroot 裡編譯好的畫面。
+var viteDevServer = app.Configuration["Vite:DevServer"];
+if (!string.IsNullOrWhiteSpace(viteDevServer))
+{
+    app.UseWebSockets();
+    app.UseMiddleware<ViteDevServerProxy>(viteDevServer);
+}
+else
+{
+    app.UseDefaultFiles();
+    app.UseStaticFiles();
+}
 
 app.MapOpenApi();
 app.MapGet("/health", () => Results.Text("healthy"));
@@ -166,25 +209,40 @@ app.MapGet("/api/auth/config", () => Results.Ok(new
     endpoint = authgearEndpoint,
     clientId = authgearClientId,
 })).AllowAnonymous();
-app.MapGet("/api/auth/me", (ClaimsPrincipal user, CurrentWorkspaceContext workspace) => Results.Ok(new
+app.MapGet("/api/auth/me", async (
+    ClaimsPrincipal user,
+    CurrentWorkspaceContext workspace,
+    IWorkspaceMembership membership,
+    CancellationToken cancellationToken) =>
 {
-    id = user.FindFirstValue("sub"),
-    email = user.FindFirstValue("email"),
-    name = user.FindFirstValue("name"),
-    authgearRoles = user.FindAll(AuthorizationPolicies.RoleClaimType)
-        .Select(claim => claim.Value)
-        .Distinct()
-        .ToArray(),
-    roles = new[] { workspace.Access.Role },
-    workspace = new
+    var userId = user.FindFirstValue("sub");
+    var members = await membership.ListMembersAsync(workspace.Access.WorkspaceId, cancellationToken);
+    var self = members.FirstOrDefault(member => member.UserId == userId);
+    return Results.Ok(new
     {
-        id = workspace.Access.WorkspaceId,
-        name = workspace.Access.WorkspaceName,
-        role = workspace.Access.Role,
-    },
-})).RequireAuthorization();
+        id = userId,
+        email = user.FindFirstValue("email"),
+        name = user.FindFirstValue("name"),
+        displayName = self?.DisplayName,
+        authgearRoles = user.FindAll(AuthorizationPolicies.RoleClaimType)
+            .Select(claim => claim.Value)
+            .Distinct()
+            .ToArray(),
+        roles = new[] { workspace.Access.Role },
+        workspace = new
+        {
+            id = workspace.Access.WorkspaceId,
+            name = workspace.Access.WorkspaceName,
+            role = workspace.Access.Role,
+        },
+    });
+}).RequireAuthorization();
 
 app.MapControllers();
+if (string.IsNullOrWhiteSpace(viteDevServer))
+{
+    app.MapFallbackToFile("index.html");
+}
 
 void AddRolePolicy(
     Microsoft.AspNetCore.Authorization.AuthorizationOptions options,

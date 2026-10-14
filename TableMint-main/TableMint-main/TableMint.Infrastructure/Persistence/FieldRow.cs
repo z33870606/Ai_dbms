@@ -34,4 +34,6 @@ internal sealed class FieldRow
     public int Position { get; set; }
 
     public bool IsActive { get; set; }
+
+    public Guid? LinkedTableId { get; set; }
 }

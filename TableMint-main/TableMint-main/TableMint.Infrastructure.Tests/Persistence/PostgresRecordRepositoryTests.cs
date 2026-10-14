@@ -167,6 +167,170 @@ public sealed class PostgresRecordRepositoryTests
     }
 
     [Fact]
+    public async Task Text_search_is_case_insensitive_and_treats_wildcards_literally()
+    {
+        var tenantId = Guid.NewGuid();
+        var table = Table.Create(Guid.NewGuid(), tenantId, "搜尋測試", DateTimeOffset.UtcNow);
+        DomainRecord NewRecord(string name)
+        {
+            using var data = JsonDocument.Parse(JsonSerializer.Serialize(new { name }));
+            return DomainRecord.Create(
+                Guid.NewGuid(), tenantId, table.Id, data.RootElement, 1, DateTimeOffset.UtcNow);
+        }
+
+        var mixedCase = NewRecord("TableMint Pro");
+        var percent = NewRecord("100% 完成");
+        var plain = NewRecord("1000 完成");
+        var underscore = NewRecord("a_b");
+        var letter = NewRecord("axb");
+
+        await using (var writeContext = CreateContext())
+        {
+            await writeContext.Database.MigrateAsync();
+            await EnsureWorkspaceAsync(writeContext, tenantId);
+            var repository = new PostgresRecordRepository(writeContext);
+            await new PostgresTableRepository(writeContext).AddAsync(table, default);
+            foreach (var record in new[] { mixedCase, percent, plain, underscore, letter })
+            {
+                await repository.AddAsync(record, default);
+            }
+        }
+
+        await using var readContext = CreateContext();
+        var reader = new PostgresRecordRepository(readContext);
+        async Task<Guid[]> SearchAsync(string text) =>
+            (await reader.QueryAsync(
+                tenantId,
+                table.Id,
+                new RecordQuery(1, 10, SearchFieldKey: "name", SearchText: text),
+                default)).Items.Select(record => record.Id).ToArray();
+
+        Assert.Equal([mixedCase.Id], await SearchAsync("tablemint"));
+        // % 與 _ 必須被當成一般字元，不能變成 LIKE 萬用字元。
+        Assert.Equal([percent.Id], await SearchAsync("0%"));
+        Assert.Equal([underscore.Id], await SearchAsync("a_b"));
+    }
+
+    [Fact]
+    public async Task Records_can_be_queried_by_id_list()
+    {
+        var tenantId = Guid.NewGuid();
+        var table = Table.Create(Guid.NewGuid(), tenantId, "Id 測試", DateTimeOffset.UtcNow);
+        using var data = JsonDocument.Parse("{}");
+        var records = Enumerable.Range(0, 3)
+            .Select(_ => DomainRecord.Create(
+                Guid.NewGuid(), tenantId, table.Id, data.RootElement, 1, DateTimeOffset.UtcNow))
+            .ToArray();
+
+        await using (var writeContext = CreateContext())
+        {
+            await writeContext.Database.MigrateAsync();
+            await EnsureWorkspaceAsync(writeContext, tenantId);
+            var repository = new PostgresRecordRepository(writeContext);
+            await new PostgresTableRepository(writeContext).AddAsync(table, default);
+            foreach (var record in records)
+            {
+                await repository.AddAsync(record, default);
+            }
+        }
+
+        await using var readContext = CreateContext();
+        var page = await new PostgresRecordRepository(readContext).QueryAsync(
+            tenantId,
+            table.Id,
+            new RecordQuery(1, 10, Ids: [records[0].Id, records[2].Id, Guid.NewGuid()]),
+            default);
+
+        Assert.Equal(2, page.TotalCount);
+        Assert.Equal(
+            new[] { records[0].Id, records[2].Id }.Order(),
+            page.Items.Select(record => record.Id).Order());
+    }
+
+    [Fact]
+    public async Task Link_field_target_is_persisted_and_protected_by_a_foreign_key()
+    {
+        var tenantId = Guid.NewGuid();
+        var customers = Table.Create(Guid.NewGuid(), tenantId, "客戶", DateTimeOffset.UtcNow);
+        var orders = Table.Create(Guid.NewGuid(), tenantId, "訂單", DateTimeOffset.UtcNow);
+        orders.AddField(
+            FieldDefinition.CreateLink(Guid.NewGuid(), "customer", "客戶", false, customers.Id),
+            DateTimeOffset.UtcNow);
+
+        await using (var writeContext = CreateContext())
+        {
+            await writeContext.Database.MigrateAsync();
+            await EnsureWorkspaceAsync(writeContext, tenantId);
+            var repository = new PostgresTableRepository(writeContext);
+            await repository.AddAsync(customers, default);
+            await repository.AddAsync(orders, default);
+        }
+
+        await using var readContext = CreateContext();
+        var retrieved = await new PostgresTableRepository(readContext).GetAsync(
+            tenantId, orders.Id, default);
+        var field = Assert.Single(retrieved!.Fields);
+        Assert.Equal(FieldType.Link, field.Type);
+        Assert.Equal(customers.Id, field.LinkedTableId);
+
+        // 資料庫層的外鍵是最後一道防線：即使繞過應用層，也不能直接刪掉被連結的 Table。
+        await Assert.ThrowsAnyAsync<Exception>(
+            () => readContext.Database.ExecuteSqlInterpolatedAsync(
+                $"""DELETE FROM tables WHERE "Id" = {customers.Id}"""));
+    }
+
+    [Fact]
+    public async Task Removing_a_field_drops_the_row_and_the_json_key()
+    {
+        var tenantId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var table = Table.Create(Guid.NewGuid(), tenantId, "客戶名單", now);
+        var ageId = Guid.NewGuid();
+        table.AddField(FieldDefinition.CreateText(Guid.NewGuid(), "name", "姓名", true), now);
+        table.AddField(
+            FieldDefinition.CreateNumber(ageId, "age", "年齡", false, NumberMode.Integer),
+            now);
+        var recordId = Guid.NewGuid();
+
+        await using (var writeContext = CreateContext())
+        {
+            await writeContext.Database.MigrateAsync();
+            await EnsureWorkspaceAsync(writeContext, tenantId);
+            await new PostgresTableRepository(writeContext).AddAsync(table, default);
+            using var document = JsonDocument.Parse("""{"name":"溫立誠","age":20}""");
+            await new PostgresRecordRepository(writeContext).AddAsync(
+                DomainRecord.Create(recordId, tenantId, table.Id, document.RootElement, table.SchemaVersion, now),
+                default);
+        }
+
+        await using (var updateContext = CreateContext())
+        {
+            var repository = new PostgresTableRepository(updateContext);
+            var stored = await repository.GetAsync(tenantId, table.Id, default);
+            Assert.True(stored!.RemoveField(ageId, now.AddMinutes(1)));
+            await repository.UpdateAsync(stored, default);
+        }
+
+        await using var readContext = CreateContext();
+        var retrieved = await new PostgresTableRepository(readContext).GetAsync(tenantId, table.Id, default);
+        Assert.Equal(["name"], retrieved!.Fields.Select(field => field.FieldKey));
+        var saved = await new PostgresRecordRepository(readContext).GetAsync(tenantId, table.Id, recordId, default);
+        Assert.False(saved!.Data.TryGetProperty("age", out _));
+        Assert.Equal("溫立誠", saved.Data.GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Record_json_data_is_indexed_with_gin()
+    {
+        await using var context = CreateContext();
+        await context.Database.MigrateAsync();
+        var found = await context.Database
+            .SqlQueryRaw<string>("""SELECT indexname AS "Value" FROM pg_indexes WHERE indexname = 'IX_records_Data'""")
+            .ToListAsync();
+        Assert.Contains("IX_records_Data", found);
+    }
+
+    [Fact]
     public async Task Stale_record_update_is_rejected_by_postgres_concurrency_control()
     {
         var tenantId = Guid.NewGuid();

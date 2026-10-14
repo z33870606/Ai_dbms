@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using ClosedXML.Excel;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -11,6 +13,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using TableMint.Application.Abstractions;
+using TableMint.Application.Presets;
+using TableMint.Application.Errors;
 using TableMint.Domain.Tables;
 using DomainRecord = TableMint.Domain.Tables.Record;
 
@@ -185,6 +189,52 @@ public sealed class TablesApiTests
         Assert.Equal(
             "name",
             body.RootElement.GetProperty("fields")[0].GetProperty("fieldKey").GetString());
+    }
+
+    [Fact]
+    public async Task Fields_can_be_reordered_over_http()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var createResponse = await client.PostAsJsonAsync(
+            "/api/tables",
+            new
+            {
+                name = "客戶名單",
+                fields = new object[]
+                {
+                    new { fieldKey = "name", label = "姓名", type = "text", required = true },
+                    new { fieldKey = "gender", label = "性別", type = "text", required = false },
+                },
+            });
+        using var created = JsonDocument.Parse(await createResponse.Content.ReadAsStringAsync());
+        var tableId = created.RootElement.GetProperty("id").GetGuid();
+        var version = created.RootElement.GetProperty("version").GetInt32();
+        var nameId = created.RootElement.GetProperty("fields")[0].GetProperty("id").GetGuid();
+        var genderId = created.RootElement.GetProperty("fields")[1].GetProperty("id").GetGuid();
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/tables/{tableId}/fields/reorder",
+            new { fieldIds = new[] { genderId, nameId }, expectedVersion = version });
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(
+            "性別",
+            body.RootElement.GetProperty("fields")[0].GetProperty("label").GetString());
+        Assert.Equal(
+            "姓名",
+            body.RootElement.GetProperty("fields")[1].GetProperty("label").GetString());
+        Assert.Equal(0, body.RootElement.GetProperty("fields")[0].GetProperty("position").GetInt32());
+        Assert.Equal(1, body.RootElement.GetProperty("fields")[1].GetProperty("position").GetInt32());
+        Assert.Equal(version + 1, body.RootElement.GetProperty("version").GetInt32());
+
+        var stale = await client.PostAsJsonAsync(
+            $"/api/tables/{tableId}/fields/reorder",
+            new { fieldIds = new[] { nameId, genderId }, expectedVersion = version });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        using var staleBody = JsonDocument.Parse(await stale.Content.ReadAsStringAsync());
+        Assert.Equal("table_version_conflict", staleBody.RootElement.GetProperty("code").GetString());
     }
 
     [Fact]
@@ -442,6 +492,50 @@ public sealed class TablesApiTests
             "schema_change_would_invalidate_records",
             body.RootElement.GetProperty("code").GetString());
         Assert.Equal(1, body.RootElement.GetProperty("affectedRecordCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task Deleting_a_field_drops_that_value_from_existing_records()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var tableResponse = await client.PostAsJsonAsync(
+            "/api/tables",
+            new
+            {
+                name = "客戶名單",
+                fields = new object[]
+                {
+                    new { fieldKey = "name", label = "姓名", type = "text", required = true },
+                    new { fieldKey = "age", label = "年齡", type = "number", numberMode = "integer" },
+                },
+            });
+        using var tableBody = JsonDocument.Parse(await tableResponse.Content.ReadAsStringAsync());
+        var tableId = tableBody.RootElement.GetProperty("id").GetGuid();
+        var ageId = tableBody.RootElement.GetProperty("fields").EnumerateArray()
+            .Single(field => field.GetProperty("fieldKey").GetString() == "age")
+            .GetProperty("id").GetGuid();
+        var version = tableBody.RootElement.GetProperty("version").GetInt32();
+        var recordResponse = await client.PostAsJsonAsync(
+            $"/api/tables/{tableId}/records",
+            new { data = new { name = "溫立誠", age = 20 } });
+        using var recordBody = JsonDocument.Parse(await recordResponse.Content.ReadAsStringAsync());
+        var recordId = recordBody.RootElement.GetProperty("id").GetGuid();
+
+        var deleteResponse = await client.DeleteAsync(
+            $"/api/tables/{tableId}/fields/{ageId}?expectedVersion={version}");
+
+        Assert.Equal(HttpStatusCode.OK, deleteResponse.StatusCode);
+        using var deleted = JsonDocument.Parse(await deleteResponse.Content.ReadAsStringAsync());
+        Assert.Equal(
+            new[] { "name" },
+            deleted.RootElement.GetProperty("fields").EnumerateArray()
+                .Select(field => field.GetProperty("fieldKey").GetString()));
+        var remaining = await client.GetAsync($"/api/tables/{tableId}/records/{recordId}");
+        using var remainingBody = JsonDocument.Parse(await remaining.Content.ReadAsStringAsync());
+        var data = remainingBody.RootElement.GetProperty("data");
+        Assert.False(data.TryGetProperty("age", out _));
+        Assert.Equal("溫立誠", data.GetProperty("name").GetString());
     }
 
     [Fact]
@@ -729,6 +823,680 @@ public sealed class TablesApiTests
             body.RootElement.GetProperty("errors")[0].GetProperty("code").GetString());
     }
 
+    [Fact]
+    public async Task Order_record_stores_the_customer_link_with_date_and_amount()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var customer = await CreateCustomerAsync(client, "王小明", "台北市中山路");
+        var orderTableId = await CreateOrderTableAsync(client, customer.TableId);
+
+        var response = await client.PostAsJsonAsync(
+            $"/api/tables/{orderTableId}/records",
+            new
+            {
+                data = new
+                {
+                    order_date = "2026-10-05",
+                    amount = 1200,
+                    customer = customer.RecordId.ToString(),
+                },
+            });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var listed = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/tables/{orderTableId}/records");
+        var data = Assert.Single(listed.GetProperty("items").EnumerateArray())
+            .GetProperty("data");
+        Assert.Equal(customer.RecordId.ToString(), data.GetProperty("customer").GetString());
+        Assert.Equal("2026-10-05", data.GetProperty("order_date").GetString());
+        Assert.Equal(1200m, data.GetProperty("amount").GetDecimal());
+    }
+
+    [Fact]
+    public async Task Viewer_can_list_orders_but_cannot_create_one()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-carol");
+        await FirstWorkspaceIdAsync(viewer);
+        var customer = await CreateCustomerAsync(alice, "王小明", "台北市中山路");
+        var orderTableId = await CreateOrderTableAsync(alice, customer.TableId);
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var invite = await alice.PostAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/invitations",
+            new { role = "viewer" });
+        Assert.Equal(HttpStatusCode.Created, invite.StatusCode);
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("token").GetString();
+        var accept = await viewer.PostAsJsonAsync("/api/invitations/accept", new { token });
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+
+        viewer.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        var list = await viewer.GetAsync($"/api/tables/{orderTableId}/records");
+        var create = await viewer.PostAsJsonAsync(
+            $"/api/tables/{orderTableId}/records",
+            new
+            {
+                data = new
+                {
+                    order_date = "2026-10-05",
+                    amount = 1200,
+                    customer = customer.RecordId.ToString(),
+                },
+            });
+
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, create.StatusCode);
+    }
+
+    [Fact]
+    public async Task Get_orders_does_not_return_the_order_page()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+
+        var response = await client.GetAsync("/orders");
+        var body = await response.Content.ReadAsStringAsync();
+
+        Assert.DoesNotContain("登入後填寫訂單", body);
+        Assert.DoesNotContain("帶出的客戶資料", body);
+        Assert.DoesNotContain("已建立訂單", body);
+    }
+
+    [Theory]
+    [InlineData("name", 201)]
+    [InlineData("fieldKey", 101)]
+    [InlineData("label", 201)]
+    public async Task Overlong_table_names_and_field_keys_return_problem_details(
+        string property,
+        int length)
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var tooLong = new string('a', length);
+
+        var response = await client.PostAsJsonAsync(
+            "/api/tables",
+            new
+            {
+                name = property == "name" ? tooLong : "專案",
+                fields = new object[]
+                {
+                    new
+                    {
+                        fieldKey = property == "fieldKey" ? tooLong : "name",
+                        label = property == "label" ? tooLong : "名稱",
+                        type = "text",
+                        required = false,
+                        expectedVersion = 1,
+                    },
+                },
+            });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(
+            "application/problem+json",
+            response.Content.Headers.ContentType?.MediaType);
+    }
+
+    [Fact]
+    public async Task Overlong_workspace_name_is_rejected_instead_of_truncated()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+
+        var response = await alice.PostAsJsonAsync(
+            "/api/workspaces",
+            new { name = new string('組', 201) });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.Equal(
+            "workspace_name_too_long",
+            body.RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Link_field_rejects_malformed_and_missing_targets()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var customer = await CreateCustomerAsync(client, "王小明", "台北市中山路");
+        var orderTableId = await CreateOrderTableAsync(client, customer.TableId);
+
+        var malformed = await client.PostAsJsonAsync(
+            $"/api/tables/{orderTableId}/records",
+            new { data = new { order_date = "2026-10-05", amount = 1, customer = "not-an-id" } });
+        var missing = await client.PostAsJsonAsync(
+            $"/api/tables/{orderTableId}/records",
+            new { data = new { order_date = "2026-10-05", amount = 1, customer = Guid.NewGuid().ToString() } });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, malformed.StatusCode);
+        Assert.Equal("invalid_link", await FirstErrorCodeAsync(malformed));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, missing.StatusCode);
+        Assert.Equal("link_target_not_found", await FirstErrorCodeAsync(missing));
+    }
+
+    [Fact]
+    public async Task Linked_record_and_table_cannot_be_deleted_while_referenced()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var customer = await CreateCustomerAsync(client, "王小明", "台北市中山路");
+        var orderTableId = await CreateOrderTableAsync(client, customer.TableId);
+        var order = await client.PostAsJsonAsync(
+            $"/api/tables/{orderTableId}/records",
+            new { data = new { order_date = "2026-10-05", amount = 1, customer = customer.RecordId.ToString() } });
+        Assert.Equal(HttpStatusCode.Created, order.StatusCode);
+
+        var deleteRecord = await client.DeleteAsync(
+            $"/api/tables/{customer.TableId}/records/{customer.RecordId}?expectedVersion=1");
+        var customerTable = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/tables/{customer.TableId}");
+        var deleteTable = await client.DeleteAsync(
+            $"/api/tables/{customer.TableId}?expectedVersion={customerTable.GetProperty("version").GetInt32()}");
+
+        Assert.Equal(HttpStatusCode.Conflict, deleteRecord.StatusCode);
+        Assert.Equal("record_referenced", await ProblemCodeAsync(deleteRecord));
+        Assert.Equal(HttpStatusCode.Conflict, deleteTable.StatusCode);
+        Assert.Equal("table_referenced", await ProblemCodeAsync(deleteTable));
+    }
+
+    [Fact]
+    public async Task Records_can_be_fetched_by_ids_and_searched_by_text()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var customer = await CreateCustomerAsync(client, "王小明", "台北市中山路");
+        var second = await CreateCustomerRecordAsync(client, customer.TableId, "陳大文");
+        await CreateCustomerRecordAsync(client, customer.TableId, "100%_純文字");
+
+        var byIds = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/tables/{customer.TableId}/records?ids={customer.RecordId},{second}");
+        var search = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/tables/{customer.TableId}/records?searchField=name&search=大文");
+        var wildcard = await client.GetFromJsonAsync<JsonElement>(
+            $"/api/tables/{customer.TableId}/records?searchField=name&search={Uri.EscapeDataString("%_")}");
+        var invalidField = await client.GetAsync(
+            $"/api/tables/{customer.TableId}/records?searchField=missing&search=x");
+
+        Assert.Equal(2, byIds.GetProperty("totalCount").GetInt32());
+        Assert.Equal(
+            "陳大文",
+            Assert.Single(search.GetProperty("items").EnumerateArray())
+                .GetProperty("data").GetProperty("name").GetString());
+        Assert.Equal(1, wildcard.GetProperty("totalCount").GetInt32());
+        Assert.Equal(HttpStatusCode.BadRequest, invalidField.StatusCode);
+    }
+
+    [Fact]
+    public async Task Link_field_cannot_point_to_a_table_in_another_workspace()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        var bobCustomers = await CreateCustomerAsync(bob, "Bob 的客戶", "高雄");
+
+        var response = await alice.PostAsJsonAsync(
+            "/api/tables",
+            new
+            {
+                name = "訂單",
+                fields = new object[]
+                {
+                    new
+                    {
+                        fieldKey = "customer",
+                        label = "客戶",
+                        type = "link",
+                        required = false,
+                        expectedVersion = 1,
+                        linkedTableId = bobCustomers.TableId,
+                    },
+                },
+            });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("invalid_link_target", await ProblemCodeAsync(response));
+    }
+
+    [Fact]
+    public async Task Admin_invitation_lets_another_user_join_with_the_invited_role()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        await FirstWorkspaceIdAsync(bob);
+
+        var invite = await alice.PostAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/invitations",
+            new { role = "editor" });
+        Assert.Equal(HttpStatusCode.Created, invite.StatusCode);
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("token").GetString();
+
+        var accept = await bob.PostAsJsonAsync("/api/invitations/accept", new { token });
+        var reuse = await bob.PostAsJsonAsync("/api/invitations/accept", new { token });
+
+        Assert.Equal(HttpStatusCode.OK, accept.StatusCode);
+        var joined = await accept.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(workspaceId, joined.GetProperty("id").GetGuid());
+        Assert.Equal("editor", joined.GetProperty("role").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, reuse.StatusCode);
+        Assert.Equal("invitation_not_found", await ProblemCodeAsync(reuse));
+
+        bob.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        var bobCreatesTable = await bob.PostAsJsonAsync("/api/tables", new { name = "共用表單" });
+        Assert.Equal(HttpStatusCode.Forbidden, bobCreatesTable.StatusCode);
+
+        var members = await alice.GetFromJsonAsync<JsonElement>(
+            $"/api/workspaces/{workspaceId}/members");
+        Assert.Equal(
+            ["alice", "bob"],
+            members.EnumerateArray()
+                .Select(member => member.GetProperty("userId").GetString()!)
+                .Order()
+                .ToArray());
+    }
+
+    [Fact]
+    public async Task Member_management_requires_admin_and_hides_foreign_workspaces()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var carol = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        carol.DefaultRequestHeaders.Add("X-Test-User", "viewer-carol");
+        var aliceWorkspace = await FirstWorkspaceIdAsync(alice);
+        var carolWorkspace = await FirstWorkspaceIdAsync(carol);
+
+        var outsider = await carol.GetAsync($"/api/workspaces/{aliceWorkspace}/members");
+        var viewerInvites = await carol.PostAsJsonAsync(
+            $"/api/workspaces/{carolWorkspace}/invitations",
+            new { role = "viewer" });
+        var invalidRole = await alice.PostAsJsonAsync(
+            $"/api/workspaces/{aliceWorkspace}/invitations",
+            new { role = "owner" });
+
+        Assert.Equal(HttpStatusCode.NotFound, outsider.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, viewerInvites.StatusCode);
+        Assert.Equal("admin_required", await ProblemCodeAsync(viewerInvites));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRole.StatusCode);
+        Assert.Equal("invalid_role", await ProblemCodeAsync(invalidRole));
+    }
+
+    [Fact]
+    public async Task Last_admin_cannot_demote_or_remove_themselves()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+
+        var demote = await alice.PutAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/members/alice",
+            new { role = "viewer" });
+        var leave = await alice.DeleteAsync($"/api/workspaces/{workspaceId}/members/alice");
+
+        Assert.Equal(HttpStatusCode.Conflict, demote.StatusCode);
+        Assert.Equal("last_admin", await ProblemCodeAsync(demote));
+        Assert.Equal(HttpStatusCode.Conflict, leave.StatusCode);
+    }
+
+    [Fact]
+    public void Production_refuses_to_start_with_authentication_disabled()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("Authgear:Enabled", "false");
+        });
+
+        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains("not allowed in the Production environment", error.ToString());
+    }
+
+    [Fact]
+    public async Task Import_creates_a_table_and_records_from_edited_rows()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/tables/import",
+            new
+            {
+                name = "匯入客戶",
+                fields = new object[]
+                {
+                    new { label = "姓名", type = "text", required = true },
+                    new { label = "金額", type = "number", required = false, numberMode = "decimal" },
+                    new { label = "狀態", type = "singleSelect", required = false, options = new[] { "待處理", "完成" } },
+                },
+                rows = new[]
+                {
+                    new[] { "王小明", "12.5", "待處理" },
+                    new string?[] { " ", null, null },
+                    new[] { "林小華", "", "完成" },
+                },
+            });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var tableId = body.RootElement.GetProperty("id").GetGuid();
+        Assert.Equal(3, body.RootElement.GetProperty("fields").GetArrayLength());
+        Assert.StartsWith("f", body.RootElement.GetProperty("fields")[0].GetProperty("fieldKey").GetString());
+
+        var records = await client.GetFromJsonAsync<JsonElement>($"/api/tables/{tableId}/records");
+        Assert.Equal(2, records.GetProperty("totalCount").GetInt32());
+        var nameKey = body.RootElement.GetProperty("fields")[0].GetProperty("fieldKey").GetString()!;
+        var amountKey = body.RootElement.GetProperty("fields")[1].GetProperty("fieldKey").GetString()!;
+        var statusKey = body.RootElement.GetProperty("fields")[2].GetProperty("fieldKey").GetString()!;
+        var imported = records.GetProperty("items").EnumerateArray()
+            .Select(item => item.GetProperty("data"))
+            .Single(data => data.GetProperty(nameKey).GetString() == "王小明");
+        Assert.Equal(12.5m, imported.GetProperty(amountKey).GetDecimal());
+        Assert.Equal("option_1", imported.GetProperty(statusKey).GetString());
+    }
+
+    [Fact]
+    public async Task Invalid_import_does_not_leave_a_table()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            "/api/tables/import",
+            new
+            {
+                name = "缺姓名",
+                fields = new object[]
+                {
+                    new { label = "姓名", type = "text", required = true },
+                    new { label = "備註", type = "text", required = false },
+                },
+                rows = new[] { new[] { "", "有備註" } },
+            });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var tables = await client.GetFromJsonAsync<JsonElement>("/api/tables");
+        Assert.Equal(0, tables.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Field_presets_can_be_saved_and_do_not_change_existing_tables()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var createdTable = await client.PostAsJsonAsync("/api/tables", new { name = "舊表" });
+        Assert.Equal(HttpStatusCode.Created, createdTable.StatusCode);
+
+        var create = await client.PostAsJsonAsync(
+            "/api/field-presets",
+            new
+            {
+                label = "電話",
+                type = "text",
+                required = true,
+            });
+        Assert.Equal(HttpStatusCode.Created, create.StatusCode);
+        var preset = await create.Content.ReadFromJsonAsync<JsonElement>();
+        var presetId = preset.GetProperty("id").GetGuid();
+
+        var listed = await client.GetFromJsonAsync<JsonElement>("/api/field-presets");
+        Assert.Equal("電話", listed[0].GetProperty("label").GetString());
+        Assert.True(listed[0].GetProperty("required").GetBoolean());
+
+        var tables = await client.GetFromJsonAsync<JsonElement>("/api/tables");
+        Assert.Equal(0, tables[0].GetProperty("fields").GetArrayLength());
+
+        var deleted = await client.DeleteAsync($"/api/field-presets/{presetId}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        var after = await client.GetFromJsonAsync<JsonElement>("/api/field-presets");
+        Assert.Equal(0, after.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Editor_cannot_save_a_field_preset()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        await FirstWorkspaceIdAsync(bob);
+        var invite = await alice.PostAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/invitations",
+            new { role = "editor" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        await bob.PostAsJsonAsync("/api/invitations/accept", new { token });
+        bob.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+
+        var response = await bob.PostAsJsonAsync(
+            "/api/field-presets",
+            new { label = "電話", type = "text", required = false });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Xlsx_preview_skips_blank_headers()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.AddWorksheet("訂單");
+        sheet.Cell(1, 1).Value = "客戶";
+        sheet.Cell(1, 2).Value = "";
+        sheet.Cell(1, 3).Value = "金額";
+        sheet.Cell(2, 1).Value = "王小明";
+        sheet.Cell(2, 3).Value = 20;
+        using var stream = new MemoryStream();
+        workbook.SaveAs(stream);
+        stream.Position = 0;
+        using var content = new MultipartFormDataContent();
+        var file = new StreamContent(stream);
+        file.Headers.ContentType = new MediaTypeHeaderValue(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+        content.Add(file, "file", "orders.xlsx");
+
+        var response = await client.PostAsync("/api/imports/xlsx", content);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var preview = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("訂單", preview.GetProperty("suggestedName").GetString());
+        Assert.Equal(2, preview.GetProperty("fields").GetArrayLength());
+        Assert.Equal("金額", preview.GetProperty("fields")[1].GetProperty("label").GetString());
+        Assert.Equal("integer", preview.GetProperty("fields")[1].GetProperty("numberMode").GetString());
+    }
+
+    [Fact]
+    public async Task Editor_cannot_import_a_table()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        await FirstWorkspaceIdAsync(bob);
+        var invite = await alice.PostAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/invitations",
+            new { role = "editor" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        await bob.PostAsJsonAsync("/api/invitations/accept", new { token });
+        bob.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+
+        var response = await bob.PostAsJsonAsync(
+            "/api/tables/import",
+            new
+            {
+                name = "不該建立",
+                fields = new object[] { new { label = "姓名", type = "text", required = false } },
+                rows = Array.Empty<string[]>(),
+            });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    private static async Task<Guid> FirstWorkspaceIdAsync(HttpClient client)
+    {
+        var workspaces = await client.GetFromJsonAsync<JsonElement>("/api/workspaces");
+        return workspaces[0].GetProperty("id").GetGuid();
+    }
+
+    [Fact]
+    public async Task Empty_display_name_is_filled_from_the_profile_and_not_replaced()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-User", "noname-amy");
+        var workspaceId = await FirstWorkspaceIdAsync(client);
+
+        var before = await client.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.Equal(JsonValueKind.Null, before.GetProperty("displayName").ValueKind);
+
+        var filled = await client.PutAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/members/me/display-name",
+            new { displayName = " Amy " });
+        var replaced = await client.PutAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/members/me/display-name",
+            new { displayName = "其他人" });
+
+        Assert.Equal(HttpStatusCode.OK, filled.StatusCode);
+        Assert.Equal("Amy", (await filled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("displayName").GetString());
+        Assert.Equal("Amy", (await replaced.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("displayName").GetString());
+
+        var me = await client.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.Equal("Amy", me.GetProperty("displayName").GetString());
+        var members = await client.GetFromJsonAsync<JsonElement>($"/api/workspaces/{workspaceId}/members");
+        Assert.Equal("Amy", members[0].GetProperty("displayName").GetString());
+    }
+
+    private static async Task<string?> ProblemCodeAsync(HttpResponseMessage response)
+    {
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return body.RootElement.GetProperty("code").GetString();
+    }
+
+    private static async Task<string?> FirstErrorCodeAsync(HttpResponseMessage response)
+    {
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return body.RootElement.GetProperty("errors")[0].GetProperty("code").GetString();
+    }
+
+    private sealed record CustomerFixture(Guid TableId, Guid RecordId);
+
+    private static async Task<CustomerFixture> CreateCustomerAsync(
+        HttpClient client,
+        string name,
+        string address)
+    {
+        var createTable = await client.PostAsJsonAsync(
+            "/api/tables",
+            new
+            {
+                name = "客戶",
+                fields = new object[]
+                {
+                    new
+                    {
+                        fieldKey = "name",
+                        label = "姓名",
+                        type = "text",
+                        required = true,
+                        expectedVersion = 1,
+                    },
+                    new
+                    {
+                        fieldKey = "address",
+                        label = "地址",
+                        type = "text",
+                        required = false,
+                        expectedVersion = 1,
+                    },
+                },
+            });
+        Assert.Equal(HttpStatusCode.Created, createTable.StatusCode);
+        using var tableBody = JsonDocument.Parse(await createTable.Content.ReadAsStringAsync());
+        var tableId = tableBody.RootElement.GetProperty("id").GetGuid();
+        var createRecord = await client.PostAsJsonAsync(
+            $"/api/tables/{tableId}/records",
+            new { data = new { name, address } });
+        Assert.Equal(HttpStatusCode.Created, createRecord.StatusCode);
+        using var recordBody = JsonDocument.Parse(await createRecord.Content.ReadAsStringAsync());
+        return new CustomerFixture(tableId, recordBody.RootElement.GetProperty("id").GetGuid());
+    }
+
+    private static async Task<Guid> CreateCustomerRecordAsync(
+        HttpClient client,
+        Guid customerTableId,
+        string name)
+    {
+        var createRecord = await client.PostAsJsonAsync(
+            $"/api/tables/{customerTableId}/records",
+            new { data = new { name } });
+        Assert.Equal(HttpStatusCode.Created, createRecord.StatusCode);
+        using var recordBody = JsonDocument.Parse(await createRecord.Content.ReadAsStringAsync());
+        return recordBody.RootElement.GetProperty("id").GetGuid();
+    }
+
+    private static async Task<Guid> CreateOrderTableAsync(
+        HttpClient client,
+        Guid customerTableId,
+        string amountMode = "decimal")
+    {
+        var createTable = await client.PostAsJsonAsync(
+            "/api/tables",
+            new
+            {
+                name = "訂單",
+                fields = new object[]
+                {
+                    new
+                    {
+                        fieldKey = "order_date",
+                        label = "日期",
+                        type = "date",
+                        required = true,
+                        expectedVersion = 1,
+                    },
+                    new
+                    {
+                        fieldKey = "amount",
+                        label = "金額",
+                        type = "number",
+                        required = true,
+                        expectedVersion = 1,
+                        numberMode = amountMode,
+                    },
+                    new
+                    {
+                        fieldKey = "customer",
+                        label = "客戶",
+                        type = "link",
+                        required = true,
+                        expectedVersion = 1,
+                        linkedTableId = customerTableId,
+                    },
+                },
+            });
+        Assert.Equal(HttpStatusCode.Created, createTable.StatusCode);
+        using var tableBody = JsonDocument.Parse(await createTable.Content.ReadAsStringAsync());
+        return tableBody.RootElement.GetProperty("id").GetGuid();
+    }
+
     private sealed class ApiFactory : WebApplicationFactory<Program>
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -754,6 +1522,8 @@ public sealed class TablesApiTests
                         0,
                         0,
                         TimeSpan.Zero)));
+                services.RemoveAll<IFieldPresetRepository>();
+                services.AddSingleton<IFieldPresetRepository, InMemoryFieldPresetRepository>();
             });
         }
     }
@@ -779,7 +1549,12 @@ public sealed class TablesApiTests
                 services.RemoveAll<IClock>();
                 services.AddSingleton<ITableRepository, InMemoryTableRepository>();
                 services.AddSingleton<IRecordRepository, InMemoryRecordRepository>();
-                services.AddSingleton<IWorkspaceProvisioner, InMemoryWorkspaceProvisioner>();
+                services.RemoveAll<IWorkspaceMembership>();
+                services.AddSingleton<InMemoryWorkspaceProvisioner>();
+                services.AddSingleton<IWorkspaceProvisioner>(provider =>
+                    provider.GetRequiredService<InMemoryWorkspaceProvisioner>());
+                services.AddSingleton<IWorkspaceMembership>(provider =>
+                    provider.GetRequiredService<InMemoryWorkspaceProvisioner>());
                 services.AddSingleton<IClock>(
                     new FixedClock(new DateTimeOffset(
                         2026,
@@ -789,6 +1564,8 @@ public sealed class TablesApiTests
                         0,
                         0,
                         TimeSpan.Zero)));
+                services.RemoveAll<IFieldPresetRepository>();
+                services.AddSingleton<IFieldPresetRepository, InMemoryFieldPresetRepository>();
             });
         }
     }
@@ -806,11 +1583,11 @@ public sealed class TablesApiTests
                 return Task.FromResult(AuthenticateResult.NoResult());
             }
 
-            var claims = new[]
+            var claims = new List<Claim> { new("sub", userId.ToString()) };
+            if (!userId.ToString().StartsWith("noname-", StringComparison.Ordinal))
             {
-                new Claim("sub", userId.ToString()),
-                new Claim("email", $"{userId}@example.com"),
-            };
+                claims.Add(new Claim("email", $"{userId}@example.com"));
+            }
             var identity = new ClaimsIdentity(claims, Scheme.Name);
             var ticket = new AuthenticationTicket(
                 new ClaimsPrincipal(identity),
@@ -819,9 +1596,153 @@ public sealed class TablesApiTests
         }
     }
 
-    private sealed class InMemoryWorkspaceProvisioner : IWorkspaceProvisioner
+    private sealed class InMemoryWorkspaceProvisioner : IWorkspaceProvisioner, IWorkspaceMembership
     {
         private readonly Dictionary<string, List<WorkspaceAccess>> workspaces = [];
+        private readonly Dictionary<string, (Guid WorkspaceId, string Role, bool Used)> invitations = [];
+        private readonly Dictionary<string, string?> displayNames = [];
+
+        public Task<IReadOnlyList<WorkspaceMember>> ListMembersAsync(
+            Guid workspaceId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<WorkspaceMember>>(
+                workspaces
+                    .SelectMany(pair => pair.Value
+                        .Where(access => access.WorkspaceId == workspaceId)
+                        .Select(access => new WorkspaceMember(
+                            pair.Key,
+                            DisplayNameOf(pair.Key, access.WorkspaceId),
+                            access.Role,
+                            default)))
+                    .ToArray());
+
+        public Task<WorkspaceInvitation> CreateInvitationAsync(
+            Guid workspaceId,
+            string role,
+            string createdByUserId,
+            CancellationToken cancellationToken)
+        {
+            var token = Guid.NewGuid().ToString("N");
+            invitations.Add(token, (workspaceId, role, false));
+            return Task.FromResult(new WorkspaceInvitation(
+                Guid.NewGuid(), workspaceId, role, DateTimeOffset.UtcNow.AddDays(7), token));
+        }
+
+        public Task<WorkspaceAccess> AcceptInvitationAsync(
+            string token,
+            string userId,
+            string? displayName,
+            CancellationToken cancellationToken)
+        {
+            if (!invitations.TryGetValue(token, out var invitation) || invitation.Used)
+            {
+                throw new NotFoundException("invitation_not_found", "Invitation not found.");
+            }
+
+            invitations[token] = invitation with { Used = true };
+            var name = workspaces.Values
+                .SelectMany(items => items)
+                .First(access => access.WorkspaceId == invitation.WorkspaceId)
+                .WorkspaceName;
+            var access = new WorkspaceAccess(invitation.WorkspaceId, name, invitation.Role);
+            workspaces[userId].Add(access);
+            RememberDisplayName(userId, invitation.WorkspaceId, displayName);
+            return Task.FromResult(access);
+        }
+
+        public Task<WorkspaceMember> UpdateRoleAsync(
+            Guid workspaceId,
+            string userId,
+            string role,
+            CancellationToken cancellationToken)
+        {
+            var memberships = workspaces[userId];
+            var index = memberships.FindIndex(access => access.WorkspaceId == workspaceId);
+            EnsureAnotherAdminRemains(workspaceId, userId, memberships[index], role);
+            memberships[index] = memberships[index] with { Role = role };
+            return Task.FromResult(new WorkspaceMember(userId, null, role, default));
+        }
+
+        public Task RemoveMemberAsync(
+            Guid workspaceId,
+            string userId,
+            CancellationToken cancellationToken)
+        {
+            var memberships = workspaces[userId];
+            var access = memberships.Single(item => item.WorkspaceId == workspaceId);
+            EnsureAnotherAdminRemains(workspaceId, userId, access, newRole: null);
+            memberships.Remove(access);
+            return Task.CompletedTask;
+        }
+
+        public Task<WorkspaceMember> FillDisplayNameIfEmptyAsync(
+            Guid workspaceId,
+            string userId,
+            string? displayName,
+            CancellationToken cancellationToken)
+        {
+            if (!workspaces.TryGetValue(userId, out var memberships) ||
+                memberships.All(access => access.WorkspaceId != workspaceId))
+            {
+                throw new NotFoundException("member_not_found", "The user is not a member of this Workspace.");
+            }
+
+            var key = MemberKey(userId, workspaceId);
+            displayNames.TryGetValue(key, out var current);
+            var normalized = NormalizeDisplayName(displayName);
+            if (string.IsNullOrWhiteSpace(current) && normalized is not null)
+            {
+                displayNames[key] = normalized;
+            }
+
+            var role = memberships.Single(access => access.WorkspaceId == workspaceId).Role;
+            return Task.FromResult(new WorkspaceMember(
+                userId,
+                DisplayNameOf(userId, workspaceId),
+                role,
+                default));
+        }
+
+        private void RememberDisplayName(string userId, Guid workspaceId, string? displayName)
+        {
+            var key = MemberKey(userId, workspaceId);
+            if (!displayNames.ContainsKey(key))
+            {
+                displayNames[key] = NormalizeDisplayName(displayName);
+            }
+        }
+
+        private string? DisplayNameOf(string userId, Guid workspaceId) =>
+            displayNames.TryGetValue(MemberKey(userId, workspaceId), out var name) ? name : null;
+
+        private static string MemberKey(string userId, Guid workspaceId) => $"{userId}\n{workspaceId}";
+
+        private static string? NormalizeDisplayName(string? displayName)
+        {
+            if (string.IsNullOrWhiteSpace(displayName))
+            {
+                return null;
+            }
+
+            var trimmed = displayName.Trim();
+            return trimmed.Length > 200 ? trimmed[..200] : trimmed;
+        }
+
+        private void EnsureAnotherAdminRemains(
+            Guid workspaceId,
+            string userId,
+            WorkspaceAccess current,
+            string? newRole)
+        {
+            var otherAdmins = workspaces
+                .Where(pair => pair.Key != userId)
+                .SelectMany(pair => pair.Value)
+                .Count(access => access.WorkspaceId == workspaceId && access.Role == "admin");
+            if (current.Role == "admin" && newRole != "admin" && otherAdmins == 0)
+            {
+                throw new ConflictException("last_admin", "A Workspace must keep at least one admin.");
+            }
+        }
 
         public Task<WorkspaceAccess> EnsurePersonalWorkspaceAsync(
             string userId,
@@ -835,9 +1756,12 @@ public sealed class TablesApiTests
                     new WorkspaceAccess(
                         Guid.NewGuid(),
                         $"{displayName ?? userId}的工作區",
-                        "admin"),
+                        userId.StartsWith("viewer", StringComparison.Ordinal)
+                            ? "viewer"
+                            : "admin"),
                 ];
                 workspaces.Add(userId, memberships);
+                RememberDisplayName(userId, memberships[0].WorkspaceId, displayName);
             }
 
             return Task.FromResult(memberships[0]);
@@ -939,18 +1863,6 @@ public sealed class TablesApiTests
             return Task.FromResult(record?.TableId == tableId ? record : null);
         }
 
-        public Task<IReadOnlyList<DomainRecord>> ListAsync(
-            Guid tenantId,
-            Guid tableId,
-            CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<DomainRecord>>(
-                _records.Values
-                    .Where(record =>
-                        record.TenantId == tenantId &&
-                        record.TableId == tableId &&
-                        record.DeletedAt is null)
-                    .ToArray());
-
         public Task<RecordPage> QueryAsync(
             Guid tenantId,
             Guid tableId,
@@ -967,6 +1879,17 @@ public sealed class TablesApiTests
                 matching = matching.Where(record =>
                     record.Data.TryGetProperty(query.FilterFieldKey, out var value) &&
                     JsonElement.DeepEquals(value, query.FilterValue.Value));
+            }
+            if (query.Ids is { Count: > 0 } ids)
+            {
+                matching = matching.Where(record => ids.Contains(record.Id));
+            }
+            if (query.SearchFieldKey is not null && query.SearchText is not null)
+            {
+                matching = matching.Where(record =>
+                    record.Data.TryGetProperty(query.SearchFieldKey, out var value) &&
+                    value.ValueKind is JsonValueKind.String &&
+                    value.GetString()!.Contains(query.SearchText, StringComparison.OrdinalIgnoreCase));
             }
             matching = (query.SortBy, query.SortDirection) switch
             {
@@ -987,5 +1910,43 @@ public sealed class TablesApiTests
             DomainRecord record,
             CancellationToken cancellationToken) =>
             Task.CompletedTask;
+    }
+
+    private sealed class InMemoryFieldPresetRepository : IFieldPresetRepository
+    {
+        private readonly List<(Guid WorkspaceId, FieldPreset Preset)> items = [];
+
+        public Task<IReadOnlyList<FieldPreset>> ListAsync(
+            Guid workspaceId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<FieldPreset>>(
+                items.Where(item => item.WorkspaceId == workspaceId)
+                    .Select(item => item.Preset)
+                    .ToArray());
+
+        public Task AddAsync(
+            Guid workspaceId,
+            FieldPreset preset,
+            CancellationToken cancellationToken)
+        {
+            items.Add((workspaceId, preset));
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> DeleteAsync(
+            Guid workspaceId,
+            Guid presetId,
+            CancellationToken cancellationToken)
+        {
+            var index = items.FindIndex(item =>
+                item.WorkspaceId == workspaceId && item.Preset.Id == presetId);
+            if (index < 0)
+            {
+                return Task.FromResult(false);
+            }
+
+            items.RemoveAt(index);
+            return Task.FromResult(true);
+        }
     }
 }

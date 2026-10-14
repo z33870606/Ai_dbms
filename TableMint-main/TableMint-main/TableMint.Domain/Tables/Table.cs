@@ -164,6 +164,28 @@ public sealed class Table
         return true;
     }
 
+    /// <summary>
+    /// 移除欄位並把剩下的 Position 重編成 0、1、2。Schema 改變，因此 SchemaVersion 與 Version 一起增加。
+    /// </summary>
+    public bool RemoveField(Guid fieldId, DateTimeOffset updatedAt)
+    {
+        var removed = _fields.RemoveAll(field => field.Id == fieldId);
+        if (removed == 0)
+        {
+            return false;
+        }
+
+        for (var position = 0; position < _fields.Count; position++)
+        {
+            _fields[position].MoveTo(position);
+        }
+
+        SchemaVersion++;
+        Version++;
+        UpdatedAt = updatedAt;
+        return true;
+    }
+
     public void ReorderFields(
         IReadOnlyList<Guid> fieldIds,
         DateTimeOffset updatedAt)

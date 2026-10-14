@@ -1,0 +1,84 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using TableMint.Application.Errors;
+using TableMint.Application.Imports;
+using TableMint.Application.Tables;
+using TableMint.Domain.Tables;
+using TableMint.Infrastructure.Imports;
+using TableMint.WebApi.Runtime;
+
+namespace TableMint.WebApi.Controllers;
+
+[ApiController]
+[Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+public sealed class ImportsController(TableImport imports) : ControllerBase
+{
+    private const long MaxBytes = 5 * 1024 * 1024;
+
+    [HttpPost("api/imports/xlsx")]
+    [RequestSizeLimit(MaxBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxBytes)]
+    [ProducesResponseType<SpreadsheetPreview>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<SpreadsheetPreview>> Preview(
+        IFormFile? file,
+        CancellationToken cancellationToken)
+    {
+        if (file is null || file.Length == 0)
+        {
+            throw new RequestValidationException(
+                "spreadsheet_file_required",
+                "Choose an .xlsx file.");
+        }
+
+        if (file.Length > MaxBytes)
+        {
+            throw new RequestValidationException(
+                "spreadsheet_too_large",
+                "The workbook must be 5 MB or smaller.");
+        }
+
+        if (!file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new RequestValidationException(
+                "spreadsheet_unreadable",
+                "Only .xlsx files can be imported.");
+        }
+
+        await using var stream = file.OpenReadStream();
+        var (sheetName, grid) = XlsxGridReader.Read(stream);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Ok(SpreadsheetPreviewBuilder.Build(sheetName, grid));
+    }
+
+    [HttpPost("api/tables/import")]
+    [ProducesResponseType<TableView>(StatusCodes.Status201Created)]
+    public async Task<ActionResult<TableView>> Import(
+        ImportTableContract request,
+        CancellationToken cancellationToken)
+    {
+        var table = await imports.ImportAsync(
+            new ImportTableRequest(
+                request.Name,
+                request.Fields?.Select(field => new ImportFieldRequest(
+                    field.Label,
+                    field.Type,
+                    field.Required,
+                    field.NumberMode,
+                    field.Options)).ToArray(),
+                request.Rows),
+            cancellationToken);
+        return Created($"/api/tables/{table.Id}", table);
+    }
+}
+
+public sealed record ImportFieldContract(
+    string? Label,
+    FieldType Type,
+    bool Required,
+    NumberMode? NumberMode = null,
+    IReadOnlyList<string>? Options = null);
+
+public sealed record ImportTableContract(
+    string? Name,
+    IReadOnlyList<ImportFieldContract>? Fields,
+    IReadOnlyList<IReadOnlyList<string?>>? Rows);

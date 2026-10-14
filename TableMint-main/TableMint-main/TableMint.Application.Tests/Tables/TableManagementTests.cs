@@ -48,6 +48,190 @@ public sealed class TableManagementTests
         Assert.Equal("table_name_required", error.Code);
     }
 
+    [Theory]
+    [InlineData("1st_column")]
+    [InlineData("客戶")]
+    [InlineData("due-date")]
+    [InlineData("due date")]
+    public async Task Field_key_must_start_with_a_letter_and_use_only_letters_digits_or_underscores(
+        string fieldKey)
+    {
+        var management = new TableManagement(
+            new InMemoryTableRepository(),
+            new FixedTenantContext(Guid.NewGuid()),
+            new FixedClock(DateTimeOffset.UtcNow));
+        var table = await management.CreateAsync(new CreateTableRequest("專案"));
+
+        var error = await Assert.ThrowsAsync<RequestValidationException>(
+            () => management.AddFieldAsync(
+                table.Id,
+                AddFieldRequest.Text(fieldKey, "欄位", false, expectedVersion: 1)));
+
+        Assert.Equal("invalid_field_key", error.Code);
+    }
+
+    [Fact]
+    public async Task Text_maximum_length_cannot_exceed_the_platform_limit()
+    {
+        var management = new TableManagement(
+            new InMemoryTableRepository(),
+            new FixedTenantContext(Guid.NewGuid()),
+            new FixedClock(DateTimeOffset.UtcNow));
+        var table = await management.CreateAsync(new CreateTableRequest("專案"));
+
+        var error = await Assert.ThrowsAsync<RequestValidationException>(
+            () => management.AddFieldAsync(
+                table.Id,
+                AddFieldRequest.Text(
+                    "note",
+                    "備註",
+                    false,
+                    expectedVersion: 1,
+                    maxLength: DynamicValidator.TextMaxLengthLimit + 1)));
+
+        Assert.Equal("invalid_field_rules", error.Code);
+    }
+
+    [Fact]
+    public async Task Record_larger_than_the_size_limit_is_rejected_on_create_and_patch()
+    {
+        var tables = new InMemoryTableRepository();
+        var records = new InMemoryRecordRepository();
+        var tenant = new FixedTenantContext(Guid.NewGuid());
+        var clock = new FixedClock(DateTimeOffset.UtcNow);
+        var tableManagement = new TableManagement(tables, records, tenant, clock);
+        var recordManagement = new RecordManagement(
+            records, tables, tenant, clock, new DynamicValidator());
+        var table = await tableManagement.CreateAsync(new CreateTableRequest("專案"));
+        // 每個欄位 10,000 個中文字約 30 KB，9 個欄位合計超過 256 KB。
+        for (var index = 0; index < 9; index++)
+        {
+            table = await tableManagement.AddFieldAsync(
+                table.Id,
+                AddFieldRequest.Text($"note_{index}", $"備註 {index}", false, table.Version));
+        }
+
+        var longText = new string('字', DynamicValidator.TextMaxLengthLimit);
+        var oversized = JsonSerializer.SerializeToElement(
+            Enumerable.Range(0, 9).ToDictionary(index => $"note_{index}", _ => longText));
+        var createError = await Assert.ThrowsAsync<RequestValidationException>(
+            () => recordManagement.CreateAsync(table.Id, new CreateRecordRequest(oversized)));
+        Assert.Equal("record_too_large", createError.Code);
+
+        var almostFull = JsonSerializer.SerializeToElement(
+            Enumerable.Range(0, 8).ToDictionary(index => $"note_{index}", _ => longText));
+        var record = await recordManagement.CreateAsync(
+            table.Id,
+            new CreateRecordRequest(almostFull));
+        var patch = JsonSerializer.SerializeToElement(new Dictionary<string, string>
+        {
+            ["note_8"] = longText,
+        });
+        var patchError = await Assert.ThrowsAsync<RequestValidationException>(
+            () => recordManagement.UpdateAsync(
+                table.Id,
+                record.Id,
+                new UpdateRecordRequest(patch, record.Version)));
+        Assert.Equal("record_too_large", patchError.Code);
+    }
+
+    [Fact]
+    public async Task Schema_change_scan_reaches_records_beyond_the_first_batch()
+    {
+        var tables = new InMemoryTableRepository();
+        var records = new InMemoryRecordRepository();
+        var tenant = new FixedTenantContext(Guid.NewGuid());
+        var clock = new FixedClock(DateTimeOffset.UtcNow);
+        var tableManagement = new TableManagement(tables, records, tenant, clock);
+        var recordManagement = new RecordManagement(
+            records, tables, tenant, clock, new DynamicValidator());
+        var table = await tableManagement.CreateAsync(new CreateTableRequest("代碼"));
+        table = await tableManagement.AddFieldAsync(
+            table.Id,
+            AddFieldRequest.Text("code", "代碼", false, expectedVersion: 1));
+        var shortCode = JsonSerializer.SerializeToElement(new { code = "ok" });
+        // 超過兩批，且唯一不符合新規則的 Record 放在最後一批。
+        for (var index = 0; index < TableManagement.ScanBatchSize * 2; index++)
+        {
+            await recordManagement.CreateAsync(table.Id, new CreateRecordRequest(shortCode));
+        }
+
+        await recordManagement.CreateAsync(
+            table.Id,
+            new CreateRecordRequest(JsonSerializer.SerializeToElement(new { code = "too-long" })));
+
+        var error = await Assert.ThrowsAsync<SchemaChangeRejectedException>(
+            () => tableManagement.UpdateFieldAsync(
+                table.Id,
+                Assert.Single(table.Fields).Id,
+                new UpdateFieldRequest(Label: null, ExpectedVersion: table.Version, MaxLength: 3)));
+
+        Assert.Equal(1, error.AffectedRecordCount);
+    }
+
+    [Fact]
+    public async Task Required_field_backfill_reaches_records_beyond_the_first_batch()
+    {
+        var tables = new InMemoryTableRepository();
+        var records = new InMemoryRecordRepository();
+        var tenant = new FixedTenantContext(Guid.NewGuid());
+        var clock = new FixedClock(DateTimeOffset.UtcNow);
+        var tableManagement = new TableManagement(tables, records, tenant, clock);
+        var recordManagement = new RecordManagement(
+            records, tables, tenant, clock, new DynamicValidator());
+        var table = await tableManagement.CreateAsync(new CreateTableRequest("專案"));
+        var empty = JsonSerializer.SerializeToElement(new { });
+        var count = TableManagement.ScanBatchSize + 1;
+        for (var index = 0; index < count; index++)
+        {
+            await recordManagement.CreateAsync(table.Id, new CreateRecordRequest(empty));
+        }
+
+        await tableManagement.AddFieldAsync(
+            table.Id,
+            AddFieldRequest.Text(
+                "name",
+                "名稱",
+                required: true,
+                expectedVersion: 1,
+                defaultValue: JsonSerializer.SerializeToElement("未命名")));
+
+        var withDefault = await recordManagement.ListAsync(
+            table.Id,
+            new RecordListRequest(PageSize: 1, FilterField: "name", FilterValue: "未命名"));
+        Assert.Equal(count, withDefault.TotalCount);
+    }
+
+    [Fact]
+    public async Task Required_link_field_default_must_reference_an_existing_record()
+    {
+        var tables = new InMemoryTableRepository();
+        var records = new InMemoryRecordRepository();
+        var tenant = new FixedTenantContext(Guid.NewGuid());
+        var clock = new FixedClock(DateTimeOffset.UtcNow);
+        var tableManagement = new TableManagement(tables, records, tenant, clock);
+        var recordManagement = new RecordManagement(
+            records, tables, tenant, clock, new DynamicValidator());
+        var customers = await tableManagement.CreateAsync(new CreateTableRequest("客戶"));
+        var orders = await tableManagement.CreateAsync(new CreateTableRequest("訂單"));
+        await recordManagement.CreateAsync(
+            orders.Id,
+            new CreateRecordRequest(JsonSerializer.SerializeToElement(new { })));
+
+        var error = await Assert.ThrowsAsync<RequestValidationException>(
+            () => tableManagement.AddFieldAsync(
+                orders.Id,
+                AddFieldRequest.Link(
+                    "customer",
+                    "客戶",
+                    required: true,
+                    expectedVersion: 1,
+                    customers.Id,
+                    JsonSerializer.SerializeToElement(Guid.NewGuid().ToString()))));
+
+        Assert.Equal("invalid_default_value", error.Code);
+    }
+
     [Fact]
     public async Task Tables_are_listed_only_for_the_current_tenant()
     {
@@ -476,6 +660,73 @@ public sealed class TableManagementTests
     }
 
     [Fact]
+    public async Task Deleting_a_field_removes_its_values_and_keeps_the_other_columns()
+    {
+        var tenantId = Guid.NewGuid();
+        var now = new DateTimeOffset(2026, 10, 12, 9, 0, 0, TimeSpan.Zero);
+        var tables = new InMemoryTableRepository();
+        var records = new InMemoryRecordRepository();
+        var tenant = new FixedTenantContext(tenantId);
+        var clock = new FixedClock(now);
+        var tableManagement = new TableManagement(tables, records, tenant, clock);
+        var recordManagement = new RecordManagement(
+            records,
+            tables,
+            tenant,
+            clock,
+            new DynamicValidator());
+        var table = await tableManagement.CreateAsync(new CreateTableRequest("客戶名單"));
+        table = await tableManagement.AddFieldAsync(
+            table.Id,
+            AddFieldRequest.Text("name", "姓名", true, expectedVersion: 1));
+        table = await tableManagement.AddFieldAsync(
+            table.Id,
+            AddFieldRequest.Number("age", "年齡", false, expectedVersion: 2, NumberMode.Integer));
+        var ageId = table.Fields.Single(field => field.FieldKey == "age").Id;
+        using var document = JsonDocument.Parse("""{"name":"溫立誠","age":20}""");
+        var created = await recordManagement.CreateAsync(
+            table.Id,
+            new CreateRecordRequest(document.RootElement));
+
+        var updated = await tableManagement.DeleteFieldAsync(table.Id, ageId, expectedVersion: 3);
+
+        Assert.Equal(["name"], updated.Fields.Select(field => field.FieldKey));
+        Assert.Equal([0], updated.Fields.Select(field => field.Position));
+        Assert.Equal(4, updated.SchemaVersion);
+        Assert.Equal(4, updated.Version);
+        var stored = await recordManagement.GetAsync(table.Id, created.Id);
+        Assert.False(stored!.Data.TryGetProperty("age", out _));
+        Assert.Equal("溫立誠", stored.Data.GetProperty("name").GetString());
+        Assert.Equal(2, stored.Version);
+
+        using var renamed = JsonDocument.Parse("""{"name":"溫小誠"}""");
+        var edited = await recordManagement.UpdateAsync(
+            table.Id,
+            created.Id,
+            new UpdateRecordRequest(renamed.RootElement, ExpectedVersion: stored.Version));
+        Assert.Equal("溫小誠", edited.Data.GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task Deleting_a_missing_field_is_rejected()
+    {
+        var management = new TableManagement(
+            new InMemoryTableRepository(),
+            new FixedTenantContext(Guid.NewGuid()),
+            new FixedClock(DateTimeOffset.UtcNow));
+        var table = await management.CreateAsync(new CreateTableRequest("客戶名單"));
+        table = await management.AddFieldAsync(
+            table.Id,
+            AddFieldRequest.Text("name", "姓名", true, expectedVersion: 1));
+
+        var error = await Assert.ThrowsAsync<NotFoundException>(() =>
+            management.DeleteFieldAsync(table.Id, Guid.NewGuid(), expectedVersion: 2));
+
+        Assert.Equal("field_not_found", error.Code);
+        Assert.Equal(["name"], (await management.GetAsync(table.Id))!.Fields.Select(field => field.FieldKey));
+    }
+
+    [Fact]
     public async Task Valid_record_can_be_created_and_retrieved_from_its_table()
     {
         var tenantId = Guid.NewGuid();
@@ -707,18 +958,6 @@ public sealed class TableManagementTests
                 record?.TableId == tableId ? record : null);
         }
 
-        public Task<IReadOnlyList<DomainRecord>> ListAsync(
-            Guid tenantId,
-            Guid tableId,
-            CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<DomainRecord>>(
-                _records.Values
-                    .Where(record =>
-                        record.TenantId == tenantId &&
-                        record.TableId == tableId &&
-                        record.DeletedAt is null)
-                    .ToArray());
-
         public Task<RecordPage> QueryAsync(
             Guid tenantId,
             Guid tableId,
@@ -735,6 +974,17 @@ public sealed class TableManagementTests
                 matching = matching.Where(record =>
                     record.Data.TryGetProperty(query.FilterFieldKey, out var value) &&
                     JsonElement.DeepEquals(value, query.FilterValue.Value));
+            }
+            if (query.Ids is { Count: > 0 } ids)
+            {
+                matching = matching.Where(record => ids.Contains(record.Id));
+            }
+            if (query.SearchFieldKey is not null && query.SearchText is not null)
+            {
+                matching = matching.Where(record =>
+                    record.Data.TryGetProperty(query.SearchFieldKey, out var value) &&
+                    value.ValueKind is JsonValueKind.String &&
+                    value.GetString()!.Contains(query.SearchText, StringComparison.OrdinalIgnoreCase));
             }
             matching = (query.SortBy, query.SortDirection) switch
             {

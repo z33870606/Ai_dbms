@@ -6,4 +6,5 @@ public enum FieldType
     Number,
     Date,
     SingleSelect,
+    Link,
 }

@@ -7,6 +7,9 @@ namespace TableMint.Application.Validation;
 
 public sealed class DynamicValidator
 {
+    /// <summary>未設定 maxLength 的文字欄位採用的上限，也是欄位 maxLength 可設定的最大值。</summary>
+    public const int TextMaxLengthLimit = 10_000;
+
     public ValidationResult Validate(
         TableSchema schema,
         JsonElement recordData,
@@ -120,6 +123,21 @@ public sealed class DynamicValidator
                     field.Label,
                     "text_too_long",
                     $"{field.Label} must contain at most {field.MaxLength} characters."));
+            }
+
+            // 沿用未修改的舊值，避免上限生效前存入的長文字讓整筆 Record 無法再編輯。
+            if (!isMissing &&
+                value.ValueKind is JsonValueKind.String &&
+                field.MaxLength is null &&
+                value.GetString()!.Length > TextMaxLengthLimit &&
+                !PreservesExistingValue(field.FieldKey, value, existingData))
+            {
+                errors.Add(new ValidationError(
+                    field.Id,
+                    field.FieldKey,
+                    field.Label,
+                    "text_too_long",
+                    $"{field.Label} must contain at most {TextMaxLengthLimit} characters."));
             }
 
             if (!isMissing &&
@@ -277,10 +295,33 @@ public sealed class DynamicValidator
                     "invalid_type",
                     $"{field.Label} must be a select option value."));
             }
+
+            // 目標是否存在需查詢資料庫，由 RecordManagement 另外檢查；這裡只驗證形狀。
+            if (!isMissing &&
+                value.ValueKind is not JsonValueKind.Null &&
+                field.Type is FieldType.Link &&
+                (value.ValueKind is not JsonValueKind.String ||
+                 !TryParseRecordId(value.GetString(), out _)))
+            {
+                errors.Add(new ValidationError(
+                    field.Id,
+                    field.FieldKey,
+                    field.Label,
+                    "invalid_link",
+                    $"{field.Label} must be a record id."));
+            }
         }
 
         return new ValidationResult(errors);
     }
+
+    /// <summary>
+    /// 只接受小寫、含連字號的標準 Guid 格式。等值篩選以 JSON 字串比對，
+    /// 允許大小寫或括號等變體會讓同一個 Id 篩選不到。
+    /// </summary>
+    public static bool TryParseRecordId(string? value, out Guid recordId) =>
+        Guid.TryParseExact(value, "D", out recordId) &&
+        string.Equals(recordId.ToString("D"), value, StringComparison.Ordinal);
 
     private static bool PreservesExistingValue(
         string fieldKey,

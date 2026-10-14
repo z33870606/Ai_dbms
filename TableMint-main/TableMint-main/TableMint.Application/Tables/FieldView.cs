@@ -16,4 +16,5 @@ public sealed record FieldView(
     NumberMode? NumberMode,
     decimal? Min,
     decimal? Max,
-    IReadOnlyList<SelectOption> Options);
+    IReadOnlyList<SelectOption> Options,
+    Guid? LinkedTableId = null);

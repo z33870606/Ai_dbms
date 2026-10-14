@@ -16,7 +16,8 @@ public sealed class FieldDefinition
         decimal? numberMax,
         IReadOnlyList<SelectOption> selectOptions,
         int position,
-        bool isActive)
+        bool isActive,
+        Guid? linkedTableId = null)
     {
         Id = id;
         FieldKey = fieldKey;
@@ -32,6 +33,7 @@ public sealed class FieldDefinition
         SelectOptions = selectOptions;
         Position = position;
         IsActive = isActive;
+        LinkedTableId = linkedTableId;
     }
 
     public Guid Id { get; }
@@ -61,6 +63,9 @@ public sealed class FieldDefinition
     public int Position { get; private set; }
 
     public bool IsActive { get; private set; }
+
+    /// <summary>Link 欄位指向的 Table；建立後不可修改，其他型別為 null。</summary>
+    public Guid? LinkedTableId { get; }
 
     public static FieldDefinition CreateText(
         Guid id,
@@ -160,6 +165,32 @@ public sealed class FieldDefinition
             selectOptions: options,
             position,
             isActive);
+
+    /// <summary>連結到另一張 Table 的一筆 Record，Record data 存放目標 Record Id 字串。</summary>
+    public static FieldDefinition CreateLink(
+        Guid id,
+        string fieldKey,
+        string label,
+        bool required,
+        Guid linkedTableId,
+        int position = 0,
+        bool isActive = true) =>
+        new(
+            id,
+            fieldKey,
+            label,
+            required,
+            FieldType.Link,
+            minLength: null,
+            maxLength: null,
+            textFormat: null,
+            numberMode: null,
+            numberMin: null,
+            numberMax: null,
+            selectOptions: [],
+            position,
+            isActive,
+            linkedTableId);
 
     public void Rename(string label) => Label = label;
 

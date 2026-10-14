@@ -1,5 +1,7 @@
 **/bin
 **/obj
+**/node_modules
+TableMint.WebApi/wwwroot
 .git
 .tools
 .DS_Store

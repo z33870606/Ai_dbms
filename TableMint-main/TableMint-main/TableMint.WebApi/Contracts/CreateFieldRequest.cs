@@ -16,4 +16,5 @@ public sealed record CreateFieldRequest(
     decimal? Min = null,
     decimal? Max = null,
     IReadOnlyList<SelectOption>? Options = null,
-    JsonElement? DefaultValue = null);
+    JsonElement? DefaultValue = null,
+    Guid? LinkedTableId = null);

@@ -161,6 +161,52 @@ public sealed class DynamicValidatorTests
     }
 
     [Fact]
+    public void Text_field_without_maximum_length_uses_the_default_limit()
+    {
+        var schema = new TableSchema(
+            version: 1,
+            fields:
+            [
+                FieldDefinition.CreateText(
+                    Guid.NewGuid(),
+                    fieldKey: "note",
+                    label: "備註",
+                    required: false),
+            ]);
+        var atLimit = JsonSerializer.SerializeToElement(
+            new { note = new string('字', DynamicValidator.TextMaxLengthLimit) });
+        var overLimit = JsonSerializer.SerializeToElement(
+            new { note = new string('字', DynamicValidator.TextMaxLengthLimit + 1) });
+        var validator = new DynamicValidator();
+
+        Assert.True(validator.Validate(schema, atLimit).IsValid);
+        Assert.Equal(
+            "text_too_long",
+            Assert.Single(validator.Validate(schema, overLimit).Errors).Code);
+    }
+
+    [Fact]
+    public void Unchanged_text_longer_than_the_default_limit_is_preserved()
+    {
+        var schema = new TableSchema(
+            version: 1,
+            fields:
+            [
+                FieldDefinition.CreateText(
+                    Guid.NewGuid(),
+                    fieldKey: "note",
+                    label: "備註",
+                    required: false),
+            ]);
+        var legacy = JsonSerializer.SerializeToElement(
+            new { note = new string('a', DynamicValidator.TextMaxLengthLimit + 1) });
+
+        var result = new DynamicValidator().Validate(schema, legacy, legacy);
+
+        Assert.True(result.IsValid);
+    }
+
+    [Fact]
     public void Email_text_field_rejects_a_non_email_value()
     {
         var schema = new TableSchema(

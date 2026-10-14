@@ -23,6 +23,42 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.FieldPresetRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int?>("NumberMode")
+                        .HasColumnType("integer");
+
+                    b.Property<JsonElement>("Options")
+                        .HasColumnType("jsonb");
+
+                    b.Property<bool>("Required")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Type")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WorkspaceId", "CreatedAt");
+
+                    b.ToTable("field_presets", (string)null);
+                });
+
             modelBuilder.Entity("TableMint.Infrastructure.Persistence.FieldRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -41,6 +77,9 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("LinkedTableId")
+                        .HasColumnType("uuid");
 
                     b.Property<int?>("MaxLength")
                         .HasColumnType("integer");
@@ -76,6 +115,8 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("LinkedTableId");
 
                     b.HasIndex("TableId", "FieldKey")
                         .IsUnique();
@@ -115,6 +156,11 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Data")
+                        .HasDatabaseName("IX_records_Data");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("Data"), "gin");
 
                     b.HasIndex("TableId");
 
@@ -160,13 +206,63 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.ToTable("tables", (string)null);
                 });
 
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.WorkspaceInvitationRow", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("AcceptedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AcceptedByUserId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("CreatedByUserId")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("WorkspaceId");
+
+                    b.ToTable("workspace_invitations", (string)null);
+                });
+
             modelBuilder.Entity("TableMint.Infrastructure.Persistence.WorkspaceMemberRow", b =>
                 {
                     b.Property<Guid>("WorkspaceId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("UserId")
-                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("DisplayName")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
@@ -211,8 +307,22 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.ToTable("workspaces", (string)null);
                 });
 
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.FieldPresetRow", b =>
+                {
+                    b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("TableMint.Infrastructure.Persistence.FieldRow", b =>
                 {
+                    b.HasOne("TableMint.Infrastructure.Persistence.TableRow", null)
+                        .WithMany()
+                        .HasForeignKey("LinkedTableId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TableMint.Infrastructure.Persistence.TableRow", null)
                         .WithMany()
                         .HasForeignKey("TableId")
@@ -235,6 +345,15 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.WorkspaceInvitationRow", b =>
+                {
+                    b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

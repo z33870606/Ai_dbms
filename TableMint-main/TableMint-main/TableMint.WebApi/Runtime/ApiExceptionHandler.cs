@@ -19,6 +19,11 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetailsSer
                 "Invalid request",
                 error.Message,
                 error.Code),
+            ForbiddenException error => CreateProblem(
+                StatusCodes.Status403Forbidden,
+                "Forbidden",
+                error.Message,
+                error.Code),
             NotFoundException error => CreateProblem(
                 StatusCodes.Status404NotFound,
                 "Not found",

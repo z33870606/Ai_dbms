@@ -36,34 +36,33 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         return row is null ? null : ToDomain(row);
     }
 
-    public async Task<IReadOnlyList<DomainRecord>> ListAsync(
-        Guid tenantId,
-        Guid tableId,
-        CancellationToken cancellationToken)
-    {
-        var rows = await dbContext.Records
-            .AsNoTracking()
-            .Where(record =>
-                record.TenantId == tenantId &&
-                record.TableId == tableId &&
-                record.DeletedAt == null)
-            .ToListAsync(cancellationToken);
-
-        return rows.Select(ToDomain).ToArray();
-    }
-
     public async Task<RecordPage> QueryAsync(
         Guid tenantId,
         Guid tableId,
         RecordQuery query,
         CancellationToken cancellationToken)
     {
-        var records = dbContext.Records
+        IQueryable<RecordRow> source = dbContext.Records;
+        if (query.SearchFieldKey is not null && query.SearchText is not null)
+        {
+            // Field Key 與搜尋文字都以參數傳入；EF 無法把 jsonb 屬性的 ILIKE 轉成 SQL，因此用 FromSql。
+            var pattern = $"%{EscapeLikePattern(query.SearchText)}%";
+            source = dbContext.Records.FromSqlInterpolated(
+                $"""SELECT * FROM records WHERE "Data" ->> {query.SearchFieldKey} ILIKE {pattern} ESCAPE '\'""");
+        }
+
+        var records = source
             .AsNoTracking()
             .Where(record =>
                 record.TenantId == tenantId &&
                 record.TableId == tableId &&
                 record.DeletedAt == null);
+        if (query.Ids is { Count: > 0 })
+        {
+            var ids = query.Ids.ToArray();
+            records = records.Where(record => ids.Contains(record.Id));
+        }
+
         if (query.FilterFieldKey is not null && query.FilterValue is not null)
         {
             var filter = JsonSerializer.SerializeToElement(
@@ -127,6 +126,12 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
                 "The record was modified by another request.");
         }
     }
+
+    /// <summary>使用者輸入的 %、_ 與跳脫字元本身須當作一般文字比對。</summary>
+    private static string EscapeLikePattern(string text) =>
+        text.Replace(@"\", @"\\", StringComparison.Ordinal)
+            .Replace("%", @"\%", StringComparison.Ordinal)
+            .Replace("_", @"\_", StringComparison.Ordinal);
 
     private static RecordRow ToRow(DomainRecord record) =>
         new()

@@ -28,7 +28,7 @@ public sealed class PostgresWorkspaceProvisioner(AppDbContext dbContext)
         var newWorkspace = new WorkspaceRow
         {
             Id = Guid.NewGuid(),
-            Name = PersonalWorkspaceName(displayName),
+            Name = WorkspaceDisplay.PersonalName(displayName),
             PersonalOwnerUserId = userId,
             CreatedAt = now,
         };
@@ -37,6 +37,7 @@ public sealed class PostgresWorkspaceProvisioner(AppDbContext dbContext)
             WorkspaceId = newWorkspace.Id,
             UserId = userId,
             Role = "admin",
+            DisplayName = PostgresWorkspaceMembership.NormalizeDisplayName(displayName),
             JoinedAt = now,
         };
 
@@ -70,27 +71,64 @@ public sealed class PostgresWorkspaceProvisioner(AppDbContext dbContext)
 
     public async Task<IReadOnlyList<WorkspaceAccess>> ListAsync(
         string userId,
-        CancellationToken cancellationToken) =>
-        await (
+        CancellationToken cancellationToken)
+    {
+        var rows = await (
             from member in dbContext.WorkspaceMembers.AsNoTracking()
             join workspace in dbContext.Workspaces.AsNoTracking()
                 on member.WorkspaceId equals workspace.Id
             where member.UserId == userId
             orderby member.JoinedAt, workspace.Name
-            select new WorkspaceAccess(workspace.Id, workspace.Name, member.Role))
-        .ToArrayAsync(cancellationToken);
+            select new WorkspaceRowView(
+                workspace.Id,
+                workspace.Name,
+                workspace.PersonalOwnerUserId,
+                member.Role))
+            .ToArrayAsync(cancellationToken);
+        var ownerNames = await OwnerDisplayNamesAsync(rows, userId, cancellationToken);
+        return rows
+            .Select(row => new WorkspaceAccess(
+                row.Id,
+                WorkspaceDisplay.NameForViewer(
+                    row.Name,
+                    row.PersonalOwnerUserId,
+                    userId,
+                    ownerNames.GetValueOrDefault(row.Id)),
+                row.Role))
+            .ToArray();
+    }
 
-    public Task<WorkspaceAccess?> GetAccessAsync(
+    public async Task<WorkspaceAccess?> GetAccessAsync(
         string userId,
         Guid workspaceId,
-        CancellationToken cancellationToken) =>
-        (
+        CancellationToken cancellationToken)
+    {
+        var row = await (
             from member in dbContext.WorkspaceMembers.AsNoTracking()
             join workspace in dbContext.Workspaces.AsNoTracking()
                 on member.WorkspaceId equals workspace.Id
             where member.UserId == userId && member.WorkspaceId == workspaceId
-            select new WorkspaceAccess(workspace.Id, workspace.Name, member.Role))
-        .SingleOrDefaultAsync(cancellationToken);
+            select new WorkspaceRowView(
+                workspace.Id,
+                workspace.Name,
+                workspace.PersonalOwnerUserId,
+                member.Role))
+            .SingleOrDefaultAsync(cancellationToken);
+        if (row is null)
+        {
+            return null;
+        }
+
+        var ownerNames = await OwnerDisplayNamesAsync([row], userId, cancellationToken);
+        return new WorkspaceAccess(
+            row.Id,
+            WorkspaceDisplay.NameForViewer(
+                row.Name,
+                row.PersonalOwnerUserId,
+                userId,
+                ownerNames.GetValueOrDefault(row.Id)),
+            row.Role);
+    }
 
     public async Task<WorkspaceAccess> CreateAsync(
         string userId,
@@ -98,12 +136,12 @@ public sealed class PostgresWorkspaceProvisioner(AppDbContext dbContext)
         CancellationToken cancellationToken)
     {
         var normalizedName = name.Trim();
-        if (normalizedName.Length > 200)
-        {
-            normalizedName = normalizedName[..200];
-        }
-
         var now = DateTimeOffset.UtcNow;
+        // 沿用使用者在其他 Workspace 的顯示名稱，成員列表才不會只看到 Authgear ID。
+        var displayName = await dbContext.WorkspaceMembers.AsNoTracking()
+            .Where(existing => existing.UserId == userId && existing.DisplayName != null)
+            .Select(existing => existing.DisplayName)
+            .FirstOrDefaultAsync(cancellationToken);
         var workspace = new WorkspaceRow
         {
             Id = Guid.NewGuid(),
@@ -116,6 +154,7 @@ public sealed class PostgresWorkspaceProvisioner(AppDbContext dbContext)
             WorkspaceId = workspace.Id,
             UserId = userId,
             Role = "admin",
+            DisplayName = displayName,
             JoinedAt = now,
         };
         dbContext.Workspaces.Add(workspace);
@@ -125,21 +164,44 @@ public sealed class PostgresWorkspaceProvisioner(AppDbContext dbContext)
         return new WorkspaceAccess(workspace.Id, workspace.Name, member.Role);
     }
 
-    private static string PersonalWorkspaceName(string? displayName)
+    private async Task<Dictionary<Guid, string?>> OwnerDisplayNamesAsync(
+        IReadOnlyList<WorkspaceRowView> rows,
+        string viewerUserId,
+        CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(displayName))
+        var foreign = rows
+            .Where(row => row.PersonalOwnerUserId is not null
+                && row.PersonalOwnerUserId != viewerUserId
+                && row.Name == WorkspaceDisplay.DefaultPersonalName)
+            .ToArray();
+        if (foreign.Length == 0)
         {
-            return "我的工作區";
+            return [];
         }
 
-        var owner = displayName.Trim();
-        if (owner.Length > 196)
+        var ownerIds = foreign.Select(row => row.PersonalOwnerUserId!).Distinct().ToArray();
+        var named = await dbContext.WorkspaceMembers.AsNoTracking()
+            .Where(member => ownerIds.Contains(member.UserId) && member.DisplayName != null)
+            .Select(member => new { member.WorkspaceId, member.UserId, member.DisplayName })
+            .ToListAsync(cancellationToken);
+
+        var names = new Dictionary<Guid, string?>();
+        foreach (var row in foreign)
         {
-            owner = owner[..196];
+            var onWorkspace = named.FirstOrDefault(member =>
+                member.WorkspaceId == row.Id && member.UserId == row.PersonalOwnerUserId);
+            var anywhere = named.FirstOrDefault(member => member.UserId == row.PersonalOwnerUserId);
+            names[row.Id] = onWorkspace?.DisplayName ?? anywhere?.DisplayName;
         }
 
-        return $"{owner}的工作區";
+        return names;
     }
+
+    private sealed record WorkspaceRowView(
+        Guid Id,
+        string Name,
+        string? PersonalOwnerUserId,
+        string Role);
 
     private Task<WorkspaceAccess?> FindAccessAsync(
         string userId,

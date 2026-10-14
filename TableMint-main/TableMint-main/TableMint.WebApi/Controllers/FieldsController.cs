@@ -47,6 +47,26 @@ public sealed class FieldsController(TableManagement tables) : ControllerBase
         return Ok(table);
     }
 
+    [HttpDelete("{fieldId:guid}")]
+    [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    [ProducesResponseType<TableView>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<TableView>> Delete(
+        Guid tableId,
+        Guid fieldId,
+        [FromQuery] int expectedVersion,
+        CancellationToken cancellationToken)
+    {
+        var table = await tables.DeleteFieldAsync(
+            tableId,
+            fieldId,
+            expectedVersion,
+            cancellationToken);
+
+        return Ok(table);
+    }
+
     [HttpPost("reorder")]
     [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     [ProducesResponseType<TableView>(StatusCodes.Status200OK)]
@@ -99,6 +119,13 @@ public sealed class FieldsController(TableManagement tables) : ControllerBase
                 request.Required,
                 expectedVersion ?? request.ExpectedVersion,
                 request.Options ?? [],
+                request.DefaultValue),
+            FieldType.Link => AddFieldRequest.Link(
+                request.FieldKey,
+                request.Label,
+                request.Required,
+                expectedVersion ?? request.ExpectedVersion,
+                request.LinkedTableId,
                 request.DefaultValue),
             _ => throw new RequestValidationException(
                 "unsupported_field_type",

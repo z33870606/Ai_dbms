@@ -30,12 +30,31 @@ TableMint 是以中繼資料驅動（Metadata-Driven）的輕量級無程式碼�
 docker compose up --build
 ```
 
+這是開啟專案的方式。映像檔建置時會在容器裡編譯 Vue 與 ASP.NET，本機只要有 Docker。
+
 服務啟動後：
 
 - TableMint 工作台：<http://localhost:8080>
 - Swagger UI：<http://localhost:8080/swagger>
 - OpenAPI JSON：<http://localhost:8080/openapi/v1.json>
 - Health：<http://localhost:8080/health>
+
+## 改工作台介面
+
+上面的指令用的是映像裡已經編譯好的畫面。改 Vue 之後，要重新 `docker compose up --build` 才會出現在 <http://localhost:8080>。
+
+改介面時改用下面的指令。瀏覽器還是開 <http://localhost:8080>，Authgear 的重新導向不用改。存檔後重新整理即可。
+
+```bash
+docker compose -f compose.yaml -f compose.ui.yaml up --build
+```
+
+第一次會在容器裡安裝前端套件。API 與資料庫沿用原來的設定。回到一般映像：
+
+```bash
+docker compose -f compose.yaml -f compose.ui.yaml down
+docker compose up --build
+```
 
 ## 登入與權限
 
@@ -83,32 +102,6 @@ PostgreSQL 資料保存在 `tablemint-postgres` named volume；一般的 `docker
 
 ```bash
 docker compose down --volumes
-```
-
-## 本機開發
-
-需要 .NET 10 SDK 與 PostgreSQL。預設連線設定位於 `TableMint.WebApi/appsettings.json`：
-
-```text
-Host=localhost;Port=5432;Database=tablemint;Username=tablemint;Password=tablemint
-```
-
-套用 migration 並啟動：
-
-```bash
-./.tools/dotnet-ef database update \
-  --project TableMint.Infrastructure \
-  --startup-project TableMint.WebApi
-
-dotnet run --project TableMint.WebApi
-```
-
-若要在本機啟動時自動 migration／seed，可使用環境變數：
-
-```bash
-Database__ApplyMigrationsOnStartup=true \
-SeedData__Enabled=true \
-dotnet run --project TableMint.WebApi
 ```
 
 ## 核心操作流程
@@ -241,4 +234,4 @@ TableMint.Infrastructure/  EF Core、PostgreSQL、jsonb 與 migrations
 TableMint.WebApi/          HTTP endpoints、OpenAPI、Problem Details
 ```
 
-更完整的決策與驗收條件請參閱 [TableMint-MVP-SPEC.md](TableMint-MVP-SPEC.md) 與 [CONTEXT.md](CONTEXT.md)。
+進度見 [PROGRESS.md](PROGRESS.md)。MVP 決策與驗收見 [SPEC.md](SPEC.md)。領域用語見 [GLOSSARY.md](GLOSSARY.md)。
