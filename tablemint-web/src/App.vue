@@ -37,6 +37,7 @@ const editingRecord = ref(null);
 const editingField = ref(null);
 const fieldLabel = ref('');
 const workspaceName = ref('');
+const workspaceSeed = ref(false);
 const hasRecords = ref(false);
 const reorderBusy = ref(false);
 const presetRevision = ref(0);
@@ -192,10 +193,26 @@ async function switchWorkspace(id) {
   location.assign('/');
 }
 
+async function importDemo() {
+  try {
+    await api('/api/demo/orders', { method: 'POST' });
+    showToast('已匯入訂單範例');
+    await loadTables();
+    const orders = store.tables.find(table => table.name === '訂單主檔');
+    if (orders) await selectTable(orders.id);
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
 async function createWorkspace() {
   try {
     const workspace = await api('/api/workspaces', { method: 'POST', body: { name: workspaceName.value.trim() } });
     localStorage.setItem(WORKSPACE_STORAGE_KEY, workspace.id);
+    if (workspaceSeed.value) {
+      useWorkspace(workspace.id);
+      await api('/api/demo/orders', { method: 'POST' });
+    }
     location.assign('/');
   } catch (error) {
     showToast(error.message, 'error');
@@ -498,6 +515,14 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         v-if="canManageSchema()"
         class="sidebar-import"
         type="button"
+        @click="importDemo">
+        <b>匯入訂單範例</b>
+        <span>客戶、商品、訂單與明細</span>
+      </button>
+      <button
+        v-if="canManageSchema()"
+        class="sidebar-import"
+        type="button"
         @click="dialog = 'import'">
         <b>匯入 Excel</b>
         <span>用試算表建立 Table</span>
@@ -533,6 +558,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           :key="presetRevision"
           @create="dialog = 'table'"
           @import="dialog = 'import'"
+          @demo="importDemo"
           @open="selectTable"
           @presets="dialog = 'presets'" />
         <TableWorkspace
@@ -562,6 +588,10 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <label class="form-field">
         <span>工作區名稱 <b>*</b></span>
         <input v-model="workspaceName" class="form-control" required maxlength="200" placeholder="例如：畢業專題組">
+      </label>
+      <label class="required-check mt-3">
+        <input v-model="workspaceSeed" type="checkbox">
+        <span>建立後帶入訂單範例</span>
       </label>
       <div class="d-flex justify-content-end gap-2 mt-3">
         <button class="btn btn-link" type="button" @click="dialog = null">取消</button>

@@ -1,7 +1,9 @@
 <script setup>
 import { computed, ref } from 'vue';
 import { api, apiUpload } from '../api';
-import { showToast } from '../store';
+import { fieldTypeNames, showToast } from '../store';
+
+const fieldTypes = ['text', 'number', 'date', 'singleSelect'];
 
 const emit = defineEmits(['imported', 'close']);
 const fileInput = ref(null);
@@ -150,10 +152,7 @@ async function submit() {
           <div v-for="(field, index) in fields" :key="index" class="import-field">
             <input v-model="field.label" class="form-control form-control-sm" required maxlength="200" aria-label="顯示名稱">
             <select v-model="field.type" class="form-select form-select-sm" aria-label="型態" @change="useDistinctOptions(field, index)">
-              <option value="text">文字</option>
-              <option value="number">數字</option>
-              <option value="date">日期</option>
-              <option value="singleSelect">單選</option>
+              <option v-for="type in fieldTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
             </select>
             <label class="required-check"><input v-model="field.required" type="checkbox"> 必填</label>
             <button class="btn btn-sm btn-outline-danger" type="button" @click="removeField(index)">刪除</button>

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
+import { toggleVisibleField, visibleFieldKeys } from '../columns';
 import { canEditRecords, confirmAction, firstTextField, getTable, recordLabel, showToast } from '../store';
 
 const props = defineProps({
@@ -17,8 +18,50 @@ const labels = ref({});
 const error = ref('');
 const loading = ref(false);
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
+const columnsOpen = ref(false);
+const storedKeys = ref(null);
 const textField = computed(() => firstTextField(props.table));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+const shownFields = computed(() => {
+  const keys = new Set(visibleFieldKeys(props.table.fields, storedKeys.value));
+  return fields.value.filter(field => keys.has(field.fieldKey));
+});
+
+function storageKey() {
+  return `tablemint.visible-fields.${props.table.id}`;
+}
+
+function readStored() {
+  try {
+    const raw = localStorage.getItem(storageKey());
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function isShown(field) {
+  return shownFields.value.some(item => item.fieldKey === field.fieldKey);
+}
+
+function toggleColumn(field) {
+  const next = toggleVisibleField(
+    props.table.fields,
+    shownFields.value.map(item => item.fieldKey),
+    field.fieldKey,
+  );
+  if (next.rejected) {
+    showToast('至少要顯示一個欄位', 'error');
+    return;
+  }
+  storedKeys.value = next.keys;
+  localStorage.setItem(storageKey(), JSON.stringify(next.keys));
+}
+
+function onRowClick(event, record) {
+  if (event.target.closest('button, a, .link-badge')) return;
+  emit('edit', record);
+}
 
 async function load() {
   loading.value = true;
@@ -110,8 +153,17 @@ watch(search, () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => { page.value = 1; load(); }, 300);
 });
-watch(() => props.table.id, () => { page.value = 1; search.value = ''; load(); });
-onMounted(load);
+watch(() => props.table.id, () => {
+  page.value = 1;
+  search.value = '';
+  columnsOpen.value = false;
+  storedKeys.value = readStored();
+  load();
+});
+onMounted(() => {
+  storedKeys.value = readStored();
+  load();
+});
 defineExpose({ load });
 </script>
 
@@ -120,11 +172,22 @@ defineExpose({ load });
   <div v-else-if="loading && !items.length && !search" class="panel-card empty-state">正在讀取資料…</div>
   <div v-else class="panel-card">
     <div v-if="items.length || search" class="panel-toolbar">
-      <div class="search-box">
-        <input
-          v-model="search"
-          :placeholder="textField ? `搜尋 ${textField.label}` : '沒有可搜尋的文字欄'"
-          :disabled="!textField">
+      <div class="toolbar-filters">
+        <div class="search-box">
+          <input
+            v-model="search"
+            :placeholder="textField ? `搜尋 ${textField.label}` : '沒有可搜尋的文字欄'"
+            :disabled="!textField">
+        </div>
+        <div class="column-picker">
+          <button class="btn btn-outline-secondary" type="button" @click="columnsOpen = !columnsOpen">顯示欄位</button>
+          <div v-if="columnsOpen" class="column-menu">
+            <label v-for="field in fields" :key="field.id">
+              <input type="checkbox" :checked="isShown(field)" @change="toggleColumn(field)">
+              <span>{{ field.label }}</span>
+            </label>
+          </div>
+        </div>
       </div>
       <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 新增資料</button>
     </div>
@@ -138,14 +201,14 @@ defineExpose({ load });
       <table class="table data-table mb-0">
         <thead>
           <tr>
-            <th v-for="field in fields" :key="field.id">{{ field.type === 'link' ? '🔗 ' : '' }}{{ field.label }}</th>
+            <th v-for="field in shownFields" :key="field.id">{{ field.type === 'link' ? '🔗 ' : '' }}{{ field.label }}</th>
             <th class="cell-time">更新時間</th>
             <th class="cell-actions"></th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="record in items" :key="record.id">
-            <td v-for="field in fields" :key="field.id">
+          <tr v-for="record in items" :key="record.id" class="data-row" @click="onRowClick($event, record)">
+            <td v-for="field in shownFields" :key="field.id">
               <button
                 v-if="field.type === 'link' && record.data?.[field.fieldKey]"
                 class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-2 py-1 link-badge"

@@ -189,11 +189,34 @@ body { font-family: inherit; }
 }
 .table.data-table th { color: var(--muted); background: var(--surface-soft); font-size: 12px; font-weight: 700; }
 .table.data-table .cell-time { min-width: 8.5rem; }
-.table.data-table .cell-actions {
+.table.data-table th.cell-actions,
+.table.data-table td.cell-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
   width: 1%;
   min-width: 9.5rem;
   text-align: right;
+  background: var(--surface);
+  box-shadow: -8px 0 10px -8px rgba(28, 48, 37, .28);
 }
+.table.data-table thead th.cell-actions {
+  z-index: 3;
+  background: var(--surface-soft);
+}
+.table.data-table tbody tr.data-row { cursor: pointer; }
+.table.data-table tbody tr.data-row:hover > td { background: #f3f7f4; }
+.table.data-table tbody tr.data-row:hover > td.cell-actions { background: #f3f7f4; }
+.toolbar-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.column-picker { position: relative; }
+.column-menu {
+  position: absolute; z-index: 5; top: calc(100% + 6px); left: 0; width: 220px;
+  display: grid; gap: 6px; max-height: 280px; overflow: auto;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: white; box-shadow: var(--shadow);
+}
+.column-menu label { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 650; }
+.column-menu input { margin: 0; }
 .table.data-table .btn,
 .table.data-table .link-badge,
 .table.data-table .pill,
@@ -268,6 +291,13 @@ td.is-lookup { background: var(--surface-soft, #f4f7f5); }
 .purpose-choice:has(input:checked) { border-color: var(--mint, #218a61); background: var(--surface-soft, #f4f7f5); }
 .purpose-choice small { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; }
 .purpose-choice.is-disabled { opacity: 0.55; cursor: not-allowed; }
+.lookup-value:disabled,
+.lookup-value[readonly] {
+  background: var(--surface-soft);
+  color: var(--ink);
+  cursor: not-allowed;
+  opacity: 1;
+}
 .lookup-box { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
 .lookup-box .form-control { grid-column: 1; background: var(--surface-soft, #f4f7f5); color: var(--ink); }
 .lookup-lock { grid-column: 2; grid-row: 1; width: 14px; height: 14px; color: var(--muted); }

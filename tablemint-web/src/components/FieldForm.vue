@@ -5,6 +5,7 @@ import {
   allocateFieldKey,
   emptyFieldDraft,
   getTable,
+  fieldTypeNames,
   parseOptions,
   showToast,
   store,
@@ -12,6 +13,7 @@ import {
 } from '../store';
 
 const readableTypes = ['text', 'number', 'date', 'singleSelect'];
+const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link'];
 const props = defineProps({
   table: { type: Object, required: true },
   hasRecords: { type: Boolean, default: false },
@@ -91,12 +93,8 @@ function submit() {
       <label class="form-field wide">
         <span>欄位型態</span>
         <select v-model="draft.type" class="form-select">
-          <option value="text">文字 (Text)</option>
-          <option value="number">數字 (Number)</option>
-          <option value="date">日期 (Date)</option>
-          <option value="singleSelect">單選 (SingleSelect)</option>
-          <option value="link">連結 (Link)</option>
-          <option v-if="linkFields.length" value="lookup">查找 (Lookup)</option>
+          <option v-for="type in fieldTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
+          <option v-if="linkFields.length" value="lookup">{{ fieldTypeNames.lookup }}</option>
         </select>
       </label>
       <label v-if="draft.type === 'number'" class="form-field wide">

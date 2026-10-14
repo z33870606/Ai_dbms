@@ -6,12 +6,12 @@ import { allocateFieldKey } from './fieldKey';
 export { allocateFieldKey, defaultValueForPayload };
 
 export const fieldTypeNames = {
-  text: '文字',
-  number: '數字',
-  date: '日期',
-  singleSelect: '單選',
-  link: '連結其他表單',
-  lookup: '同步帶入',
+  text: '文字 (Text)',
+  number: '數字 (Number)',
+  date: '日期 (Date)',
+  singleSelect: '單選 (SingleSelect)',
+  link: '連結其他 Table (Link)',
+  lookup: '自動載入欄位 (Lookup)',
 };
 export const roleNames = { admin: '管理者', editor: '可編輯', viewer: '可檢視' };
 export const INVITE_STORAGE_KEY = 'tablemint_invite';
@@ -130,30 +130,4 @@ export function toFieldPayload(draft, expectedVersion) {
 
 export function firstTextField(table) {
   return table?.fields.find(field => field.isActive && field.type === 'text') ?? null;
-}
-
-function linkedTableOf(tableId) {
-  if (!tableId) return null;
-  return store.tables.find(item => item.id === tableId) || store.tableCache[tableId] || null;
-}
-
-/** 欄位列表與表頭用的關聯說明。一般欄位回傳 null。 */
-export function fieldRelation(table, field) {
-  if (field.type === 'link') {
-    const name = linkedTableOf(field.linkedTableId)?.name || '未指定';
-    return { icon: '🔗', text: `連結至：${name}` };
-  }
-  if (field.type === 'lookup') {
-    const source = table?.fields?.find(item => item.id === field.lookupSourceFieldId);
-    const linked = linkedTableOf(source?.linkedTableId);
-    const target = linked?.fields?.find(item => item.id === field.lookupTargetFieldId);
-    return { icon: '🔒', text: `同步自：${source?.label || '連結'} > ${target?.label || '欄位'}` };
-  }
-  return null;
-}
-
-export function lookupTooltip(table, field) {
-  const source = table?.fields?.find(item => item.id === field.lookupSourceFieldId);
-  const name = linkedTableOf(source?.linkedTableId)?.name || source?.label || '來源表單';
-  return `此欄位由「${name}」自動同步，點擊關聯標籤即可修改原始資料`;
 }

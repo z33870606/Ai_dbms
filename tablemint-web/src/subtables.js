@@ -33,6 +33,16 @@ export function subtablesOf(parent, tables) {
   return found;
 }
 
+/** 子表格欄位：隱藏指向母表的 Link，以及從那個 Link 帶出的 Lookup。 */
+export function subtableColumns(table, linkField) {
+  return (table?.fields || []).filter(field => {
+    if (!field.isActive) return false;
+    if (linkField && field.id === linkField.id) return false;
+    if (field.type === 'lookup' && linkField && field.lookupSourceFieldId === linkField.id) return false;
+    return true;
+  });
+}
+
 export function subtableHeading(entry, entries) {
   const name = entry.table.name || '子表';
   const duplicates = (entries || []).filter(item => item.table.id === entry.table.id).length > 1;

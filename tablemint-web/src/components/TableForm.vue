@@ -4,6 +4,7 @@ import { api } from '../api';
 import { allocateFieldKey, emptyFieldDraft, fieldTypeNames, showToast, store, toFieldPayload } from '../store';
 
 const emit = defineEmits(['save', 'close']);
+const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link'];
 const name = ref('');
 const drafts = reactive([emptyFieldDraft()]);
 const otherTables = store.tables;
@@ -101,11 +102,7 @@ function submit() {
         </label>
         <label class="compact-field">型態
           <select v-model="draft.type" class="form-select form-select-sm">
-            <option value="text">文字</option>
-            <option value="number">數字</option>
-            <option value="date">日期</option>
-            <option value="singleSelect">單選</option>
-            <option value="link">從其他表單選擇</option>
+            <option v-for="type in fieldTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
           </select>
         </label>
         <button class="btn btn-sm btn-outline-danger" type="button" @click="removeRow(index)">×</button>
@@ -123,7 +120,6 @@ function submit() {
             <option value="" disabled>請選擇資料表</option>
             <option v-for="table in otherTables" :key="table.id" :value="table.id">{{ table.name }}</option>
           </select>
-          <small class="form-text">填表時從那張表單挑一筆。若要連電話、地址一起出現，等這張表建好後再設。</small>
         </label>
         <label class="required-check"><input v-model="draft.required" type="checkbox"> 必填欄位</label>
       </div>

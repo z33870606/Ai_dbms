@@ -14,6 +14,7 @@ const required = ref(false);
 const numberMode = ref('decimal');
 const optionsText = ref('');
 const busy = ref(false);
+const fieldTypes = ['text', 'number', 'date', 'singleSelect'];
 
 async function load() {
   presets.value = await api('/api/field-presets');
@@ -75,10 +76,7 @@ onMounted(load);
       </label>
       <label>型態
         <select v-model="type" class="form-select">
-          <option value="text">文字</option>
-          <option value="number">數字</option>
-          <option value="date">日期</option>
-          <option value="singleSelect">單選</option>
+          <option v-for="fieldType in fieldTypes" :key="fieldType" :value="fieldType">{{ fieldTypeNames[fieldType] }}</option>
         </select>
       </label>
       <label v-if="type === 'number'">數字格式

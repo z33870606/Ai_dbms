@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { listWorkspaceTables, subtableHeading, subtablesOf } from './subtables.js';
+import { listWorkspaceTables, subtableColumns, subtableHeading, subtablesOf } from './subtables.js';
 
 const orders = { id: 'orders', name: '訂單', fields: [] };
 const lineLink = {
@@ -51,6 +51,21 @@ describe('subtablesOf', () => {
     assert.deepEqual(found.map(item => item.linkField.fieldKey), ['order', 'source_order']);
     assert.equal(subtableHeading(found[0], found), '子表格 / 明細列（訂單明細（訂單））');
     assert.equal(subtableHeading(found[0], [found[0]]), '子表格 / 明細列（訂單明細）');
+  });
+
+  it('hides the parent link and lookups that read it', () => {
+    const parentLink = { id: 'order-link', fieldKey: 'order_id', type: 'link', isActive: true };
+    const columns = subtableColumns({
+      fields: [
+        parentLink,
+        { id: 'customer-name', fieldKey: 'customer_name', type: 'lookup', isActive: true, lookupSourceFieldId: 'order-link' },
+        { id: 'product', fieldKey: 'product_id', type: 'link', isActive: true, linkedTableId: 'products' },
+        { id: 'product-name', fieldKey: 'product_name', type: 'lookup', isActive: true, lookupSourceFieldId: 'product' },
+        { id: 'qty', fieldKey: 'quantity', type: 'number', isActive: true },
+        { id: 'old', fieldKey: 'note', type: 'text', isActive: false },
+      ],
+    }, parentLink);
+    assert.deepEqual(columns.map(field => field.fieldKey), ['product_id', 'product_name', 'quantity']);
   });
 
   it('sorts child tables by name and prefers the cache over the list', () => {

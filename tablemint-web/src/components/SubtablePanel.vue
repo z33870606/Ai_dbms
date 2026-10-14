@@ -10,6 +10,7 @@ import {
   showToast,
   store,
 } from '../store';
+import { subtableColumns } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 
 const props = defineProps({
@@ -36,8 +37,7 @@ const lookupText = reactive({});
 
 const live = computed(() => Boolean(props.parentRecordId));
 const editable = computed(() => !props.readonly && canEditRecords());
-const columns = computed(() => props.table.fields.filter(field =>
-  field.isActive && field.id !== props.linkField.id));
+const columns = computed(() => subtableColumns(props.table, props.linkField));
 const rows = computed(() => (live.value ? serverItems.value : drafts.value));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const countLabel = computed(() => (live.value ? total.value : drafts.value.length));
@@ -265,6 +265,12 @@ function display(row, field) {
   return String(value);
 }
 
+function onRowClick(event, row, index) {
+  if (!editable.value) return;
+  if (event.target.closest('button, a, .link-badge')) return;
+  openEdit(row, index);
+}
+
 function openCell(field, row) {
   const recordId = row.data?.[field.fieldKey];
   if (!field.linkedTableId || !recordId) return;
@@ -367,7 +373,11 @@ watch(() => store.linkedRevision, () => {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="(row, index) in rows" :key="row.id">
+          <tr
+            v-for="(row, index) in rows"
+            :key="row.id"
+            :class="{ 'data-row': editable }"
+            @click="onRowClick($event, row, index)">
             <td v-for="field in columns" :key="field.id">
               <button
                 v-if="field.type === 'link' && row.data?.[field.fieldKey]"
@@ -418,8 +428,7 @@ watch(() => store.linkedRevision, () => {
           :linked-table-id="field.linkedTableId"
           @open="openEditorLink(field)" />
         <template v-else-if="field.type === 'lookup'">
-          <input class="form-control" :value="lookupText[field.fieldKey] || ''" readonly tabindex="-1" aria-readonly="true">
-          <small class="field-note">由連結帶出，不能修改</small>
+          <input class="form-control lookup-value" :value="lookupText[field.fieldKey] || ''" disabled readonly tabindex="-1" aria-readonly="true">
         </template>
         <input
           v-else

@@ -17,7 +17,7 @@ const record = ref(null);
 const error = ref('');
 const loading = ref(false);
 const title = computed(() => {
-  const sheet = table.value?.name || '來源表單';
+  const sheet = table.value?.name || '來源 Table';
   const name = table.value && record.value ? recordLabel(table.value, record.value) : props.label;
   return `${sheet} 詳情 — ${name || '這筆資料'}`;
 });

@@ -2,16 +2,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using ClosedXML.Excel;
-using System.Security.Claims;
-using System.Text.Encodings.Web;
 using System.Text.Json;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Hosting;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Presets;
 using TableMint.Application.Errors;
@@ -86,13 +82,38 @@ public sealed class TablesApiTests
     [Fact]
     public async Task Tables_endpoint_requires_authentication_when_authgear_is_enabled()
     {
-        await using var factory = new WebApplicationFactory<Program>();
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("Authentication:BypassAuth", "false");
+            builder.UseSetting("Authgear:Enabled", "true");
+        });
         using var client = factory.CreateClient(
             new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
 
         var response = await client.GetAsync("/api/tables");
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Testing_bypass_accepts_protected_endpoints_as_the_default_admin()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var client = factory.CreateClient();
+        Assert.Equal(
+            "Testing",
+            factory.Services.GetRequiredService<IHostEnvironment>().EnvironmentName);
+
+        var tables = await client.GetAsync("/api/tables");
+        var me = await client.GetFromJsonAsync<JsonElement>("/api/auth/me");
+
+        Assert.Equal(HttpStatusCode.OK, tables.StatusCode);
+        Assert.Equal("test-system-user", me.GetProperty("id").GetString());
+        Assert.Contains(
+            "admin",
+            me.GetProperty("authgearRoles").EnumerateArray().Select(role => role.GetString()));
+        Assert.Equal("admin", me.GetProperty("roles")[0].GetString());
     }
 
     [Fact]
@@ -1167,6 +1188,22 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public void Production_refuses_to_start_when_authentication_bypass_is_enabled()
+    {
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.UseSetting("Authentication:BypassAuth", "true");
+        });
+
+        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+
+        Assert.Contains(
+            "Authentication:BypassAuth is not allowed",
+            error.ToString());
+    }
+
+    [Fact]
     public async Task Import_creates_a_table_and_records_from_edited_rows()
     {
         await using var factory = new ApiFactory();
@@ -1497,10 +1534,59 @@ public sealed class TablesApiTests
         return tableBody.RootElement.GetProperty("id").GetGuid();
     }
 
-    private sealed class ApiFactory : WebApplicationFactory<Program>
+    [Fact]
+    public async Task Order_demo_seeds_master_detail_records_and_refuses_a_second_copy()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var created = await client.PostAsync("/api/demo/orders", null);
+        Assert.Equal(HttpStatusCode.NoContent, created.StatusCode);
+
+        var tablesResponse = await client.GetAsync("/api/tables");
+        Assert.Equal(HttpStatusCode.OK, tablesResponse.StatusCode);
+        using var tablesBody = JsonDocument.Parse(await tablesResponse.Content.ReadAsStringAsync());
+        var tables = tablesBody.RootElement.EnumerateArray().ToArray();
+        Assert.Equal(
+            new[] { "商品目錄", "客戶名單", "訂單主檔", "訂單明細" }.OrderBy(name => name, StringComparer.Ordinal),
+            tables.Select(table => table.GetProperty("name").GetString()!).OrderBy(name => name, StringComparer.Ordinal));
+
+        var orders = tables.Single(table => table.GetProperty("name").GetString() == "訂單主檔");
+        var lines = tables.Single(table => table.GetProperty("name").GetString() == "訂單明細");
+        var orderFields = orders.GetProperty("fields").EnumerateArray()
+            .Select(field => field.GetProperty("fieldKey").GetString())
+            .ToArray();
+        Assert.Contains("customer_name", orderFields);
+        Assert.DoesNotContain("product_name", orderFields);
+
+        var orderPage = await client.GetAsync(
+            $"/api/tables/{orders.GetProperty("id").GetGuid()}/records?pageSize=20");
+        using var orderBody = JsonDocument.Parse(await orderPage.Content.ReadAsStringAsync());
+        var order = orderBody.RootElement.GetProperty("items").EnumerateArray()
+            .Single(item => item.GetProperty("data").GetProperty("order_no").GetString() == "ORD20260100");
+        Assert.Equal("溫立誠", order.GetProperty("lookups").GetProperty("customer_name").GetString());
+        Assert.False(order.GetProperty("data").TryGetProperty("customer_name", out _));
+
+        var linePage = await client.GetAsync(
+            $"/api/tables/{lines.GetProperty("id").GetGuid()}/records?pageSize=20&filterField=order_id&filterValue={order.GetProperty("id").GetGuid()}");
+        using var lineBody = JsonDocument.Parse(await linePage.Content.ReadAsStringAsync());
+        var lineItems = lineBody.RootElement.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, lineItems.Length);
+        var cable = lineItems.Single(item =>
+            item.GetProperty("lookups").GetProperty("product_name").GetString() == "充電線");
+        Assert.Equal("行動配件", cable.GetProperty("lookups").GetProperty("product_category").GetString());
+        Assert.False(cable.GetProperty("data").TryGetProperty("product_name", out _));
+        Assert.False(cable.GetProperty("data").TryGetProperty("unit_price", out _));
+
+        var again = await client.PostAsync("/api/demo/orders", null);
+        Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
+    }
+
+    private sealed class ApiFactory : TableMintWebApplicationFactory
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            base.ConfigureWebHost(builder);
             builder.UseSetting("Authgear:Enabled", "false");
             builder.ConfigureServices(services =>
             {
@@ -1528,21 +1614,14 @@ public sealed class TablesApiTests
         }
     }
 
-    private sealed class WorkspaceApiFactory : WebApplicationFactory<Program>
+    private sealed class WorkspaceApiFactory : TableMintWebApplicationFactory
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
+            base.ConfigureWebHost(builder);
             builder.UseSetting("Authgear:Enabled", "true");
             builder.ConfigureServices(services =>
             {
-                services.AddAuthentication(options =>
-                    {
-                        options.DefaultAuthenticateScheme = "Test";
-                        options.DefaultChallengeScheme = "Test";
-                    })
-                    .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>(
-                        "Test",
-                        _ => { });
                 services.RemoveAll<ITableRepository>();
                 services.RemoveAll<IRecordRepository>();
                 services.RemoveAll<IWorkspaceProvisioner>();
@@ -1567,32 +1646,6 @@ public sealed class TablesApiTests
                 services.RemoveAll<IFieldPresetRepository>();
                 services.AddSingleton<IFieldPresetRepository, InMemoryFieldPresetRepository>();
             });
-        }
-    }
-
-    private sealed class TestAuthenticationHandler(
-        IOptionsMonitor<AuthenticationSchemeOptions> options,
-        ILoggerFactory logger,
-        UrlEncoder encoder)
-        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
-    {
-        protected override Task<AuthenticateResult> HandleAuthenticateAsync()
-        {
-            if (!Request.Headers.TryGetValue("X-Test-User", out var userId))
-            {
-                return Task.FromResult(AuthenticateResult.NoResult());
-            }
-
-            var claims = new List<Claim> { new("sub", userId.ToString()) };
-            if (!userId.ToString().StartsWith("noname-", StringComparison.Ordinal))
-            {
-                claims.Add(new Claim("email", $"{userId}@example.com"));
-            }
-            var identity = new ClaimsIdentity(claims, Scheme.Name);
-            var ticket = new AuthenticationTicket(
-                new ClaimsPrincipal(identity),
-                Scheme.Name);
-            return Task.FromResult(AuthenticateResult.Success(ticket));
         }
     }
 

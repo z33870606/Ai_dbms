@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { canManageSchema, fieldTypeNames, store } from '../store';
 
-const emit = defineEmits(['create', 'import', 'open', 'presets']);
+const emit = defineEmits(['create', 'import', 'open', 'presets', 'demo']);
 
 const presets = ref([]);
 const workspaceName = computed(() => store.user?.workspace?.name || '我的工作區');
@@ -24,7 +24,10 @@ onMounted(async () => {
       <p class="home-kicker">{{ workspaceName }}</p>
       <h2>一起把資料填成表。</h2>
       <p class="home-lead">建立新資料表或直接匯入 Excel，並一鍵套用工作區常用欄位，快速完成配置。</p>
-      <button v-if="canManageSchema()" class="btn btn-mint" type="button" @click="emit('create')">建立 Table</button>
+      <div v-if="canManageSchema()" class="d-flex flex-wrap gap-2">
+        <button class="btn btn-mint" type="button" @click="emit('create')">建立 Table</button>
+        <button class="btn btn-outline-secondary" type="button" @click="emit('demo')">匯入訂單範例</button>
+      </div>
     </article>
 
     <div class="home-split" :class="{ single: !canManageSchema() }">
@@ -72,7 +75,7 @@ onMounted(async () => {
     <section v-if="canManageSchema()" class="home-panel home-steps">
       <header><span>步驟</span></header>
       <ol>
-        <li><b>01</b><span>建立表單<small>從空白開始，或直接匯入現有檔案</small></span></li>
+        <li><b>01</b><span>建立 Table<small>從空白開始，或直接匯入現有檔案</small></span></li>
         <li><b>02</b><span>配置欄位<small>自訂結構，或一鍵套用工作區常用欄位</small></span></li>
         <li><b>03</b><span>填入資料<small>開始新增紀錄，輕鬆管理每一筆數據</small></span></li>
       </ol>

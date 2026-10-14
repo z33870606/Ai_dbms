@@ -18,8 +18,21 @@ var authgearEnabled = builder.Configuration.GetValue("Authgear:Enabled", true);
 var authgearEndpoint = builder.Configuration["Authgear:Endpoint"]?.TrimEnd('/');
 var authgearClientId = builder.Configuration["Authgear:ClientId"];
 var authgearAudience = builder.Configuration["Authgear:Audience"];
+var bypassRequested = builder.Configuration.GetValue("Authentication:BypassAuth", false);
+var bypassEnvironment = builder.Environment.IsEnvironment("Testing")
+    || builder.Environment.IsDevelopment();
 
-if (authgearEnabled && string.IsNullOrWhiteSpace(authgearEndpoint))
+// 略過 Authgear JWT 只允許 Testing 與 Development，而且必須明確打開 Authentication:BypassAuth。
+// 其他環境（含 Production）只要看到這個開關就拒絕啟動。
+if (bypassRequested && !bypassEnvironment)
+{
+    throw new InvalidOperationException(
+        "Authentication:BypassAuth is not allowed outside the Testing and Development environments.");
+}
+
+var bypassAuth = bypassRequested && bypassEnvironment;
+
+if (authgearEnabled && !bypassAuth && string.IsNullOrWhiteSpace(authgearEndpoint))
 {
     throw new InvalidOperationException("Authgear:Endpoint is required when authentication is enabled.");
 }
@@ -39,25 +52,48 @@ builder.Services.AddControllers()
             new JsonStringEnumConverter(JsonNamingPolicy.CamelCase)));
 builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
-builder.Services
-    .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
-    .AddJwtBearer(options =>
+if (bypassAuth)
+{
+    if (builder.Configuration["TableMint:DefaultTenantId"] is not string defaultWorkspaceId
+        || !Guid.TryParse(defaultWorkspaceId, out _))
     {
-        options.Authority = authgearEndpoint;
-        options.RequireHttpsMetadata = authgearEnabled;
-        options.MapInboundClaims = false;
-        options.TokenValidationParameters = new TokenValidationParameters
+        throw new InvalidOperationException(
+            "TableMint:DefaultTenantId must be a valid GUID when authentication bypass is enabled.");
+    }
+
+    builder.Services
+        .AddAuthentication(BypassAuthenticationHandler.SchemeName)
+        .AddScheme<BypassAuthenticationOptions, BypassAuthenticationHandler>(
+            BypassAuthenticationHandler.SchemeName,
+            options =>
+            {
+                options.UserId = BypassAuthenticationHandler.DefaultUserId;
+                options.Role = "admin";
+                options.WorkspaceId = defaultWorkspaceId;
+            });
+}
+else
+{
+    builder.Services
+        .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
+        .AddJwtBearer(options =>
         {
-            ValidIssuer = authgearEndpoint,
-            // 設定 Authgear:Audience 後才驗證 aud；未設定時維持原本行為，避免既有部署突然全部 401。
-            ValidateAudience = !string.IsNullOrWhiteSpace(authgearAudience),
-            ValidAudience = authgearAudience,
-            ValidateLifetime = true,
-            ValidateIssuerSigningKey = true,
-            NameClaimType = "email",
-            RoleClaimType = AuthorizationPolicies.RoleClaimType,
-        };
-    });
+            options.Authority = authgearEndpoint;
+            options.RequireHttpsMetadata = authgearEnabled;
+            options.MapInboundClaims = false;
+            options.TokenValidationParameters = new TokenValidationParameters
+            {
+                ValidIssuer = authgearEndpoint,
+                // 設定 Authgear:Audience 後才驗證 aud；未設定時維持原本行為，避免既有部署突然全部 401。
+                ValidateAudience = !string.IsNullOrWhiteSpace(authgearAudience),
+                ValidAudience = authgearAudience,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                NameClaimType = "email",
+                RoleClaimType = AuthorizationPolicies.RoleClaimType,
+            };
+        });
+}
 builder.Services.AddAuthorization(options =>
 {
     AddRolePolicy(options, AuthorizationPolicies.ReadData, AuthorizationPolicies.Readers);
@@ -94,6 +130,13 @@ else
 builder.Services.AddScoped<DemoDataSeeder>();
 
 var app = builder.Build();
+
+if (bypassAuth)
+{
+    app.Logger.LogWarning(
+        "Authentication bypass is enabled for the {Environment} environment. Authgear JWT validation is not used.",
+        app.Environment.EnvironmentName);
+}
 
 if (!authgearEnabled)
 {

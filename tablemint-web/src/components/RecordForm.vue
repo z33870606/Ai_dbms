@@ -153,12 +153,12 @@ function openLink(field) {
         @open="openLink(field)" />
       <template v-else-if="field.type === 'lookup'">
         <input
-          class="form-control"
+          class="form-control lookup-value"
           :value="lookupText[field.fieldKey] || ''"
+          disabled
           readonly
           tabindex="-1"
           aria-readonly="true">
-        <small class="field-note">由連結帶出，不能修改</small>
       </template>
       <input
         v-else

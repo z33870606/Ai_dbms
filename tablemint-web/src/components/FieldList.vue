@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue';
-import { canManageSchema, fieldRelation, fieldTypeNames } from '../store';
+import { canManageSchema, fieldTypeNames } from '../store';
 
 const props = defineProps({
   table: { type: Object, required: true },
@@ -18,8 +18,6 @@ watch(
 );
 
 function typeLabel(field) {
-  const relation = fieldRelation(props.table, field);
-  if (relation) return `${relation.icon} ${relation.text}`;
   return fieldTypeNames[field.type] || field.type;
 }
 

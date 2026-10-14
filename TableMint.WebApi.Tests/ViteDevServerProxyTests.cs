@@ -13,7 +13,7 @@ public sealed class ViteDevServerProxyTests
     {
         await using var vite = new FakeVite();
         await vite.StartAsync();
-        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        await using var factory = new TableMintWebApplicationFactory().WithWebHostBuilder(builder =>
         {
             builder.UseSetting("Vite:DevServer", vite.Url);
         });

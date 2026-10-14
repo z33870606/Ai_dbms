@@ -17,6 +17,7 @@ const labels = ref({});
 const selectedLabel = ref('');
 const truncated = ref(false);
 const loading = ref(false);
+const menuOpen = ref(!props.modelValue);
 let timer = 0;
 
 async function labelOf(record) {
@@ -53,16 +54,26 @@ async function loadChoices() {
 }
 
 function pick(record) {
-  emit('update:modelValue', record.id);
   selectedLabel.value = labels.value[record.id] || record.id.slice(0, 8);
+  menuOpen.value = false;
+  query.value = '';
+  emit('update:modelValue', record.id);
 }
 
 function clear() {
   emit('update:modelValue', '');
   selectedLabel.value = '';
+  query.value = '';
+  menuOpen.value = true;
+  loadChoices();
 }
 
+watch(() => props.modelValue, (value) => {
+  menuOpen.value = !value;
+  if (!value) selectedLabel.value = '';
+});
 watch(query, () => {
+  if (!menuOpen.value) return;
   window.clearTimeout(timer);
   timer = window.setTimeout(loadChoices, 250);
 });
@@ -81,12 +92,12 @@ onMounted(loadChoices);
       <button v-if="!disabled" class="btn btn-sm btn-link" type="button" @click="clear">清除</button>
     </div>
     <input
-      v-if="!disabled"
+      v-if="!disabled && menuOpen"
       v-model="query"
       class="form-control"
       :required="required && !modelValue"
       placeholder="搜尋要連結的資料">
-    <div v-if="!disabled" class="link-menu mt-2">
+    <div v-if="!disabled && menuOpen" class="link-menu mt-2">
       <div v-if="loading" class="px-3 py-2 text-secondary small">載入中…</div>
       <button v-for="record in choices" :key="record.id" type="button" @click="pick(record)">
         {{ labels[record.id] || record.id.slice(0, 8) }}
