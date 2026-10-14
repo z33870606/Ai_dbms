@@ -34,6 +34,10 @@ SingleSelect 欄位允許的一個值。`value` 不可變，畫面上的 label �
 指向另一張 Table 某一筆 Record 的欄位型別。Field Definition 建立時綁定目標 Table（`LinkedTableId`），之後不可改；Record 存的是目標 Record 的 Id。
 避免：把 Guid 塞進文字欄位、資料庫外鍵指向 `jsonb` 裡的某個屬性。
 
+**子表格**
+另一張 Table。它有一個啟用中的 Link，目標是目前這張 Table。工作台把它嵌在母表的單筆資料裡，用來維護明細。不另建 SQL 資料表。
+避免：明細資料表、把訂單明細寫成母表上的固定欄位。
+
 **Lookup**
 從同一張 Table 的某個 Link，讀出目標 Record 上一個欄位的值。這個值在讀取當下計算，不寫進 Record。
 避免：把帶出的值再存一份、寫死某一張訂單或客戶表。

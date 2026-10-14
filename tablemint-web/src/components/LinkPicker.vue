@@ -7,6 +7,7 @@ const props = defineProps({
   modelValue: { type: String, default: '' },
   linkedTableId: { type: String, required: true },
   required: { type: Boolean, default: false },
+  disabled: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue', 'open']);
 
@@ -77,14 +78,15 @@ onMounted(loadChoices);
         @click="emit('open')">
         🔗 {{ selectedLabel || modelValue.slice(0, 8) }}
       </button>
-      <button class="btn btn-sm btn-link" type="button" @click="clear">清除</button>
+      <button v-if="!disabled" class="btn btn-sm btn-link" type="button" @click="clear">清除</button>
     </div>
     <input
+      v-if="!disabled"
       v-model="query"
       class="form-control"
       :required="required && !modelValue"
       placeholder="搜尋要連結的資料">
-    <div class="link-menu mt-2">
+    <div v-if="!disabled" class="link-menu mt-2">
       <div v-if="loading" class="px-3 py-2 text-secondary small">載入中…</div>
       <button v-for="record in choices" :key="record.id" type="button" @click="pick(record)">
         {{ labels[record.id] || record.id.slice(0, 8) }}

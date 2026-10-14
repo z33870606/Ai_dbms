@@ -16,7 +16,7 @@ TableMint 是以中繼資料驅動（Metadata-Driven）的輕量級無程式碼�
 - 登入者個人 Workspace 與 Tenant 資料隔離
 - RFC Problem Details 錯誤回應
 - PostgreSQL migrations、Docker Compose、Demo Seed
-- 薄型操作介面：建立 Table、檢視 Fields、管理 Records
+- 薄型操作介面：建立 Table、檢視 Fields、管理 Records，並在母表的單筆畫面嵌子表格
 - Swagger UI 技術測試介面
 - Authgear 登入、JWT 驗證與 Workspace 角色權限
 
@@ -173,7 +173,7 @@ Content-Type: application/json
 GET /api/tables/{tableId}/records?page=1&pageSize=20&sortBy=updatedAt&sortDirection=descending&filterField=status&filterValue=active
 ```
 
-`filterValue` 會依 Field Type 解析。Number 使用 JSON number 比對；Date 只接受 `YYYY-MM-DD`。
+`filterValue` 會依 Field Type 解析。Number 使用 JSON number 比對；Date 只接受 `YYYY-MM-DD`；Link 比對目標 Record Id 的標準小寫 Guid。
 
 ### 4. 使用 Version 更新
 
@@ -241,7 +241,11 @@ PATCH 先把送入的欄位合併進現有資料，再對完整 Record 重新驗
 
 ### 查詢
 
-Record 列表可分頁，每頁 1 到 100 筆。可依建立時間或修改時間排序，並對單一 Field 做等值篩選；比較方式依 Field Type。篩選指定不存在、已停用或型態不符的 Field 時回 `400`。
+Record 列表可分頁，每頁 1 到 100 筆。可依建立時間或修改時間排序，並對單一 Field 做等值篩選；比較方式依 Field Type。篩選指定不存在、已停用或型態不符的 Field 時回 `400`。Lookup 不能拿來篩選。Link 的篩選值是目標 Record Id。
+
+### 子表格
+
+子表格不是新的欄位型別，也不另建 SQL 資料表。同一 Workspace 裡，另一張 Table 若有啟用中的 Link，且目標是目前這張 Table，工作台就在母表的新增、修改與檢視畫面下方嵌一層明細。讀寫仍走子表的 Record API：`filterField` 是那個 Link 的 Field Key，`filterValue` 是母表 Record Id。指向母表的 Link 不在明細裡再顯示。新增母表時可先留下明細，主表建立成功後再依序寫入。`viewer` 只能看明細。欄位很多時，列表與子表格橫向捲動，儲存格文字和操作按鈕保持同一行。
 
 ### 並行與隔離
 

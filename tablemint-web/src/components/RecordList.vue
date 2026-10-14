@@ -139,8 +139,8 @@ defineExpose({ load });
         <thead>
           <tr>
             <th v-for="field in fields" :key="field.id">{{ field.type === 'link' ? '🔗 ' : '' }}{{ field.label }}</th>
-            <th>更新時間</th>
-            <th></th>
+            <th class="cell-time">更新時間</th>
+            <th class="cell-actions"></th>
           </tr>
         </thead>
         <tbody>
@@ -156,11 +156,14 @@ defineExpose({ load });
               <span v-else-if="field.type === 'singleSelect' && record.data?.[field.fieldKey]" class="pill">{{ display(record, field) }}</span>
               <span v-else>{{ display(record, field) }}</span>
             </td>
-            <td>{{ formatTime(record.updatedAt) }}</td>
-            <td>
-              <div v-if="canEditRecords()" class="d-flex justify-content-end gap-1">
+            <td class="cell-time">{{ formatTime(record.updatedAt) }}</td>
+            <td class="cell-actions">
+              <div v-if="canEditRecords()" class="d-flex justify-content-end gap-1 flex-nowrap">
                 <button class="btn btn-sm btn-outline-secondary" type="button" @click="$emit('edit', record)">編輯</button>
                 <button class="btn btn-sm btn-outline-danger" type="button" @click="remove(record)">刪除</button>
+              </div>
+              <div v-else class="d-flex justify-content-end flex-nowrap">
+                <button class="btn btn-sm btn-outline-secondary" type="button" @click="$emit('edit', record)">檢視</button>
               </div>
             </td>
           </tr>

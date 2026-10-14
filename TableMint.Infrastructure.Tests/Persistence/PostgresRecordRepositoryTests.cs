@@ -167,6 +167,51 @@ public sealed class PostgresRecordRepositoryTests
     }
 
     [Fact]
+    public async Task Link_filter_matches_the_stored_record_id_string()
+    {
+        var tenantId = Guid.NewGuid();
+        var table = Table.Create(Guid.NewGuid(), tenantId, "明細篩選", DateTimeOffset.UtcNow);
+        var parentId = Guid.Parse("11111111-1111-4111-8111-111111111111");
+        var otherId = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        using var matchData = JsonDocument.Parse(
+            $$"""{"order":"{{parentId:D}}","note":"這一筆"}""");
+        using var otherData = JsonDocument.Parse(
+            $$"""{"order":"{{otherId:D}}"}""");
+        using var wrongKeyData = JsonDocument.Parse(
+            $$"""{"note":"{{parentId:D}}"}""");
+        var match = DomainRecord.Create(
+            Guid.NewGuid(), tenantId, table.Id, matchData.RootElement, 1, DateTimeOffset.UtcNow);
+        var other = DomainRecord.Create(
+            Guid.NewGuid(), tenantId, table.Id, otherData.RootElement, 1, DateTimeOffset.UtcNow);
+        var wrongKey = DomainRecord.Create(
+            Guid.NewGuid(), tenantId, table.Id, wrongKeyData.RootElement, 1, DateTimeOffset.UtcNow);
+
+        await using (var writeContext = CreateContext())
+        {
+            await writeContext.Database.MigrateAsync();
+            await EnsureWorkspaceAsync(writeContext, tenantId);
+            var repository = new PostgresRecordRepository(writeContext);
+            await new PostgresTableRepository(writeContext).AddAsync(table, default);
+            await repository.AddAsync(match, default);
+            await repository.AddAsync(other, default);
+            await repository.AddAsync(wrongKey, default);
+        }
+
+        await using var readContext = CreateContext();
+        var page = await new PostgresRecordRepository(readContext).QueryAsync(
+            tenantId,
+            table.Id,
+            new RecordQuery(
+                1,
+                10,
+                FilterFieldKey: "order",
+                FilterValue: JsonSerializer.SerializeToElement(parentId.ToString("D"))),
+            default);
+
+        Assert.Equal(match.Id, Assert.Single(page.Items).Id);
+    }
+
+    [Fact]
     public async Task Text_search_is_case_insensitive_and_treats_wildcards_literally()
     {
         var tenantId = Guid.NewGuid();

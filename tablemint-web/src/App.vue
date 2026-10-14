@@ -371,9 +371,17 @@ function onLinkedSaved() {
   workspaceRef.value?.reloadRecords();
 }
 
-async function saveRecord(data) {
+const recordDialogTitle = computed(() => {
+  if (!canEditRecords()) return '檢視資料';
+  return editingRecord.value ? '修改資料' : '新增資料';
+});
+
+async function saveRecord(payload) {
+  const data = payload?.data;
+  const childDrafts = Array.isArray(payload?.childDrafts) ? payload.childDrafts : [];
+  if (!data) return;
+  const table = selectedTable.value;
   try {
-    const table = selectedTable.value;
     if (editingRecord.value) {
       await api(`/api/tables/${table.id}/records/${editingRecord.value.id}`, {
         method: 'PATCH',
@@ -381,13 +389,32 @@ async function saveRecord(data) {
       });
       showToast('資料已更新');
     } else {
-      await api(`/api/tables/${table.id}/records`, { method: 'POST', body: { data } });
-      showToast('資料已新增');
+      const created = await api(`/api/tables/${table.id}/records`, { method: 'POST', body: { data } });
+      const failed = [];
+      for (const draft of childDrafts) {
+        try {
+          await api(`/api/tables/${draft.tableId}/records`, {
+            method: 'POST',
+            body: { data: { ...draft.data, [draft.linkFieldKey]: created.id } },
+          });
+        } catch (error) {
+          failed.push(error.message);
+        }
+      }
+      if (failed.length) {
+        showToast(`主表已建立，但有 ${failed.length} 筆明細沒有寫入。請開啟這筆資料補上。`, 'error');
+      } else {
+        showToast(childDrafts.length ? '資料與明細已新增' : '資料已新增');
+      }
     }
     dialog.value = null;
     editingRecord.value = null;
-    selectedTable.value = await api(`/api/tables/${table.id}`);
-    workspaceRef.value?.reloadRecords();
+    try {
+      selectedTable.value = await api(`/api/tables/${table.id}`);
+      workspaceRef.value?.reloadRecords();
+    } catch (error) {
+      showToast(error.message, 'error');
+    }
   } catch (error) {
     showToast(error.message, 'error');
   }
@@ -406,7 +433,7 @@ async function deleteTable() {
 }
 
 function openRecord(record = null) {
-  if (!canEditRecords()) {
+  if (!record && !canEditRecords()) {
     showToast('你的帳號只有檢視權限', 'error');
     return;
   }
@@ -574,12 +601,13 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
   <ModalDialog
     v-if="dialog === 'record'"
-    :title="editingRecord ? '修改資料' : '新增資料'"
-    size="lg"
+    :title="recordDialogTitle"
+    size="record"
     @close="dialog = null">
     <RecordForm
       :table="selectedTable"
       :record="editingRecord"
+      :readonly="!canEditRecords()"
       @save="saveRecord"
       @open-source="openLinkedRecord"
       @close="dialog = null" />

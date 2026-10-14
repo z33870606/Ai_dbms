@@ -1,14 +1,22 @@
 <script setup>
-import { computed, reactive, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { getTable, lookupDisplay, showToast, store } from '../store';
+import { listWorkspaceTables, subtableHeading, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
+import SubtablePanel from './SubtablePanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
   record: { type: Object, default: null },
+  readonly: { type: Boolean, default: false },
 });
 const emit = defineEmits(['save', 'close', 'open-source']);
+const subtableRefs = ref([]);
+const children = computed(() => {
+  const tables = listWorkspaceTables(store.tables, store.tableCache);
+  return subtablesOf(props.table, tables);
+});
 
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const values = reactive({});
@@ -88,9 +96,28 @@ function collect() {
   return data;
 }
 
-function submit() {
+function panels() {
+  const value = subtableRefs.value;
+  if (Array.isArray(value)) return value.filter(Boolean);
+  return value ? [value] : [];
+}
+
+async function submit() {
+  if (props.readonly) return;
   const data = collect();
-  if (data) emit('save', data);
+  if (!data) return;
+  const openPanels = panels();
+  for (const panel of openPanels) {
+    if (panel.saveOpenEditor && !await panel.saveOpenEditor()) return;
+  }
+  const childDrafts = [];
+  for (const panel of openPanels) {
+    if (!panel.pendingDrafts) continue;
+    const drafts = await panel.pendingDrafts();
+    if (drafts == null) return;
+    childDrafts.push(...drafts);
+  }
+  emit('save', { data, childDrafts });
 }
 
 function openLink(field) {
@@ -109,7 +136,8 @@ function openLink(field) {
         v-if="field.type === 'singleSelect'"
         v-model="values[field.fieldKey]"
         class="form-select"
-        :required="field.required">
+        :required="field.required && !readonly"
+        :disabled="readonly">
         <option value="">請選擇</option>
         <option
           v-for="option in field.options.filter(item => item.isActive || item.value === values[field.fieldKey])"
@@ -120,7 +148,8 @@ function openLink(field) {
         v-else-if="field.type === 'link' && field.linkedTableId"
         v-model="values[field.fieldKey]"
         :linked-table-id="field.linkedTableId"
-        :required="field.required"
+        :required="field.required && !readonly"
+        :disabled="readonly"
         @open="openLink(field)" />
       <template v-else-if="field.type === 'lookup'">
         <input
@@ -136,16 +165,28 @@ function openLink(field) {
         v-model="values[field.fieldKey]"
         class="form-control"
         :type="inputType(field)"
-        :required="field.required"
+        :required="field.required && !readonly"
+        :disabled="readonly"
         :step="field.type === 'number' ? (field.numberMode === 'integer' ? '1' : 'any') : undefined"
         :min="field.min"
         :max="field.max"
         :minlength="field.minLength"
         :maxlength="field.maxLength">
     </label>
+    <SubtablePanel
+      v-for="child in children"
+      :key="`${child.table.id}:${child.linkField.id}`"
+      ref="subtableRefs"
+      class="wide"
+      :title="subtableHeading(child, children)"
+      :table="child.table"
+      :link-field="child.linkField"
+      :parent-record-id="record?.id || ''"
+      :readonly="readonly"
+      @open-link="emit('open-source', $event)" />
     <div class="wide d-flex justify-content-end gap-2 mt-2">
-      <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>
-      <button class="btn btn-mint" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
+      <button class="btn btn-link" type="button" @click="$emit('close')">{{ readonly ? '關閉' : '取消' }}</button>
+      <button v-if="!readonly" class="btn btn-mint" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
     </div>
   </form>
 </template>

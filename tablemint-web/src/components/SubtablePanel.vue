@@ -1,0 +1,441 @@
+<script setup>
+import { computed, reactive, ref, watch } from 'vue';
+import { api, buildQuery } from '../api';
+import {
+  canEditRecords,
+  confirmAction,
+  getTable,
+  lookupDisplay,
+  recordLabel,
+  showToast,
+  store,
+} from '../store';
+import LinkPicker from './LinkPicker.vue';
+
+const props = defineProps({
+  title: { type: String, required: true },
+  table: { type: Object, required: true },
+  linkField: { type: Object, required: true },
+  parentRecordId: { type: String, default: '' },
+  readonly: { type: Boolean, default: false },
+});
+const emit = defineEmits(['open-link']);
+
+const pageSize = 20;
+const page = ref(1);
+const serverItems = ref([]);
+const total = ref(0);
+const drafts = ref([]);
+const labels = ref({});
+const loading = ref(false);
+const error = ref('');
+const editorOpen = ref(false);
+const editing = ref(null);
+const values = reactive({});
+const lookupText = reactive({});
+
+const live = computed(() => Boolean(props.parentRecordId));
+const editable = computed(() => !props.readonly && canEditRecords());
+const columns = computed(() => props.table.fields.filter(field =>
+  field.isActive && field.id !== props.linkField.id));
+const rows = computed(() => (live.value ? serverItems.value : drafts.value));
+const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+const countLabel = computed(() => (live.value ? total.value : drafts.value.length));
+
+function blankValues(source) {
+  if (props.parentRecordId) values[props.linkField.fieldKey] = props.parentRecordId;
+  for (const field of columns.value) {
+    if (field.type === 'lookup') {
+      const current = source?.lookups?.[field.fieldKey];
+      lookupText[field.fieldKey] = current == null ? '' : String(current);
+      continue;
+    }
+    const current = source?.data?.[field.fieldKey];
+    values[field.fieldKey] = current == null ? '' : String(current);
+  }
+}
+
+function openCreate() {
+  editing.value = null;
+  blankValues(null);
+  editorOpen.value = true;
+  refreshLookups();
+}
+
+function openEdit(row, index) {
+  editing.value = live.value ? { kind: 'server', record: row } : { kind: 'draft', index };
+  blankValues(row);
+  editorOpen.value = true;
+  refreshLookups();
+}
+
+function closeEditor() {
+  editorOpen.value = false;
+  editing.value = null;
+}
+
+function editorHasInput() {
+  return columns.value.some(field =>
+    field.type !== 'lookup' && values[field.fieldKey] !== '' && values[field.fieldKey] != null);
+}
+
+function collect(clearEmpty) {
+  const data = {};
+  for (const field of columns.value) {
+    if (field.type === 'lookup') continue;
+    const raw = values[field.fieldKey];
+    if (raw === '' || raw == null) {
+      if (field.required) {
+        showToast(`請填寫${field.label}`, 'error');
+        return null;
+      }
+      if (clearEmpty) data[field.fieldKey] = null;
+      continue;
+    }
+    if (field.type === 'number') {
+      const number = Number(raw);
+      if (!Number.isFinite(number)) {
+        showToast(`${field.label}必須是數字`, 'error');
+        return null;
+      }
+      if (Math.abs(number) > Number.MAX_SAFE_INTEGER) {
+        showToast(`${field.label}的數字太大，無法精確保存。`, 'error');
+        return null;
+      }
+      data[field.fieldKey] = number;
+    } else {
+      data[field.fieldKey] = raw;
+    }
+  }
+  return data;
+}
+
+function draftFromEditor(previousId) {
+  const data = collect(false);
+  if (!data) return null;
+  const lookups = {};
+  for (const field of columns.value) {
+    if (field.type === 'lookup') lookups[field.fieldKey] = lookupText[field.fieldKey] || '';
+  }
+  return {
+    id: previousId || crypto.randomUUID(),
+    data,
+    lookups,
+  };
+}
+
+async function commit() {
+  await refreshLookups();
+  if (live.value) {
+    const data = collect(editing.value?.kind === 'server');
+    if (!data) return;
+    data[props.linkField.fieldKey] = props.parentRecordId;
+    try {
+      if (editing.value?.kind === 'server') {
+        const record = editing.value.record;
+        await api(`/api/tables/${props.table.id}/records/${record.id}`, {
+          method: 'PATCH',
+          body: { data, expectedVersion: record.version },
+        });
+        showToast('明細已更新');
+      } else {
+        await api(`/api/tables/${props.table.id}/records`, {
+          method: 'POST',
+          body: { data },
+        });
+        showToast('明細已新增');
+      }
+      closeEditor();
+      await load();
+    } catch (caught) {
+      showToast(caught.message, 'error');
+    }
+    return;
+  }
+
+  const previousId = editing.value?.kind === 'draft'
+    ? drafts.value[editing.value.index]?.id
+    : null;
+  const draft = draftFromEditor(previousId);
+  if (!draft) return;
+  if (editing.value?.kind === 'draft') drafts.value.splice(editing.value.index, 1, draft);
+  else drafts.value.push(draft);
+  closeEditor();
+  await resolveLinks(drafts.value);
+}
+
+async function remove(row, index) {
+  if (live.value) {
+    if (!await confirmAction('刪除這筆明細？', '這筆明細會從子表格移除。')) return;
+    try {
+      await api(
+        `/api/tables/${props.table.id}/records/${row.id}?expectedVersion=${row.version}`,
+        { method: 'DELETE' },
+      );
+      showToast('明細已刪除');
+      if (editing.value?.kind === 'server' && editing.value.record.id === row.id) closeEditor();
+      await load();
+    } catch (caught) {
+      showToast(caught.message, 'error');
+    }
+    return;
+  }
+  drafts.value.splice(index, 1);
+  if (editing.value?.kind === 'draft') closeEditor();
+}
+
+async function load() {
+  if (!live.value) return;
+  loading.value = true;
+  error.value = '';
+  try {
+    const result = await api(`/api/tables/${props.table.id}/records?${buildQuery({
+      page: page.value,
+      pageSize,
+      sortBy: 'createdAt',
+      sortDirection: 'ascending',
+      filterField: props.linkField.fieldKey,
+      filterValue: props.parentRecordId,
+    })}`);
+    serverItems.value = result.items;
+    total.value = result.totalCount;
+    await resolveLinks(result.items);
+  } catch (caught) {
+    error.value = caught.message;
+    serverItems.value = [];
+    total.value = 0;
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function resolveLinks(records) {
+  const next = {};
+  for (const field of columns.value.filter(item => item.type === 'link' && item.linkedTableId)) {
+    const ids = [...new Set(records.map(record => record.data?.[field.fieldKey]).filter(Boolean))];
+    if (!ids.length) continue;
+    const table = await getTable(field.linkedTableId);
+    const pageResult = await api(`/api/tables/${field.linkedTableId}/records?${buildQuery({
+      page: 1,
+      pageSize: 100,
+      ids: ids.slice(0, 100).join(','),
+    })}`);
+    for (const record of pageResult.items) {
+      next[`${field.fieldKey}:${record.id}`] = recordLabel(table, record);
+    }
+  }
+  labels.value = next;
+}
+
+let lookupGeneration = 0;
+async function refreshLookups() {
+  const generation = ++lookupGeneration;
+  const cache = new Map();
+  for (const field of columns.value.filter(item => item.type === 'lookup')) {
+    const source = props.table.fields.find(item => item.id === field.lookupSourceFieldId);
+    const recordId = source ? values[source.fieldKey] : '';
+    if (!source?.linkedTableId || !recordId) {
+      lookupText[field.fieldKey] = '';
+      continue;
+    }
+    const cacheKey = `${source.linkedTableId}:${recordId}`;
+    if (!cache.has(cacheKey)) {
+      cache.set(cacheKey, Promise.all([
+        getTable(source.linkedTableId),
+        api(`/api/tables/${source.linkedTableId}/records/${recordId}`).catch(() => null),
+      ]));
+    }
+    const [linked, record] = await cache.get(cacheKey);
+    if (generation !== lookupGeneration) return;
+    lookupText[field.fieldKey] = lookupDisplay(linked, field.lookupTargetFieldId, record);
+  }
+}
+
+function display(row, field) {
+  if (field.type === 'lookup') {
+    const lookedUp = row.lookups?.[field.fieldKey];
+    return lookedUp == null || lookedUp === '' ? '—' : String(lookedUp);
+  }
+  const value = row.data?.[field.fieldKey];
+  if (value == null || value === '') return '—';
+  if (field.type === 'singleSelect') {
+    return field.options.find(option => option.value === value)?.label || value;
+  }
+  if (field.type === 'link') return labels.value[`${field.fieldKey}:${value}`] || String(value).slice(0, 8);
+  return String(value);
+}
+
+function openCell(field, row) {
+  const recordId = row.data?.[field.fieldKey];
+  if (!field.linkedTableId || !recordId) return;
+  emit('open-link', {
+    tableId: field.linkedTableId,
+    recordId,
+    label: labels.value[`${field.fieldKey}:${recordId}`] || '',
+  });
+}
+
+function openEditorLink(field) {
+  const recordId = values[field.fieldKey];
+  if (!field.linkedTableId || !recordId) return;
+  emit('open-link', { tableId: field.linkedTableId, recordId });
+}
+
+function inputType(field) {
+  if (field.type === 'date') return 'date';
+  if (field.type === 'number') return 'number';
+  if (field.textFormat === 'email') return 'email';
+  return 'text';
+}
+
+async function pendingDrafts() {
+  if (live.value) return [];
+  if (editorOpen.value && (editing.value?.kind === 'draft' || editorHasInput())) {
+    await refreshLookups();
+  }
+  const copy = drafts.value.map(draft => ({ ...draft, data: { ...draft.data } }));
+  if (editorOpen.value && (editing.value?.kind === 'draft' || editorHasInput())) {
+    const previousId = editing.value?.kind === 'draft'
+      ? drafts.value[editing.value.index]?.id
+      : null;
+    const draft = draftFromEditor(previousId);
+    if (!draft) return null;
+    if (editing.value?.kind === 'draft') copy.splice(editing.value.index, 1, draft);
+    else copy.push(draft);
+  }
+  return copy.map(draft => ({
+    tableId: props.table.id,
+    linkFieldKey: props.linkField.fieldKey,
+    data: { ...draft.data },
+  }));
+}
+
+async function saveOpenEditor() {
+  if (!editorOpen.value || !live.value) return true;
+  if (editing.value?.kind !== 'server' && !editorHasInput()) {
+    closeEditor();
+    return true;
+  }
+  await commit();
+  return !editorOpen.value;
+}
+
+defineExpose({ pendingDrafts, saveOpenEditor });
+
+watch(() => props.parentRecordId, () => {
+  page.value = 1;
+  closeEditor();
+  if (props.parentRecordId) load();
+  else {
+    serverItems.value = [];
+    total.value = 0;
+  }
+}, { immediate: true });
+
+watch(
+  () => columns.value
+    .filter(field => field.type === 'link')
+    .map(field => values[field.fieldKey] || '')
+    .join('\n'),
+  () => { if (editorOpen.value) refreshLookups(); },
+);
+watch(() => store.linkedRevision, () => {
+  if (live.value) load();
+  else resolveLinks(drafts.value);
+  if (editorOpen.value) refreshLookups();
+});
+</script>
+
+<template>
+  <section class="subtable">
+    <header class="subtable-head">
+      <div>
+        <h3>{{ title }}</h3>
+        <p v-if="!live" class="subtable-note">主表尚未儲存。明細會先留在這裡，儲存主表後依序建立。</p>
+      </div>
+      <button v-if="editable" class="btn btn-sm btn-mint" type="button" @click="openCreate">＋ 新增明細</button>
+    </header>
+    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取明細…</p>
+    <p v-else-if="!rows.length && !editorOpen" class="subtable-note">還沒有明細。</p>
+    <div v-if="rows.length" class="table-responsive">
+      <table class="table data-table mb-0">
+        <thead>
+          <tr>
+            <th v-for="field in columns" :key="field.id">{{ field.type === 'link' ? '🔗 ' : '' }}{{ field.label }}</th>
+            <th v-if="editable" class="cell-actions"></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="(row, index) in rows" :key="row.id">
+            <td v-for="field in columns" :key="field.id">
+              <button
+                v-if="field.type === 'link' && row.data?.[field.fieldKey]"
+                class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-2 py-1 link-badge"
+                type="button"
+                @click="openCell(field, row)">
+                🔗 {{ display(row, field) }}
+              </button>
+              <span v-else-if="field.type === 'singleSelect' && row.data?.[field.fieldKey]" class="pill">{{ display(row, field) }}</span>
+              <span v-else-if="field.type === 'lookup'" class="lookup-inline">{{ display(row, field) }}</span>
+              <span v-else>{{ display(row, field) }}</span>
+            </td>
+            <td v-if="editable" class="cell-actions">
+              <div class="d-flex justify-content-end gap-1 flex-nowrap">
+                <button class="btn btn-sm btn-outline-secondary" type="button" @click="openEdit(row, index)">編輯</button>
+                <button class="btn btn-sm btn-outline-danger" type="button" @click="remove(row, index)">刪除</button>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div v-if="live && total > pageSize" class="d-flex justify-content-between align-items-center pt-2">
+      <small class="text-secondary">共 {{ countLabel }} 筆</small>
+      <div class="btn-group btn-group-sm">
+        <button class="btn btn-outline-secondary" type="button" :disabled="page <= 1" @click="page--; load()">上一頁</button>
+        <span class="btn btn-outline-secondary disabled">{{ page }} / {{ pageCount }}</span>
+        <button class="btn btn-outline-secondary" type="button" :disabled="page >= pageCount" @click="page++; load()">下一頁</button>
+      </div>
+    </div>
+    <div v-if="editorOpen" class="subtable-editor" @keydown.enter.prevent>
+      <p class="wide subtable-editor-title">{{ editing ? '修改明細' : '新增明細' }}</p>
+      <label v-for="field in columns" :key="field.id" class="form-field" :class="{ wide: field.type === 'link' || field.type === 'lookup' }">
+        <span>{{ field.label }} <b v-if="field.required">*</b></span>
+        <select
+          v-if="field.type === 'singleSelect'"
+          v-model="values[field.fieldKey]"
+          class="form-select">
+          <option value="">請選擇</option>
+          <option
+            v-for="option in field.options.filter(item => item.isActive || item.value === values[field.fieldKey])"
+            :key="option.value"
+            :value="option.value">{{ option.label }}</option>
+        </select>
+        <LinkPicker
+          v-else-if="field.type === 'link' && field.linkedTableId"
+          v-model="values[field.fieldKey]"
+          :linked-table-id="field.linkedTableId"
+          @open="openEditorLink(field)" />
+        <template v-else-if="field.type === 'lookup'">
+          <input class="form-control" :value="lookupText[field.fieldKey] || ''" readonly tabindex="-1" aria-readonly="true">
+          <small class="field-note">由連結帶出，不能修改</small>
+        </template>
+        <input
+          v-else
+          v-model="values[field.fieldKey]"
+          class="form-control"
+          :type="inputType(field)"
+          :step="field.type === 'number' ? (field.numberMode === 'integer' ? '1' : 'any') : undefined"
+          :min="field.min ?? undefined"
+          :max="field.max ?? undefined"
+          :minlength="field.minLength ?? undefined"
+          :maxlength="field.maxLength ?? undefined">
+      </label>
+      <div class="wide d-flex justify-content-end gap-2">
+        <button class="btn btn-link" type="button" @click="closeEditor">取消</button>
+        <button class="btn btn-mint" type="button" @click="commit">{{ editing ? '儲存明細' : '加入明細' }}</button>
+      </div>
+    </div>
+  </section>
+</template>
