@@ -3,6 +3,15 @@
 **/obj/
 .vs/
 *.user
+.DS_Store
+
+# 本機工具與前端依賴
+.tools/
+tablemint-web/node_modules/
+tablemint-web/dist/
+
+# Vite 建置結果。Docker 映像與 compose.ui.yaml 會自行產生。
+TableMint.WebApi/wwwroot/
 
 # 討論筆記與架構影片留在本機，不進版本庫。
 docs/
