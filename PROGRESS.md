@@ -9,7 +9,22 @@
 - **部分完成**：只做了需求的一部分，缺口寫在備註。
 - **尚未實作**：沒有對應程式。
 
-## 版本保存（2026-11-01）
+## GitHub main 同步準備（2026-11-01，最新）
+
+- 依使用者本次明確授權，將目前文件工作樹整理提交並同步 GitHub main；推送結果以實際遠端核對及交付訊息為準。
+- 範圍：三份長期規範、README／TODO_NEXT／本文件，以及既有 GLOSSARY.md 刪除（用語已整合 ARCHITECTURE）；沒有業務程式變動。
+- 已驗證：讀取規範與主要程式路徑；fetch 後 main 與 origin/main 同為 29ccc33，沒有分歧；文件相對連結與 diff 檢查通過。未重跑功能測試，191／51 與瀏覽器結果仍為前次紀錄。
+- 下一步：先選定主畫面、格子編輯與單筆詳情方案，並補齊 P0 競態、外部登入及備份還原驗收。
+
+## 長期規範與新對話接手（2026-11-01，歷史）
+
+- 已完成：[AGENTS.md](AGENTS.md)、[UX_GUIDELINES.md](UX_GUIDELINES.md)、[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)，分別規範開發、互動視覺及產品驗收。README 與 TODO_NEXT 已加入接手入口；本次僅修改文件。
+- 分支：main 保存最新 A–E 版本 29ccc33，已 Push；master 保存舊版 3d37880。先前兩個 workbench 名稱已移除，下方為歷史紀錄。
+- 已驗證：核對現有 styles.css、TableWorkspace 與既有架構、測試紀錄；文件連結及 diff 檢查通過。未重跑功能測試，後端 191、前端 51 與 E 瀏覽器結果為前次驗證。
+- 問題：UI/UX 新方案尚未選定或實作；E 競態專項、外部登入、負載及備份還原尚待補強。本次文件尚未 Commit／Push，既有 GLOSSARY.md 刪除保留。
+- 下一步：新對話讀三份規範、本文件與 TODO_NEXT，再核對 git status 與程式。第一批先討論資料表主畫面、格子編輯與單筆詳情入口，選定方案後實作及操作驗收；後續依序處理欄位／關聯、檢視／報表、簽核／自動化。每批保留所有既有能力並更新文件。
+
+## 版本保存（2026-11-01，歷史）
 
 - 依使用者授權，將已驗證且相依的 A–E 程式、migration、測試與文件整理為同一個本機提交，目標為 `tablemin-vue-workbench` 新分支。舊 `tablemint-vue-workbench` 與 main 保留。
 - 提交排除本機瀏覽器截圖、編譯產物，以及既存但與本次無關的 GLOSSARY.md 刪除。GitHub 登入與遠端分支已確認；Push 結果以實際遠端確認為準。

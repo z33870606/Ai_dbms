@@ -6,6 +6,8 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 
 ## 文件
 
+長期開發入口：[AGENTS.md](AGENTS.md)（開發規則）、[UX_GUIDELINES.md](UX_GUIDELINES.md)（介面與分批整合）、[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)（產品與廠商驗收）。新對話再核對 PROGRESS、TODO_NEXT 與實際工作樹。
+
 | 文件 | 內容 |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 資料怎麼存（jsonb）、關聯、計算順序、權限、版本與交易、API、名詞解釋 |
