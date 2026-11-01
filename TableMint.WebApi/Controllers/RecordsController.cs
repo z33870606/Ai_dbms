@@ -18,6 +18,11 @@ public sealed class RecordsController(RecordManagement records) : ControllerBase
         CancellationToken cancellationToken) =>
         Ok(await records.ListAsync(tableId, request, cancellationToken));
 
+    [HttpPost("query")]
+    [Authorize(Policy = AuthorizationPolicies.ReadData)]
+    public async Task<ActionResult<RecordPageView>> Query(Guid tableId, ViewQueryRequest request, CancellationToken cancellationToken) =>
+        Ok(await records.QueryViewAsync(tableId, request, cancellationToken));
+
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicies.EditRecords)]
     [ProducesResponseType<RecordView>(StatusCodes.Status201Created)]
@@ -37,6 +42,41 @@ public sealed class RecordsController(RecordManagement records) : ControllerBase
             new { tableId, recordId = record.Id },
             record);
     }
+
+    /// <summary>
+    /// 批次建立／更新（最多 200 列），全部成功或全部失敗。dryRun=true 時只驗證。
+    /// 422 batch_validation_failed、409 batch_version_conflict 會帶回 rows[].index 與欄位錯誤。
+    /// </summary>
+    [HttpPost("batch")]
+    [Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    [ProducesResponseType<BatchRecordsResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<BatchRecordsResult>> Batch(
+        Guid tableId,
+        BatchRecordsRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await records.BatchAsync(tableId, request, cancellationToken));
+
+    /// <summary>表單即時預覽公式結果，與正式儲存用同一套計算；不寫入資料庫。</summary>
+    [HttpPost("preview")]
+    [Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    [ProducesResponseType<FormulaPreview>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<FormulaPreview>> Preview(
+        Guid tableId,
+        RecordPreviewRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await records.PreviewAsync(tableId, request, cancellationToken));
+
+    /// <summary>設計公式時檢查語法並用前幾筆資料試算；不建立欄位。</summary>
+    [HttpPost("~/api/tables/{tableId:guid}/formulas/preview")]
+    [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    [ProducesResponseType<ExpressionPreview>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<ExpressionPreview>> PreviewExpression(
+        Guid tableId,
+        ExpressionPreviewRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await records.PreviewExpressionAsync(tableId, request, cancellationToken));
 
     [HttpGet("{recordId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.ReadData)]

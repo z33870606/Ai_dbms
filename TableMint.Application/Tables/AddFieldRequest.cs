@@ -21,7 +21,10 @@ public sealed class AddFieldRequest
         JsonElement? defaultValue,
         Guid? linkedTableId = null,
         Guid? lookupSourceFieldId = null,
-        Guid? lookupTargetFieldId = null)
+        Guid? lookupTargetFieldId = null,
+        string? expression = null,
+        Guid? rollupLinkFieldId = null,
+        Guid? rollupSourceFieldId = null)
     {
         FieldKey = fieldKey;
         Label = label;
@@ -39,6 +42,9 @@ public sealed class AddFieldRequest
         LinkedTableId = linkedTableId;
         LookupSourceFieldId = lookupSourceFieldId;
         LookupTargetFieldId = lookupTargetFieldId;
+        Expression = expression;
+        RollupLinkFieldId = rollupLinkFieldId;
+        RollupSourceFieldId = rollupSourceFieldId;
     }
 
     public string FieldKey { get; }
@@ -73,6 +79,12 @@ public sealed class AddFieldRequest
 
     public Guid? LookupTargetFieldId { get; }
 
+    public string? Expression { get; }
+
+    public Guid? RollupLinkFieldId { get; }
+
+    public Guid? RollupSourceFieldId { get; }
+
     public AddFieldRequest AtVersion(int expectedVersion) =>
         new(
             FieldKey,
@@ -90,7 +102,10 @@ public sealed class AddFieldRequest
             DefaultValue,
             LinkedTableId,
             LookupSourceFieldId,
-            LookupTargetFieldId);
+            LookupTargetFieldId,
+            Expression,
+            RollupLinkFieldId,
+            RollupSourceFieldId);
 
     public AddFieldRequest WithLookupSource(Guid lookupSourceFieldId) =>
         new(
@@ -109,7 +124,10 @@ public sealed class AddFieldRequest
             DefaultValue,
             LinkedTableId,
             lookupSourceFieldId,
-            LookupTargetFieldId);
+            LookupTargetFieldId,
+            Expression,
+            RollupLinkFieldId,
+            RollupSourceFieldId);
 
     public static AddFieldRequest Text(
         string fieldKey,
@@ -250,4 +268,32 @@ public sealed class AddFieldRequest
             linkedTableId: null,
             lookupSourceFieldId,
             lookupTargetFieldId);
+
+    public static AddFieldRequest Formula(
+        string fieldKey,
+        string label,
+        int expectedVersion,
+        string? expression = null,
+        Guid? rollupLinkFieldId = null,
+        Guid? rollupSourceFieldId = null) =>
+        new(
+            fieldKey,
+            label,
+            FieldType.Formula,
+            required: false,
+            expectedVersion,
+            minLength: null,
+            maxLength: null,
+            textFormat: global::TableMint.Domain.Tables.TextFormat.Plain,
+            numberMode: null,
+            numberMin: null,
+            numberMax: null,
+            selectOptions: [],
+            defaultValue: null,
+            linkedTableId: null,
+            lookupSourceFieldId: null,
+            lookupTargetFieldId: null,
+            expression,
+            rollupLinkFieldId,
+            rollupSourceFieldId);
 }

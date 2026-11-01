@@ -65,11 +65,12 @@ watch(() => [props.tableId, props.recordId], load, { immediate: true });
     <div v-else-if="error" class="alert alert-danger mb-0">{{ error }}</div>
     <RecordForm
       v-else-if="table && record"
-      :key="`${tableId}:${recordId}:${record.version}`"
+      :key="`${tableId}:${recordId}`"
       :table="table"
       :record="record"
       :readonly="!canEditRecords()"
       @save="save"
+      @synced="record = $event"
       @open-source="emit('open-source', $event)"
       @close="emit('close')" />
   </ModalDialog>

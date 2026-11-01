@@ -43,6 +43,8 @@ public sealed class Record
     public DateTimeOffset UpdatedAt { get; private set; }
 
     public DateTimeOffset? DeletedAt { get; private set; }
+    public ApprovalInfo? Approval { get; private set; }
+    public void RestoreApproval(ApprovalInfo? approval) => Approval = approval;
 
     public static Record Create(
         Guid id,

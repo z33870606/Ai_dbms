@@ -50,6 +50,19 @@ public sealed class FieldsController(TableManagement tables) : ControllerBase
         return Ok(table);
     }
 
+    /// <summary>修改運算式公式，並在同一個交易重算所有既有資料。</summary>
+    [HttpPut("{fieldId:guid}/formula")]
+    [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    [ProducesResponseType<FormulaChangeResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<FormulaChangeResult>> ChangeFormula(
+        Guid tableId,
+        Guid fieldId,
+        ChangeFormulaRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await tables.ChangeFormulaAsync(tableId, fieldId, request, cancellationToken));
+
     [HttpPatch("{fieldId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     [ProducesResponseType<TableView>(StatusCodes.Status200OK)]
@@ -157,6 +170,13 @@ public sealed class FieldsController(TableManagement tables) : ControllerBase
                 request.LookupSourceFieldId,
                 request.LookupTargetFieldId,
                 request.DefaultValue),
+            FieldType.Formula => AddFieldRequest.Formula(
+                request.FieldKey,
+                request.Label,
+                expectedVersion ?? request.ExpectedVersion,
+                request.Expression,
+                request.RollupLinkFieldId,
+                request.RollupSourceFieldId),
             _ => throw new RequestValidationException(
                 "unsupported_field_type",
                 "This field type is not available through the endpoint yet."),

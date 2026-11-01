@@ -5,21 +5,28 @@ import { getTable, lookupDisplay, showToast, store } from '../store';
 import { listWorkspaceTables, subtableHeading, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
+import { layoutItems } from '../formLayout';
+import ApprovalPanel from './ApprovalPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
   record: { type: Object, default: null },
   readonly: { type: Boolean, default: false },
+  preview: { type: Boolean, default: false },
 });
-const emit = defineEmits(['save', 'close', 'open-source']);
+const emit = defineEmits(['save', 'close', 'open-source', 'synced']);
 const subtableRefs = ref([]);
 const children = computed(() => {
+  if (props.preview) return [];
   const tables = listWorkspaceTables(store.tables, store.tableCache);
   return subtablesOf(props.table, tables);
 });
 
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
+const layout = computed(() => layoutItems(props.table));
+const locked = computed(() => ['pending', 'approved'].includes(props.record?.approval?.state));
 const values = reactive({});
+const dirty = computed(() => fields.value.some(f => !['lookup','formula'].includes(f.type) && String(values[f.fieldKey] ?? '') !== String(props.record?.data?.[f.fieldKey] ?? '')));
 const lookupText = reactive({});
 for (const field of fields.value) {
   if (field.type === 'lookup') {
@@ -40,6 +47,7 @@ function inputType(field) {
 
 let lookupGeneration = 0;
 async function refreshLookups() {
+  if (props.preview) return;
   const generation = ++lookupGeneration;
   const cache = new Map();
   for (const field of fields.value.filter(item => item.type === 'lookup')) {
@@ -72,10 +80,83 @@ watch(
 );
 watch(() => store.linkedRevision, () => { refreshLookups(); });
 
+// 公式預覽交給伺服器，與存檔時是同一段計算程式；這裡只負責把目前輸入送過去。
+const formulaError = ref('');
+let previewTimer = 0;
+let previewSeq = 0;
+const hasExpressions = computed(() => fields.value.some(field => field.type === 'formula' && field.expression));
+
+function previewData() {
+  const data = {};
+  for (const field of fields.value) {
+    if (field.type === 'formula' || field.type === 'lookup') continue;
+    const raw = values[field.fieldKey];
+    if (raw === '' || raw == null) {
+      if (props.record) data[field.fieldKey] = null;
+      continue;
+    }
+    if (field.type === 'number') {
+      const number = Number(raw);
+      if (Number.isFinite(number)) data[field.fieldKey] = number;
+    } else {
+      data[field.fieldKey] = raw;
+    }
+  }
+  return data;
+}
+
+async function applyFormulaPreview() {
+  if (!hasExpressions.value || props.readonly) return;
+  const seq = ++previewSeq;
+  try {
+    const result = await api(`/api/tables/${props.table.id}/records/preview`, {
+      method: 'POST',
+      body: { recordId: props.record?.id ?? null, data: previewData() },
+    });
+    if (seq !== previewSeq) return;
+    formulaError.value = result.errors.length ? result.errors.map(error => `${error.label}：無法計算（${error.code === 'formula_divide_by_zero' ? '除以零' : '數字太大'}）`).join('；') : '';
+    for (const field of fields.value) {
+      if (field.type !== 'formula' || field.rollupLinkFieldId || !field.expression) continue;
+      if (!(field.fieldKey in result.values)) continue;
+      const next = result.values[field.fieldKey];
+      values[field.fieldKey] = next == null ? '' : String(next);
+    }
+  } catch {
+    // 預覽失敗不影響輸入；存檔時伺服器仍會完整驗證。
+  }
+}
+
+watch(
+  () => fields.value
+    .filter(field => field.type !== 'formula' && field.type !== 'lookup')
+    .map(field => values[field.fieldKey] || '')
+    .join('\n'),
+  () => {
+    window.clearTimeout(previewTimer);
+    previewTimer = window.setTimeout(applyFormulaPreview, 250);
+  },
+  { immediate: true },
+);
+
+async function onChildChanged() {
+  if (!props.record?.id) return;
+  try {
+    const fresh = await api(`/api/tables/${props.table.id}/records/${props.record.id}`);
+    for (const field of fields.value) {
+      if (field.type !== 'formula') continue;
+      const current = fresh.data?.[field.fieldKey];
+      values[field.fieldKey] = current == null ? '' : String(current);
+    }
+    emit('synced', fresh);
+  } catch (caught) {
+    showToast(caught.message, 'error');
+  }
+}
+
 function collect() {
   const data = {};
   for (const field of fields.value) {
-    if (field.type === 'lookup') continue;
+    if (field.type === 'lookup' || field.type === 'formula') continue;
     const raw = values[field.fieldKey];
     if (raw === '' || raw == null) continue;
     if (field.type === 'number') {
@@ -103,7 +184,7 @@ function panels() {
 }
 
 async function submit() {
-  if (props.readonly) return;
+  if (props.readonly || locked.value) return;
   const data = collect();
   if (!data) return;
   const openPanels = panels();
@@ -130,14 +211,17 @@ function openLink(field) {
 
 <template>
   <form class="record-fields" @submit.prevent="submit">
-    <label v-for="field in fields" :key="field.id" class="form-field" :class="{ wide: field.type === 'link' || field.type === 'lookup' }">
+    <ApprovalPanel v-if="record && !preview" :table="table" :record="record" :dirty="dirty" @changed="$emit('synced', $event)" />
+    <template v-for="(item, index) in layout" :key="item.fieldId || `heading-${index}`">
+    <h3 v-if="!item.fieldId" class="wide h5 form-section-title">{{ item.title }}</h3>
+    <label v-for="field in item.field ? [item.field] : []" :key="field.id" class="form-field" :class="{ wide: item.width === 2 }">
       <span>{{ field.label }} <b v-if="field.required">*</b></span>
       <select
         v-if="field.type === 'singleSelect'"
         v-model="values[field.fieldKey]"
         class="form-select"
         :required="field.required && !readonly"
-        :disabled="readonly">
+        :disabled="readonly || locked">
         <option value="">請選擇</option>
         <option
           v-for="option in field.options.filter(item => item.isActive || item.value === values[field.fieldKey])"
@@ -149,12 +233,12 @@ function openLink(field) {
         v-model="values[field.fieldKey]"
         :linked-table-id="field.linkedTableId"
         :required="field.required && !readonly"
-        :disabled="readonly"
+        :disabled="readonly || locked"
         @open="openLink(field)" />
-      <template v-else-if="field.type === 'lookup'">
+      <template v-else-if="field.type === 'lookup' || field.type === 'formula'">
         <input
           class="form-control lookup-value"
-          :value="lookupText[field.fieldKey] || ''"
+          :value="field.type === 'formula' ? (values[field.fieldKey] || '') : (lookupText[field.fieldKey] || '')"
           disabled
           readonly
           tabindex="-1"
@@ -166,13 +250,15 @@ function openLink(field) {
         class="form-control"
         :type="inputType(field)"
         :required="field.required && !readonly"
-        :disabled="readonly"
+        :disabled="readonly || locked"
         :step="field.type === 'number' ? (field.numberMode === 'integer' ? '1' : 'any') : undefined"
         :min="field.min"
         :max="field.max"
         :minlength="field.minLength"
         :maxlength="field.maxLength">
     </label>
+    </template>
+    <p v-if="formulaError" class="text-danger small wide mb-0">⚠ {{ formulaError }}，這樣的內容無法存檔。</p>
     <SubtablePanel
       v-for="child in children"
       :key="`${child.table.id}:${child.linkField.id}`"
@@ -182,11 +268,12 @@ function openLink(field) {
       :table="child.table"
       :link-field="child.linkField"
       :parent-record-id="record?.id || ''"
-      :readonly="readonly"
-      @open-link="emit('open-source', $event)" />
-    <div class="wide d-flex justify-content-end gap-2 mt-2">
+      :readonly="readonly || locked"
+      @open-link="emit('open-source', $event)"
+      @changed="onChildChanged" />
+    <div v-if="!preview" class="wide d-flex justify-content-end gap-2 mt-2">
       <button class="btn btn-link" type="button" @click="$emit('close')">{{ readonly ? '關閉' : '取消' }}</button>
-      <button v-if="!readonly" class="btn btn-mint" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
+      <button v-if="!readonly && !locked" class="btn btn-mint" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
     </div>
   </form>
 </template>

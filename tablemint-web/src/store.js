@@ -12,6 +12,7 @@ export const fieldTypeNames = {
   singleSelect: '單選 (SingleSelect)',
   link: '連結其他 Table (Link)',
   lookup: '自動載入欄位 (Lookup)',
+  formula: '公式 (Formula)',
 };
 export const roleNames = { admin: '管理者', editor: '可編輯', viewer: '可檢視' };
 export const INVITE_STORAGE_KEY = 'tablemint_invite';
@@ -54,9 +55,10 @@ export async function getTable(tableId) {
   return store.tableCache[tableId];
 }
 
-/** 連結目標的顯示欄位：目標 Table 第一個啟用中的文字欄位；沒有就顯示 Record Id 前 8 碼。 */
+/** 連結目標的顯示欄位：Table 設定的顯示欄位，未設定時用第一個啟用中的文字欄位；都沒有就顯示 Record Id 前 8 碼。 */
 export function displayFieldOf(table) {
-  return table?.fields.find(field => field.isActive && field.type === 'text') ?? null;
+  const chosen = table?.displayFieldId && table.fields.find(field => field.id === table.displayFieldId && field.isActive);
+  return chosen || (table?.fields.find(field => field.isActive && field.type === 'text') ?? null);
 }
 
 export function recordLabel(table, record) {
@@ -88,6 +90,10 @@ export function emptyFieldDraft() {
     linkedTableId: '',
     lookupSourceFieldId: '',
     lookupTargetFieldId: '',
+    formulaMode: 'expression',
+    expression: '',
+    rollupLinkFieldId: '',
+    rollupSourceFieldId: '',
     defaultValue: '',
   };
 }
@@ -120,6 +126,15 @@ export function toFieldPayload(draft, expectedVersion) {
     field.required = false;
     if (draft.lookupSourceFieldId) field.lookupSourceFieldId = draft.lookupSourceFieldId;
     if (draft.lookupTargetFieldId) field.lookupTargetFieldId = draft.lookupTargetFieldId;
+  }
+  if (draft.type === 'formula') {
+    field.required = false;
+    if (draft.formulaMode === 'rollup') {
+      if (draft.rollupLinkFieldId) field.rollupLinkFieldId = draft.rollupLinkFieldId;
+      if (draft.rollupSourceFieldId) field.rollupSourceFieldId = draft.rollupSourceFieldId;
+    } else if (draft.expression?.trim()) {
+      field.expression = draft.expression.trim();
+    }
   }
   if (draft.includeDefault) {
     const value = defaultValueForPayload(draft);

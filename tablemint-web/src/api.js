@@ -8,6 +8,11 @@ export function useWorkspace(id) { workspaceId = id; }
 
 // 後端 Problem Details 的 code 對應成使用者看得懂的訊息；未列出的沿用後端 detail。
 const codeMessages = {
+  approval_locked: '資料待審或已核准，不能修改或刪除。',
+  approval_parent_locked: '連結的母資料待審或已核准，明細不能修改、移動或刪除。',
+  approval_schema_locked: '工作區有待審或已核准資料，目前不能修改會影響資料的欄位結構。',
+  invalid_approval_transition: '狀態已改變，或目前角色不能執行此簽核動作。請重新開啟資料。',
+  approval_comment_required: '退回時請填寫意見。',
   record_referenced: '這筆資料被其他表選用中，請先改掉那些選擇。',
   table_referenced: '其他表還在選擇這張表的資料，請先刪掉那些欄位。',
   table_version_conflict: '這張 Table 剛被其他人修改，請重新整理後再試。',
@@ -35,12 +40,29 @@ const codeMessages = {
   invalid_lookup_source: '請指定：選了這張表上的哪一格之後，資料才出現。',
   invalid_lookup_field: '只能帶入文字、數字、日期或單選。',
   lookup_not_writable: '自動帶入的內容不能設成必填，也不能先填一個預設值。',
+  formula_readonly: '公式欄位由系統計算，不能直接填寫。',
+  formula_divide_by_zero: '公式除以零，沒有寫入。',
+  formula_not_writable: '公式欄位不能設成必填，也不能先填一個預設值。',
+  invalid_formula: '公式寫法有誤，或用到了不能計算的欄位。',
+  formula_overflow: '公式算出的數字太大，沒有寫入。',
+  formula_recompute_failed: '新公式套用到既有資料時有一筆算不出來（例如除以零），已全部維持原狀。',
+  formula_not_editable: '只有「用欄位計算」的公式可以修改；統計明細表請刪除後重建。',
+  invalid_display_field: '這個欄位不能用來代表一筆資料。',
+  too_many_fields: '一次最多新增 50 個欄位。',
+  formula_cycle: '公式不能循環引用彼此。',
+  invalid_rollup: '子表加總要指定明細的連結，以及要相加的數字欄。',
+  formula_source_in_use: '還有公式用到這個欄位。請先刪掉那些公式。',
+  rollup_source_in_use: '還有子表加總用到這個欄位。請先刪掉那些加總。',
+  import_formula_not_supported: '匯入時不能建立公式欄位。',
   demo_already_present: '這個工作區已經有訂單範例。',
   import_options_required: '單選欄位至少要有一個選項。',
   import_row_width: '有一列的內容比欄位多。',
   invalid_preset_label: '常用欄位需要顯示名稱，最多 200 字。',
   invalid_preset_type: '常用欄位不能是「選擇其他表」。',
   preset_not_found: '找不到這個常用欄位。',
+  batch_validation_failed: '有資料不符合欄位規則，整批都沒有寫入。',
+  batch_version_conflict: '有資料剛被其他人修改，整批都沒有寫入。請重新載入後再試。',
+  invalid_batch_size: '一次最多處理 200 列。',
 };
 
 export class ApiError extends Error {

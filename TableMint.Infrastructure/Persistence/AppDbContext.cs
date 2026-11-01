@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using TableMint.Application.Formulas;
 
 namespace TableMint.Infrastructure.Persistence;
 
@@ -21,6 +22,28 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<AutomationRuleRow>(b =>
+        {
+            b.ToTable("automation_rules"); b.HasKey(r => r.Id);
+            b.Property(r => r.Name).HasMaxLength(200); b.Property(r => r.Definition).HasColumnType("jsonb");
+            b.Property(r => r.Version).IsConcurrencyToken(); b.HasIndex(r => new { r.TenantId, r.TableId });
+        });
+        modelBuilder.Entity<AutomationLogRow>(b =>
+        {
+            b.ToTable("automation_logs"); b.HasKey(r => r.Id);
+            b.Property(r => r.Outcome).HasMaxLength(20); b.Property(r => r.Error).HasMaxLength(2000);
+            b.HasIndex(r => new { r.TenantId, r.TableId, r.At });
+        });
+        modelBuilder.Entity<SavedViewRow>(builder =>
+        {
+            builder.ToTable("views");
+            builder.HasKey(v => v.Id);
+            builder.Property(v => v.Name).HasMaxLength(200);
+            builder.Property(v => v.Definition).HasColumnType("jsonb");
+            builder.Property(v => v.Version).IsConcurrencyToken();
+            builder.HasIndex(v => new { v.TenantId, v.TableId });
+            builder.HasOne<TableRow>().WithMany().HasForeignKey(v => v.TableId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<WorkspaceRow>(builder =>
         {
             builder.ToTable("workspaces");
@@ -65,6 +88,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.ToTable("tables");
             builder.HasKey(table => table.Id);
             builder.Property(table => table.Name).HasMaxLength(200);
+            builder.Property(table => table.FormLayout).HasColumnType("jsonb");
             builder.Property(table => table.Version).IsConcurrencyToken();
             builder.HasIndex(table => new { table.TenantId, table.Id });
             builder.HasOne<WorkspaceRow>()
@@ -78,6 +102,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.ToTable("records");
             builder.HasKey(record => record.Id);
             builder.Property(record => record.Data).HasColumnType("jsonb");
+            builder.Property(record => record.Approval).HasColumnType("jsonb");
             builder.Property(record => record.Version).IsConcurrencyToken();
             builder.HasIndex(record => new
             {
@@ -101,6 +126,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.HasKey(field => field.Id);
             builder.Property(field => field.FieldKey).HasMaxLength(100);
             builder.Property(field => field.Label).HasMaxLength(200);
+            builder.Property(field => field.Expression).HasMaxLength(FormulaExpression.MaxLength);
             builder.Property(field => field.SelectOptions).HasColumnType("jsonb");
             builder.HasIndex(field => new { field.TableId, field.FieldKey })
                 .IsUnique();
@@ -118,6 +144,16 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
                 .HasForeignKey(field => field.LookupSourceFieldId)
                 .OnDelete(DeleteBehavior.Restrict);
             builder.HasIndex(field => field.LookupSourceFieldId);
+            builder.HasOne<FieldRow>()
+                .WithMany()
+                .HasForeignKey(field => field.RollupLinkFieldId)
+                .OnDelete(DeleteBehavior.Restrict);
+            builder.HasIndex(field => field.RollupLinkFieldId);
+            builder.HasOne<FieldRow>()
+                .WithMany()
+                .HasForeignKey(field => field.RollupSourceFieldId)
+                .OnDelete(DeleteBehavior.Restrict);
+            builder.HasIndex(field => field.RollupSourceFieldId);
         });
 
         modelBuilder.Entity<FieldPresetRow>(builder =>

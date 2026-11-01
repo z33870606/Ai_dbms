@@ -74,6 +74,22 @@ public sealed class DynamicValidator
                 continue;
             }
 
+            if (field.Type is FieldType.Formula)
+            {
+                if (isMissing || PreservesExistingValue(field.FieldKey, value, existingData))
+                {
+                    continue;
+                }
+
+                errors.Add(new ValidationError(
+                    field.Id,
+                    field.FieldKey,
+                    field.Label,
+                    "formula_readonly",
+                    $"{field.Label} is calculated and cannot be set."));
+                continue;
+            }
+
             var isBlank = !isMissing &&
                 (value.ValueKind is JsonValueKind.Null ||
                  value.ValueKind is JsonValueKind.String &&

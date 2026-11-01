@@ -8,4 +8,5 @@ public enum FieldType
     SingleSelect,
     Link,
     Lookup,
+    Formula,
 }

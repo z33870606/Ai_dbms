@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Globalization;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.Formulas;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
 
@@ -14,10 +15,17 @@ public sealed class RecordManagement(
     ITableRepository tables,
     ITenantContext tenantContext,
     IClock clock,
-    DynamicValidator validator)
+    DynamicValidator validator,
+    IUnitOfWork? unitOfWork = null,
+    IAutomationEngine? automations = null)
 {
     /// <summary>單筆 Record 寫入 jsonb 前的 UTF-8 大小上限。</summary>
     public const int RecordDataMaxBytes = 256 * 1024;
+
+    /// <summary>一次批次最多處理的列數。貼上、匯入都受此限制。</summary>
+    public const int MaxBatchSize = 200;
+
+    private readonly IUnitOfWork transaction = unitOfWork ?? ImmediateUnitOfWork.Instance;
 
     public async Task EnsureAcceptableAsync(
         Guid tableId,
@@ -33,18 +41,280 @@ public sealed class RecordManagement(
         CancellationToken cancellationToken = default)
     {
         var table = await LoadValidTableAsync(tableId, request.Data, cancellationToken);
+        var record = await transaction.ExecuteAsync(
+            token => WriteNewAsync(table, request.Data, token),
+            cancellationToken);
+        return await ToViewAsync(table, record, cancellationToken);
+    }
+
+    /// <summary>
+    /// 一次建立或更新多筆 Record。先逐列驗證全部資料，任何一列不合法就整批拒絕；
+    /// 驗證通過後在單一交易裡寫入，寫入中途發生版本衝突時整批回復。
+    /// </summary>
+    public async Task<BatchRecordsResult> BatchAsync(
+        Guid tableId,
+        BatchRecordsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var operations = request.Operations ?? [];
+        if (operations.Count is 0 or > MaxBatchSize)
+        {
+            throw new RequestValidationException(
+                "invalid_batch_size",
+                $"A batch must contain between 1 and {MaxBatchSize} rows.");
+        }
+
+        var table = await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken)
+            ?? throw new NotFoundException("table_not_found", "Table was not found.");
+
+        var rowErrors = new List<BatchRowError>();
+        var versionConflicts = new List<BatchRowError>();
+        var seen = new HashSet<Guid>();
+        for (var index = 0; index < operations.Count; index++)
+        {
+            var operation = operations[index];
+            var errors = new List<ValidationError>();
+            if (operation.Data.ValueKind is not JsonValueKind.Object)
+            {
+                errors.Add(RowError("invalid_record_data", "Row data must be a JSON object."));
+                rowErrors.Add(new BatchRowError(index, operation.RecordId, errors));
+                continue;
+            }
+
+            JsonElement? existing = null;
+            var candidate = operation.Data;
+            if (operation.RecordId is Guid recordId)
+            {
+                if (!seen.Add(recordId))
+                {
+                    errors.Add(RowError("duplicate_batch_record", "The same record appears more than once in the batch."));
+                    rowErrors.Add(new BatchRowError(index, recordId, errors));
+                    continue;
+                }
+
+                var stored = await records.GetAsync(tenantContext.TenantId, tableId, recordId, cancellationToken);
+                if (stored is null)
+                {
+                    errors.Add(RowError("record_not_found", "Record was not found."));
+                    rowErrors.Add(new BatchRowError(index, recordId, errors));
+                    continue;
+                }
+
+                if (operation.ExpectedVersion != stored.Version)
+                {
+                    versionConflicts.Add(new BatchRowError(
+                        index,
+                        recordId,
+                        [RowError("record_version_conflict", "The record was modified by another request.")]));
+                    continue;
+                }
+
+                existing = stored.Data;
+                candidate = Merge(stored.Data, operation.Data);
+            }
+
+            errors.AddRange(await CollectErrorsAsync(table, operation.Data, candidate, existing, cancellationToken));
+            if (errors.Count == 0)
+            {
+                try
+                {
+                    await FormulaApplier.ApplyAsync(
+                        tables,
+                        records,
+                        tenantContext.TenantId,
+                        table,
+                        operation.RecordId ?? Guid.Empty,
+                        candidate,
+                        cancellationToken);
+                }
+                catch (RecordValidationException formulaError)
+                {
+                    errors.AddRange(formulaError.Errors);
+                }
+            }
+
+            if (errors.Count > 0)
+            {
+                rowErrors.Add(new BatchRowError(index, operation.RecordId, errors));
+            }
+        }
+
+        if (versionConflicts.Count > 0)
+        {
+            throw new BatchValidationException("batch_version_conflict", versionConflicts);
+        }
+
+        if (rowErrors.Count > 0)
+        {
+            throw new BatchValidationException("batch_validation_failed", rowErrors);
+        }
+
+        if (request.DryRun)
+        {
+            return new BatchRecordsResult(
+                DryRun: true,
+                Created: operations.Count(operation => operation.RecordId is null),
+                Updated: operations.Count(operation => operation.RecordId is not null),
+                Items: []);
+        }
+
+        var written = await transaction.ExecuteAsync(
+            async token =>
+            {
+                var results = new List<Record>(operations.Count);
+                for (var index = 0; index < operations.Count; index++)
+                {
+                    var operation = operations[index];
+                    try
+                    {
+                        results.Add(operation.RecordId is Guid recordId
+                            ? await WriteUpdateAsync(table, recordId, operation.ExpectedVersion!.Value, operation.Data, token)
+                            : await WriteNewAsync(table, operation.Data, token));
+                    }
+                    catch (RecordValidationException error)
+                    {
+                        throw new BatchValidationException(
+                            "batch_validation_failed",
+                            [new BatchRowError(index, operation.RecordId, error.Errors)]);
+                    }
+                    catch (ConflictException error) when (error.Code == "record_version_conflict")
+                    {
+                        throw new BatchValidationException(
+                            "batch_version_conflict",
+                            [new BatchRowError(
+                                index,
+                                operation.RecordId,
+                                [RowError(error.Code, error.Message)])]);
+                    }
+                }
+
+                return results;
+            },
+            cancellationToken);
+
+        var lookups = await LookupReader.ReadAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            written,
+            cancellationToken);
+        return new BatchRecordsResult(
+            DryRun: false,
+            Created: operations.Count(operation => operation.RecordId is null),
+            Updated: operations.Count(operation => operation.RecordId is not null),
+            Items: written.Select(record => ToView(record, LookupsOf(lookups, record.Id))).ToArray());
+    }
+
+    private async Task<IReadOnlyList<ValidationError>> CollectErrorsAsync(
+        Table table,
+        JsonElement submitted,
+        JsonElement candidate,
+        JsonElement? existing,
+        CancellationToken cancellationToken)
+    {
+        var errors = new List<ValidationError>(FormulaApplier.ClientValueErrors(table, submitted));
+        if (!IsWithinSizeLimit(candidate))
+        {
+            errors.Add(RowError("record_too_large", $"Record data must not exceed {RecordDataMaxBytes} bytes."));
+        }
+
+        errors.AddRange(validator.Validate(
+            new TableSchema(table.SchemaVersion, table.Fields),
+            candidate,
+            existing).Errors);
+        errors.AddRange(await LinkTargetValidator.FindMissingTargetsAsync(
+            records,
+            tenantContext.TenantId,
+            table.Fields,
+            candidate,
+            existing,
+            cancellationToken));
+        return errors;
+    }
+
+    private static ValidationError RowError(string code, string message) =>
+        new(null, string.Empty, string.Empty, code, message);
+
+    private async Task<Record> WriteNewAsync(
+        Table table,
+        JsonElement submitted,
+        CancellationToken cancellationToken)
+    {
+        var recordId = Guid.NewGuid();
+        if (automations is not null) submitted = await automations.ApplyAsync(table, recordId, null, submitted, cancellationToken);
+        var data = await FormulaApplier.ApplyAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            recordId,
+            submitted,
+            cancellationToken);
+        EnsureWithinSizeLimit(data);
 
         var record = Record.Create(
-            Guid.NewGuid(),
+            recordId,
             tenantContext.TenantId,
             table.Id,
-            request.Data,
+            data,
             table.SchemaVersion,
             clock.UtcNow);
 
         await records.AddAsync(record, cancellationToken);
+        await FormulaApplier.RefreshParentsAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            before: null,
+            data,
+            clock.UtcNow,
+            cancellationToken);
+        return record;
+    }
 
-        return await ToViewAsync(table, record, cancellationToken);
+    /// <summary>在交易內重新讀取並檢查版本，避免驗證到寫入之間被別人改過。</summary>
+    private async Task<Record> WriteUpdateAsync(
+        Table table,
+        Guid recordId,
+        int expectedVersion,
+        JsonElement patch,
+        CancellationToken cancellationToken)
+    {
+        var record = await records.GetAsync(tenantContext.TenantId, table.Id, recordId, cancellationToken)
+            ?? throw new NotFoundException("record_not_found", "Record was not found.");
+        if (record.Version != expectedVersion)
+        {
+            throw new ConflictException(
+                "record_version_conflict",
+                "The record was modified by another request.");
+        }
+
+        var before = record.Data.Clone();
+        var candidate = Merge(record.Data, patch);
+        if (automations is not null) candidate = await automations.ApplyAsync(table, recordId, before, candidate, cancellationToken);
+        var computed = await FormulaApplier.ApplyAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            record.Id,
+            candidate,
+            cancellationToken);
+        EnsureWithinSizeLimit(computed);
+        record.Update(computed, table.SchemaVersion, clock.UtcNow);
+        await records.UpdateAsync(record, cancellationToken);
+        await FormulaApplier.RefreshParentsAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            before,
+            computed,
+            clock.UtcNow,
+            cancellationToken);
+        return record;
     }
 
     public async Task<RecordView?> GetAsync(
@@ -149,6 +419,20 @@ public sealed class RecordManagement(
             page.TotalCount);
     }
 
+    public async Task<RecordPageView> QueryViewAsync(Guid tableId, ViewQueryRequest request, CancellationToken cancellationToken = default)
+    {
+        if (request.Page < 1 || request.PageSize is < 1 or > 100 || (long)(request.Page - 1) * request.PageSize > int.MaxValue)
+            throw new RequestValidationException("invalid_pagination", "Invalid page or page size.");
+        var table = await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken)
+            ?? throw new NotFoundException("table_not_found", "Table was not found.");
+        var query = ViewQueryRules.Validate(table, request.Definition);
+        var page = await records.QueryAsync(tenantContext.TenantId, tableId,
+            new RecordQuery(request.Page, request.PageSize, Advanced: query), cancellationToken);
+        var lookups = await LookupReader.ReadAsync(tables, records, tenantContext.TenantId, table, page.Items, cancellationToken);
+        return new RecordPageView(page.Items.Select(item => ToView(item, LookupsOf(lookups, item.Id))).ToArray(),
+            request.Page, request.PageSize, page.TotalCount);
+    }
+
     private static JsonElement ParseFilterValue(
         FieldDefinition field,
         string value)
@@ -163,7 +447,7 @@ public sealed class RecordManagement(
             throw InvalidFilterValue(field);
         }
 
-        if (field.Type is FieldType.Number)
+        if (field.Type is FieldType.Number || field.Type is FieldType.Formula)
         {
             if (decimal.TryParse(value, NumberStyles.Number, CultureInfo.InvariantCulture, out var number))
             {
@@ -331,9 +615,127 @@ public sealed class RecordManagement(
 
         await EnsureNotReferencedAsync(tableId, recordId, cancellationToken);
 
-        record.Delete(clock.UtcNow);
-        await records.UpdateAsync(record, cancellationToken);
+        var table = await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken);
+        await transaction.ExecuteAsync(
+            async token =>
+            {
+                var before = record.Data.Clone();
+                record.Delete(clock.UtcNow);
+                await records.UpdateAsync(record, token);
+                if (table is not null)
+                {
+                    await FormulaApplier.RefreshParentsAsync(
+                        tables,
+                        records,
+                        tenantContext.TenantId,
+                        table,
+                        before,
+                        after: null,
+                        clock.UtcNow,
+                        token);
+                }
+
+                return true;
+            },
+            cancellationToken);
     }
+
+    /// <summary>
+    /// 表單即時預覽：用和寫入完全相同的 <see cref="FormulaApplier"/> 算出公式欄，但不寫入。
+    /// </summary>
+    public async Task<FormulaPreview> PreviewAsync(
+        Guid tableId,
+        RecordPreviewRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await RequireTableAsync(tableId, cancellationToken);
+        if (request.Data.ValueKind is not JsonValueKind.Object)
+        {
+            throw new RequestValidationException("invalid_record_data", "Record data must be a JSON object.");
+        }
+
+        var data = WithoutFormulaValues(table, request.Data);
+        var recordId = request.RecordId ?? Guid.NewGuid();
+        if (request.RecordId is Guid existingId)
+        {
+            var existing = await records.GetAsync(tenantContext.TenantId, tableId, existingId, cancellationToken)
+                ?? throw new NotFoundException("record_not_found", "Record was not found.");
+            data = Merge(WithoutFormulaValues(table, existing.Data), data);
+        }
+
+        try
+        {
+            var computed = await FormulaApplier.ApplyAsync(
+                tables, records, tenantContext.TenantId, table, recordId, data, cancellationToken);
+            return new FormulaPreview(FormulaValues(table, computed), []);
+        }
+        catch (RecordValidationException error)
+        {
+            return new FormulaPreview(new Dictionary<string, JsonElement>(), error.Errors);
+        }
+    }
+
+    /// <summary>
+    /// 設計公式時的預覽：檢查語法，並用前幾筆既有資料試算。引用檢查與正式建立欄位相同。
+    /// </summary>
+    public async Task<ExpressionPreview> PreviewExpressionAsync(
+        Guid tableId,
+        ExpressionPreviewRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await RequireTableAsync(tableId, cancellationToken);
+        FormulaExpression expression;
+        try
+        {
+            expression = FormulaExpression.Parse(request.Expression ?? string.Empty);
+        }
+        catch (FormulaSyntaxException error)
+        {
+            return new ExpressionPreview(false, error.Message, []);
+        }
+
+        foreach (var key in expression.References)
+        {
+            var field = table.Fields.SingleOrDefault(candidate => candidate.IsActive && candidate.FieldKey == key);
+            if (field is null || field.Id == request.FieldId ||
+                field.Type is not (FieldType.Number or FieldType.Formula or FieldType.Lookup))
+            {
+                return new ExpressionPreview(false, $"Field {key} cannot be used in a formula.", []);
+            }
+        }
+
+        var page = await records.QueryAsync(
+            tenantContext.TenantId,
+            tableId,
+            new RecordQuery(1, Math.Clamp(request.SampleSize, 1, 10), RecordSortBy.CreatedAt, SortDirection.Ascending),
+            cancellationToken);
+        var samples = new List<ExpressionSample>();
+        foreach (var record in page.Items)
+        {
+            var value = await FormulaApplier.EvaluateAsync(
+                tables, records, tenantContext.TenantId, table, record.Id, record.Data, expression, cancellationToken);
+            samples.Add(new ExpressionSample(record.Id, value.Value, value.Failure.ToString()));
+        }
+
+        return new ExpressionPreview(true, null, samples);
+    }
+
+    private async Task<Table> RequireTableAsync(Guid tableId, CancellationToken cancellationToken) =>
+        await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken)
+        ?? throw new NotFoundException("table_not_found", "Table was not found.");
+
+    private static JsonElement WithoutFormulaValues(Table table, JsonElement data)
+    {
+        var formulaKeys = table.Fields.Where(field => field.Type is FieldType.Formula).Select(field => field.FieldKey).ToHashSet();
+        return JsonSerializer.SerializeToElement(data.EnumerateObject()
+            .Where(property => !formulaKeys.Contains(property.Name))
+            .ToDictionary(property => property.Name, property => property.Value.Clone()));
+    }
+
+    private static Dictionary<string, JsonElement> FormulaValues(Table table, JsonElement computed) =>
+        table.Fields
+            .Where(field => field.IsActive && field.Type is FieldType.Formula && computed.TryGetProperty(field.FieldKey, out _))
+            .ToDictionary(field => field.FieldKey, field => computed.GetProperty(field.FieldKey).Clone());
 
     public async Task<RecordView> UpdateAsync(
         Guid tableId,
@@ -382,6 +784,7 @@ public sealed class RecordManagement(
             throw new RecordValidationException(shapeResult.Errors);
         }
 
+        FormulaApplier.RejectClientValues(table, request.Data);
         var mergedData = Merge(record.Data, request.Data);
         EnsureWithinSizeLimit(mergedData);
         var result = validator.Validate(
@@ -401,10 +804,10 @@ public sealed class RecordManagement(
             throw new RecordValidationException([.. result.Errors, .. linkErrors]);
         }
 
-        record.Update(mergedData, table.SchemaVersion, clock.UtcNow);
-        await records.UpdateAsync(record, cancellationToken);
-
-        return await ToViewAsync(table, record, cancellationToken);
+        var updated = await transaction.ExecuteAsync(
+            token => WriteUpdateAsync(table, recordId, request.ExpectedVersion, request.Data, token),
+            cancellationToken);
+        return await ToViewAsync(table, updated, cancellationToken);
     }
 
     private async Task<Table> LoadValidTableAsync(
@@ -426,6 +829,7 @@ public sealed class RecordManagement(
                 "Table was not found.");
         }
 
+        FormulaApplier.RejectClientValues(table, data);
         var result = validator.Validate(
             new TableSchema(table.SchemaVersion, table.Fields),
             data);
@@ -445,7 +849,7 @@ public sealed class RecordManagement(
         return table;
     }
 
-    private static void EnsureWithinSizeLimit(JsonElement data)
+    private static bool IsWithinSizeLimit(JsonElement data)
     {
         // 以不跳脫非 ASCII 的方式量測，讓中文以實際 UTF-8 位元組計算，而非 \uXXXX 的 6 位元組。
         var buffer = new ArrayBufferWriter<byte>();
@@ -456,7 +860,12 @@ public sealed class RecordManagement(
             data.WriteTo(writer);
         }
 
-        if (buffer.WrittenCount > RecordDataMaxBytes)
+        return buffer.WrittenCount <= RecordDataMaxBytes;
+    }
+
+    private static void EnsureWithinSizeLimit(JsonElement data)
+    {
+        if (!IsWithinSizeLimit(data))
         {
             throw new RequestValidationException(
                 "record_too_large",
@@ -515,5 +924,6 @@ public sealed class RecordManagement(
             record.Version,
             record.CreatedAt,
             record.UpdatedAt,
-            lookups);
+            lookups,
+            record.Approval);
 }

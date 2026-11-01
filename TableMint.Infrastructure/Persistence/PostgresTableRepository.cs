@@ -43,7 +43,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             .OrderBy(field => field.Position)
             .ToListAsync(cancellationToken);
 
-        return Table.Rehydrate(
+        var table = Table.Rehydrate(
             row.Id,
             row.TenantId,
             row.Name,
@@ -53,6 +53,9 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             row.UpdatedAt,
             row.DeletedAt,
             fieldRows.Select(ToDomain).ToArray());
+        table.RestoreDisplayField(row.DisplayFieldId);
+        table.RestoreFormLayout(row.FormLayout?.Deserialize<FormLayoutItem[]>());
+        return table;
     }
 
     public async Task<IReadOnlyList<Table>> ListAsync(
@@ -73,16 +76,22 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             .ToListAsync(cancellationToken);
         var fieldsByTable = fields.ToLookup(field => field.TableId);
 
-        return rows.Select(row => Table.Rehydrate(
-                row.Id,
-                row.TenantId,
-                row.Name,
-                row.SchemaVersion,
-                row.Version,
-                row.CreatedAt,
-                row.UpdatedAt,
-                row.DeletedAt,
-                fieldsByTable[row.Id].Select(ToDomain).ToArray()))
+        return rows.Select(row =>
+            {
+                var table = Table.Rehydrate(
+                    row.Id,
+                    row.TenantId,
+                    row.Name,
+                    row.SchemaVersion,
+                    row.Version,
+                    row.CreatedAt,
+                    row.UpdatedAt,
+                    row.DeletedAt,
+                    fieldsByTable[row.Id].Select(ToDomain).ToArray());
+                table.RestoreDisplayField(row.DisplayFieldId);
+                table.RestoreFormLayout(row.FormLayout?.Deserialize<FormLayoutItem[]>());
+                return table;
+            })
             .ToArray();
     }
 
@@ -90,9 +99,19 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
         Table table,
         CancellationToken cancellationToken)
     {
-        await using var transaction = await dbContext.Database.BeginTransactionAsync(
-            cancellationToken);
+        await using var transaction = dbContext.Database.CurrentTransaction is null
+            ? await dbContext.Database.BeginTransactionAsync(cancellationToken)
+            : null;
         var expectedVersion = table.Version - 1;
+        await ApprovalGuard.Lock(dbContext, table.TenantId, cancellationToken);
+        var original = await dbContext.Tables.AsNoTracking().SingleOrDefaultAsync(t => t.Id == table.Id && t.TenantId == table.TenantId, cancellationToken);
+        // Schema edits can rewrite record values (backfill, remove keys, formula recompute).
+        if (original is not null && (original.SchemaVersion != table.SchemaVersion || table.DeletedAt is not null))
+        {
+            var affectedRecords = await dbContext.Records.AsNoTracking().Where(r => r.TenantId == table.TenantId && r.TableId == table.Id && r.DeletedAt == null).ToListAsync(cancellationToken);
+            foreach (var row in affectedRecords)
+                await ApprovalGuard.EnsureWritable(dbContext, table.TenantId, table.Id, row.Id, row.Data, null, cancellationToken);
+        }
         var affected = await dbContext.Tables
             .Where(stored =>
                 stored.Id == table.Id &&
@@ -104,7 +123,9 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                     .SetProperty(stored => stored.SchemaVersion, table.SchemaVersion)
                     .SetProperty(stored => stored.Version, table.Version)
                     .SetProperty(stored => stored.UpdatedAt, table.UpdatedAt)
-                    .SetProperty(stored => stored.DeletedAt, table.DeletedAt),
+                    .SetProperty(stored => stored.DeletedAt, table.DeletedAt)
+                    .SetProperty(stored => stored.DisplayFieldId, table.DisplayFieldId)
+                    .SetProperty(stored => stored.FormLayout, LayoutJson(table)),
                 cancellationToken);
 
         if (affected == 0)
@@ -142,6 +163,9 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             storedField.LinkedTableId = field.LinkedTableId;
             storedField.LookupSourceFieldId = field.LookupSourceFieldId;
             storedField.LookupTargetFieldId = field.LookupTargetFieldId;
+            storedField.Expression = field.Expression;
+            storedField.RollupLinkFieldId = field.RollupLinkFieldId;
+            storedField.RollupSourceFieldId = field.RollupSourceFieldId;
         }
 
         var liveFieldIds = table.Fields.Select(field => field.Id).ToHashSet();
@@ -164,7 +188,10 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
+        if (transaction is not null)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
     }
 
     private static TableRow ToRow(Table table) =>
@@ -178,7 +205,12 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             CreatedAt = table.CreatedAt,
             UpdatedAt = table.UpdatedAt,
             DeletedAt = table.DeletedAt,
+            DisplayFieldId = table.DisplayFieldId,
+            FormLayout = LayoutJson(table),
         };
+
+    private static JsonElement? LayoutJson(Table table) => table.FormLayout is null
+        ? null : JsonSerializer.SerializeToElement(table.FormLayout);
 
     private static FieldRow ToRow(Guid tableId, FieldDefinition field) =>
         new()
@@ -201,6 +233,9 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             LinkedTableId = field.LinkedTableId,
             LookupSourceFieldId = field.LookupSourceFieldId,
             LookupTargetFieldId = field.LookupTargetFieldId,
+            Expression = field.Expression,
+            RollupLinkFieldId = field.RollupLinkFieldId,
+            RollupSourceFieldId = field.RollupSourceFieldId,
         };
 
     private static FieldDefinition ToDomain(FieldRow field) =>
@@ -258,6 +293,15 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                     $"Lookup field {field.Id} has no source link."),
                 field.LookupTargetFieldId ?? throw new InvalidOperationException(
                     $"Lookup field {field.Id} has no target field."),
+                field.Position,
+                field.IsActive),
+            FieldType.Formula => FieldDefinition.CreateFormula(
+                field.Id,
+                field.FieldKey,
+                field.Label,
+                field.Expression,
+                field.RollupLinkFieldId,
+                field.RollupSourceFieldId,
                 field.Position,
                 field.IsActive),
             _ => throw new InvalidOperationException(

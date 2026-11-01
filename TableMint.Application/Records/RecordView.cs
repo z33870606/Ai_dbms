@@ -11,4 +11,5 @@ public sealed record RecordView(
     int Version,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyDictionary<string, string?> Lookups);
+    IReadOnlyDictionary<string, string?> Lookups,
+    TableMint.Domain.Tables.ApprovalInfo? Approval = null);

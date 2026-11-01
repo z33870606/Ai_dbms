@@ -40,4 +40,10 @@ internal sealed class FieldRow
     public Guid? LookupSourceFieldId { get; set; }
 
     public Guid? LookupTargetFieldId { get; set; }
+
+    public string? Expression { get; set; }
+
+    public Guid? RollupLinkFieldId { get; set; }
+
+    public Guid? RollupSourceFieldId { get; set; }
 }

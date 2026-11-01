@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.Formulas;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
 
@@ -17,6 +18,7 @@ public sealed class TableManagement
     private readonly IRecordRepository? records;
     private readonly ITenantContext tenantContext;
     private readonly IClock clock;
+    private readonly IUnitOfWork transaction;
 
     public TableManagement(
         ITableRepository tables,
@@ -30,12 +32,14 @@ public sealed class TableManagement
         ITableRepository tables,
         IRecordRepository? records,
         ITenantContext tenantContext,
-        IClock clock)
+        IClock clock,
+        IUnitOfWork? unitOfWork = null)
     {
         this.tables = tables;
         this.records = records;
         this.tenantContext = tenantContext;
         this.clock = clock;
+        transaction = unitOfWork ?? ImmediateUnitOfWork.Instance;
     }
     public async Task<TableView> CreateAsync(
         CreateTableRequest request,
@@ -60,6 +64,7 @@ public sealed class TableManagement
 
             ValidateAddFieldRequest(fieldRequest);
             await EnsureLinkTargetExistsAsync(fieldRequest, owningTableId: null, cancellationToken);
+            await EnsureFormulaAsync(table, fieldRequest, cancellationToken);
 
             if (table.Fields.Any(field => field.FieldKey == fieldRequest.FieldKey))
             {
@@ -105,14 +110,65 @@ public sealed class TableManagement
         UpdateTableRequest request,
         CancellationToken cancellationToken = default)
     {
-        ValidateTableName(request.Name);
+        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField)
+        {
+            throw new RequestValidationException(
+                "empty_table_update",
+                "Provide a new name or a display field.");
+        }
+
+        if (request.Name is not null)
+        {
+            ValidateTableName(request.Name);
+        }
 
         var table = await GetTableOrThrowAsync(tableId, cancellationToken);
         EnsureCurrentVersion(table, request.ExpectedVersion);
 
-        table.Rename(request.Name, clock.UtcNow);
+        if (request.DisplayFieldId is Guid displayFieldId)
+        {
+            var field = table.Fields.SingleOrDefault(candidate => candidate.Id == displayFieldId);
+            if (field is null || !field.IsActive ||
+                field.Type is not (FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect or FieldType.Formula))
+            {
+                throw new RequestValidationException(
+                    "invalid_display_field",
+                    "Display field must be an active text, number, date, single select or formula field of this table.");
+            }
+        }
+
+        table.Configure(
+            request.Name ?? table.Name,
+            request.ClearDisplayField ? null : request.DisplayFieldId ?? table.DisplayFieldId,
+            clock.UtcNow);
         await tables.UpdateAsync(table, cancellationToken);
 
+        return ToView(table);
+    }
+
+    public async Task<TableView> UpdateFormLayoutAsync(Guid tableId, UpdateFormLayoutRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var table = await GetTableOrThrowAsync(tableId, cancellationToken);
+        EnsureCurrentVersion(table, request.ExpectedVersion);
+        var ids = new HashSet<Guid>();
+        if (request.Items is null || request.Items.Count > table.Fields.Count + 50)
+            throw new RequestValidationException("invalid_form_layout", "Provide layout items with at most 50 headings.");
+        var headings = 0;
+        foreach (var item in request.Items)
+        {
+            if (item is null || item.Width is not (1 or 2))
+                throw new RequestValidationException("invalid_form_layout", "Width must be 1 or 2.");
+            if (item.FieldId is Guid id)
+            {
+                if (item.Title is not null || !ids.Add(id) || !table.Fields.Any(f => f.Id == id && f.IsActive))
+                    throw new RequestValidationException("invalid_form_layout", "Fields must be distinct active fields of this table.");
+            }
+            else if (item.Width != 2 || string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || ++headings > 50)
+                throw new RequestValidationException("invalid_form_layout", "Headings require a title of at most 200 characters and width 2.");
+        }
+        table.SetFormLayout(request.Items, clock.UtcNow);
+        await tables.UpdateAsync(table, cancellationToken);
         return ToView(table);
     }
 
@@ -181,6 +237,7 @@ public sealed class TableManagement
         }
 
         await EnsureLookupSourceAsync(table, request, cancellationToken);
+        await EnsureFormulaAsync(table, request, cancellationToken);
         var field = CreateFieldDefinition(request, table.Fields.Count);
         await EnsureLinkTargetExistsAsync(request, owningTableId: tableId, cancellationToken);
 
@@ -264,6 +321,11 @@ public sealed class TableManagement
             }
         }
 
+        if (field.Type is FieldType.Formula && records is not null && hasRecords)
+        {
+            await BackfillFormulasAsync(table, cancellationToken);
+        }
+
         return ToView(table);
     }
 
@@ -280,19 +342,117 @@ public sealed class TableManagement
                 "At least one field is required.");
         }
 
-        var version = expectedVersion;
-        TableView? current = null;
-        var created = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        foreach (var field in fields)
+        if (fields.Count > MaxBatchFields)
         {
-            var request = BindLookupSource(field, created).AtVersion(version);
-            current = await AddFieldAsync(tableId, request, cancellationToken);
-            version = current.Version;
-            var added = current.Fields.Single(item => item.FieldKey == request.FieldKey);
-            created[request.FieldKey] = added.Id;
+            throw new RequestValidationException(
+                "too_many_fields",
+                $"At most {MaxBatchFields} fields can be added at once.");
         }
 
-        return current!;
+        // 逐欄沿用單欄的完整驗證；整批包在同一個交易，任何一欄失敗就全部不建立。
+        return await transaction.ExecuteAsync(async token =>
+        {
+            var version = expectedVersion;
+            TableView? current = null;
+            var created = new Dictionary<string, Guid>(StringComparer.Ordinal);
+            foreach (var field in fields)
+            {
+                var request = BindLookupSource(field, created).AtVersion(version);
+                current = await AddFieldAsync(tableId, request, token);
+                version = current.Version;
+                var added = current.Fields.Single(item => item.FieldKey == request.FieldKey);
+                created[request.FieldKey] = added.Id;
+            }
+
+            return current!;
+        }, cancellationToken);
+    }
+
+    public const int MaxBatchFields = 50;
+
+    public const int RecomputePageSize = 200;
+
+    /// <summary>
+    /// 修改運算式公式並重算整張表。驗證規則與建立時相同（語法、引用、循環）；
+    /// 任一筆重算失敗（例如除以零）就整批回復，舊公式與舊結果都保留。
+    /// </summary>
+    public async Task<FormulaChangeResult> ChangeFormulaAsync(
+        Guid tableId,
+        Guid fieldId,
+        ChangeFormulaRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (records is null)
+        {
+            throw new InvalidOperationException("Changing a formula requires record access.");
+        }
+
+        var expression = request.Expression?.Trim() ?? string.Empty;
+        return await transaction.ExecuteAsync(async token =>
+        {
+            var table = await GetTableOrThrowAsync(tableId, token);
+            EnsureCurrentVersion(table, request.ExpectedVersion);
+            var field = table.Fields.SingleOrDefault(candidate => candidate.Id == fieldId)
+                ?? throw new NotFoundException("field_not_found", "Field was not found.");
+            if (field.Type is not FieldType.Formula || field.Expression is null)
+            {
+                throw new RequestValidationException(
+                    "formula_not_editable",
+                    "Only expression formulas can be changed; rollups must be recreated.");
+            }
+
+            await EnsureFormulaAsync(
+                table,
+                AddFieldRequest.Formula(field.FieldKey, field.Label, request.ExpectedVersion, expression),
+                token);
+
+            table.ChangeFormula(field.Id, expression, clock.UtcNow);
+            await tables.UpdateAsync(table, token);
+
+            var recomputed = 0;
+            for (var page = 1; ; page++)
+            {
+                var batch = await records.QueryAsync(
+                    tenantContext.TenantId,
+                    table.Id,
+                    new RecordQuery(page, RecomputePageSize, RecordSortBy.CreatedAt, SortDirection.Ascending),
+                    token);
+                foreach (var record in batch.Items)
+                {
+                    var before = record.Data.Clone();
+                    JsonElement computed;
+                    try
+                    {
+                        computed = await FormulaApplier.ApplyAsync(
+                            tables, records, tenantContext.TenantId, table, record.Id, before, token);
+                    }
+                    catch (RecordValidationException error)
+                    {
+                        throw new RequestValidationException(
+                            "formula_recompute_failed",
+                            $"Existing record {record.Id:D} cannot be recalculated: {error.Errors.First().Message}");
+                    }
+
+                    if (JsonElement.DeepEquals(before, computed))
+                    {
+                        continue;
+                    }
+
+                    record.Update(computed, table.SchemaVersion, clock.UtcNow);
+                    await records.UpdateAsync(record, token);
+                    await FormulaApplier.RefreshParentsAsync(
+                        tables, records, tenantContext.TenantId, table, before, computed, clock.UtcNow, token);
+                    recomputed++;
+                }
+
+                if (batch.Items.Count < RecomputePageSize)
+                {
+                    break;
+                }
+            }
+
+            return new FormulaChangeResult(ToView(table), recomputed);
+        }, cancellationToken);
     }
 
     private static AddFieldRequest BindLookupSource(
@@ -489,6 +649,14 @@ public sealed class TableManagement
                 request.LookupSourceFieldId!.Value,
                 request.LookupTargetFieldId!.Value,
                 position),
+            FieldType.Formula => FieldDefinition.CreateFormula(
+                fieldId,
+                request.FieldKey,
+                request.Label,
+                request.Expression,
+                request.RollupLinkFieldId,
+                request.RollupSourceFieldId,
+                position),
             _ => throw new RequestValidationException(
                 "unsupported_field_type",
                 "The field type is not supported."),
@@ -623,6 +791,25 @@ public sealed class TableManagement
             }
         }
 
+        if (request.Type is FieldType.Formula)
+        {
+            if (request.Required || request.DefaultValue is not null)
+            {
+                throw new RequestValidationException(
+                    "formula_not_writable",
+                    "Formula fields cannot be required and cannot have a default value.");
+            }
+
+            var hasExpression = !string.IsNullOrWhiteSpace(request.Expression);
+            var hasRollup = request.RollupLinkFieldId is not null || request.RollupSourceFieldId is not null;
+            if (hasExpression == hasRollup)
+            {
+                throw new RequestValidationException(
+                    "invalid_formula",
+                    "A formula field needs an expression or a subtable rollup, but not both.");
+            }
+        }
+
         if (request.Type is FieldType.Number &&
             request.NumberMin is not null && request.NumberMax is not null &&
             request.NumberMin > request.NumberMax)
@@ -718,9 +905,17 @@ public sealed class TableManagement
                 "Lookup fields cannot be required.");
         }
 
+        if (field.Type is FieldType.Formula && request.Required is true)
+        {
+            throw new RequestValidationException(
+                "formula_not_writable",
+                "Formula fields cannot be required.");
+        }
+
         if (request.IsActive is false)
         {
             EnsureLinkNotUsedByLookup(table, field);
+            await EnsureNotUsedByFormulaAsync(table, field, cancellationToken);
         }
 
         ValidateRuleRequest(field, request);
@@ -900,6 +1095,15 @@ public sealed class TableManagement
                 field.LookupTargetFieldId!.Value,
                 field.Position,
                 request.IsActive ?? field.IsActive),
+            FieldType.Formula => FieldDefinition.CreateFormula(
+                field.Id,
+                field.FieldKey,
+                request.Label ?? field.Label,
+                field.Expression,
+                field.RollupLinkFieldId,
+                field.RollupSourceFieldId,
+                field.Position,
+                request.IsActive ?? field.IsActive),
             _ => field,
         };
 
@@ -943,6 +1147,7 @@ public sealed class TableManagement
         }
 
         EnsureLinkNotUsedByLookup(table, field);
+        await EnsureNotUsedByFormulaAsync(table, field, cancellationToken);
 
         var fieldKey = field.FieldKey;
         // 先從每筆資料拿掉這個鍵，再刪欄位定義。若順序相反，驗證器會把留下的舊鍵當成 unknown_field。
@@ -1031,6 +1236,248 @@ public sealed class TableManagement
                     field.SelectOptions,
                     field.LinkedTableId,
                     field.LookupSourceFieldId,
-                    field.LookupTargetFieldId))
-                .ToArray());
+                    field.LookupTargetFieldId,
+                    field.Expression,
+                    field.RollupLinkFieldId,
+                    field.RollupSourceFieldId))
+                .ToArray(),
+            table.DisplayFieldId,
+            table.FormLayout);
+
+    private async Task EnsureFormulaAsync(
+        Table table,
+        AddFieldRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request.Type is not FieldType.Formula)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Expression))
+        {
+            FormulaExpression expression;
+            try
+            {
+                expression = FormulaExpression.Parse(request.Expression);
+            }
+            catch (FormulaSyntaxException exception)
+            {
+                throw new RequestValidationException("invalid_formula", exception.Message);
+            }
+
+            if (expression.References.Contains(request.FieldKey, StringComparer.Ordinal))
+            {
+                throw new RequestValidationException(
+                    "formula_cycle",
+                    "A formula field cannot reference itself.");
+            }
+
+            foreach (var key in expression.References)
+            {
+                var referenced = table.Fields.SingleOrDefault(field =>
+                    field.IsActive && field.FieldKey == key);
+                if (referenced is null ||
+                    referenced.Type is not (FieldType.Number or FieldType.Formula or FieldType.Lookup))
+                {
+                    throw new RequestValidationException(
+                        "invalid_formula",
+                        $"Formula expression references unknown field {key}.");
+                }
+
+                if (referenced.Type is FieldType.Lookup)
+                {
+                    await EnsureLookupReadsNumberAsync(table, referenced, cancellationToken);
+                }
+            }
+
+            if (ExpressionCycle(table, request.FieldKey, expression.References))
+            {
+                throw new RequestValidationException(
+                    "formula_cycle",
+                    "Formula fields cannot reference each other in a cycle.");
+            }
+
+            return;
+        }
+
+        if (request.RollupLinkFieldId is null || request.RollupSourceFieldId is null)
+        {
+            throw new RequestValidationException(
+                "invalid_rollup",
+                "A rollup field must identify the child link and the field to sum.");
+        }
+
+        var tenantTables = await tables.ListAsync(tenantContext.TenantId, cancellationToken);
+        Table? childTable = null;
+        FieldDefinition? link = null;
+        foreach (var candidate in tenantTables)
+        {
+            var found = candidate.Fields.SingleOrDefault(field => field.Id == request.RollupLinkFieldId);
+            if (found is null)
+            {
+                continue;
+            }
+
+            childTable = candidate;
+            link = found;
+            break;
+        }
+
+        var source = childTable?.Fields.SingleOrDefault(field => field.Id == request.RollupSourceFieldId);
+        if (childTable is null ||
+            link is null ||
+            !link.IsActive ||
+            link.Type is not FieldType.Link ||
+            link.LinkedTableId != table.Id ||
+            source is null ||
+            !source.IsActive ||
+            (source.Id != link.Id && source.Type is not (FieldType.Number or FieldType.Formula)))
+        {
+            // 來源就是 Link 本身代表 COUNT（數子表筆數）；其他情況是 SUM。
+            throw new RequestValidationException(
+                "invalid_rollup",
+                "A rollup field must sum a number or formula, or count rows, on a child table that links here.");
+        }
+    }
+
+    private async Task EnsureLookupReadsNumberAsync(
+        Table table,
+        FieldDefinition lookup,
+        CancellationToken cancellationToken)
+    {
+        var source = table.Fields.SingleOrDefault(field => field.Id == lookup.LookupSourceFieldId);
+        if (source?.LinkedTableId is not Guid linkedTableId)
+        {
+            throw new RequestValidationException(
+                "invalid_formula",
+                "Formula expression can only multiply a lookup of a number.");
+        }
+
+        var targetTable = await tables.GetAsync(
+            tenantContext.TenantId,
+            linkedTableId,
+            cancellationToken);
+        var target = targetTable?.Fields.SingleOrDefault(field => field.Id == lookup.LookupTargetFieldId);
+        if (target is null || !target.IsActive || target.Type is not FieldType.Number)
+        {
+            throw new RequestValidationException(
+                "invalid_formula",
+                "Formula expression can only read a lookup of a number.");
+        }
+    }
+
+    private static bool ExpressionCycle(
+        Table table,
+        string fieldKey,
+        IReadOnlyList<string> references)
+    {
+        var graph = table.Fields
+            .Where(field => field.IsActive && field.Type is FieldType.Formula && field.Expression is not null)
+            .ToDictionary(
+                field => field.FieldKey,
+                field => FormulaExpression.Parse(field.Expression!).References.ToArray(),
+                StringComparer.Ordinal);
+        graph[fieldKey] = references.ToArray();
+        var visiting = new HashSet<string>(StringComparer.Ordinal);
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+
+        bool Walk(string key)
+        {
+            if (!graph.TryGetValue(key, out var next))
+            {
+                return false;
+            }
+
+            if (!visiting.Add(key))
+            {
+                return true;
+            }
+
+            if (!visited.Contains(key))
+            {
+                foreach (var child in next)
+                {
+                    if (Walk(child))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            visiting.Remove(key);
+            visited.Add(key);
+            return false;
+        }
+
+        return graph.Keys.Any(Walk);
+    }
+
+    private async Task EnsureNotUsedByFormulaAsync(
+        Table table,
+        FieldDefinition field,
+        CancellationToken cancellationToken)
+    {
+        var labels = table.Fields
+            .Where(candidate =>
+                candidate.Type is FieldType.Formula &&
+                candidate.Expression is not null &&
+                FormulaExpression.Parse(candidate.Expression).References.Contains(
+                    field.FieldKey,
+                    StringComparer.Ordinal))
+            .Select(candidate => candidate.Label)
+            .ToArray();
+        if (labels.Length > 0)
+        {
+            throw new ConflictException(
+                "formula_source_in_use",
+                $"Formula fields still use this field: {string.Join(", ", labels)}.");
+        }
+
+        var rollupLabels = (await tables.ListAsync(tenantContext.TenantId, cancellationToken))
+            .SelectMany(candidate => candidate.Fields)
+            .Where(candidate =>
+                candidate.Type is FieldType.Formula &&
+                (candidate.RollupLinkFieldId == field.Id || candidate.RollupSourceFieldId == field.Id))
+            .Select(candidate => candidate.Label)
+            .ToArray();
+        if (rollupLabels.Length > 0)
+        {
+            throw new ConflictException(
+                "rollup_source_in_use",
+                $"Rollup fields still use this field: {string.Join(", ", rollupLabels)}.");
+        }
+    }
+
+    private async Task BackfillFormulasAsync(Table table, CancellationToken cancellationToken)
+    {
+        await foreach (var record in EnumerateRecordsAsync(table.Id, cancellationToken))
+        {
+            var before = record.Data.Clone();
+            var computed = await FormulaApplier.ApplyAsync(
+                tables,
+                records!,
+                tenantContext.TenantId,
+                table,
+                record.Id,
+                before,
+                cancellationToken);
+            if (JsonElement.DeepEquals(computed, before))
+            {
+                continue;
+            }
+
+            record.Update(computed, table.SchemaVersion, clock.UtcNow);
+            await records!.UpdateAsync(record, cancellationToken);
+            await FormulaApplier.RefreshParentsAsync(
+                tables,
+                records!,
+                tenantContext.TenantId,
+                table,
+                before,
+                computed,
+                clock.UtcNow,
+                cancellationToken);
+        }
+    }
 }

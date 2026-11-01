@@ -20,7 +20,10 @@ public sealed record CreateFieldRequest(
     Guid? LinkedTableId = null,
     Guid? LookupSourceFieldId = null,
     Guid? LookupTargetFieldId = null,
-    string? LookupSourceFieldKey = null);
+    string? LookupSourceFieldKey = null,
+    string? Expression = null,
+    Guid? RollupLinkFieldId = null,
+    Guid? RollupSourceFieldId = null);
 
 public sealed record CreateFieldsRequest(
     int ExpectedVersion,

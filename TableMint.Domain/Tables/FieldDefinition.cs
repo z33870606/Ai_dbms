@@ -19,7 +19,10 @@ public sealed class FieldDefinition
         bool isActive,
         Guid? linkedTableId = null,
         Guid? lookupSourceFieldId = null,
-        Guid? lookupTargetFieldId = null)
+        Guid? lookupTargetFieldId = null,
+        string? expression = null,
+        Guid? rollupLinkFieldId = null,
+        Guid? rollupSourceFieldId = null)
     {
         Id = id;
         FieldKey = fieldKey;
@@ -38,6 +41,9 @@ public sealed class FieldDefinition
         LinkedTableId = linkedTableId;
         LookupSourceFieldId = lookupSourceFieldId;
         LookupTargetFieldId = lookupTargetFieldId;
+        Expression = expression;
+        RollupLinkFieldId = rollupLinkFieldId;
+        RollupSourceFieldId = rollupSourceFieldId;
     }
 
     public Guid Id { get; }
@@ -76,6 +82,26 @@ public sealed class FieldDefinition
 
     /// <summary>Lookup 欄位在目標 Table 上要讀的欄位；建立後不可修改。</summary>
     public Guid? LookupTargetFieldId { get; }
+
+    /// <summary>同一筆 Record 上的四則運算式，例如 {quantity} * {unit_price}。彙總欄位為 null。</summary>
+    public string? Expression { get; private set; }
+
+    /// <summary>只有運算式公式能換運算式；子表彙總與其他型態不行。</summary>
+    public void ReplaceExpression(string expression)
+    {
+        if (Type is not FieldType.Formula || Expression is null)
+        {
+            throw new InvalidOperationException("Only expression formulas can change their expression.");
+        }
+
+        Expression = expression;
+    }
+
+    /// <summary>彙總所使用的子表 Link 欄位。該 Link 必須指向這張表。</summary>
+    public Guid? RollupLinkFieldId { get; }
+
+    /// <summary>彙總要加總的子表欄位，可以是 Number 或 Formula。</summary>
+    public Guid? RollupSourceFieldId { get; }
 
     public static FieldDefinition CreateText(
         Guid id,
@@ -231,6 +257,40 @@ public sealed class FieldDefinition
             linkedTableId: null,
             lookupSourceFieldId,
             lookupTargetFieldId);
+
+    /// <summary>
+    /// 系統計算後寫進 Record 的欄位。運算式與子表加總二擇一，不能由使用者直接寫入。
+    /// </summary>
+    public static FieldDefinition CreateFormula(
+        Guid id,
+        string fieldKey,
+        string label,
+        string? expression,
+        Guid? rollupLinkFieldId = null,
+        Guid? rollupSourceFieldId = null,
+        int position = 0,
+        bool isActive = true) =>
+        new(
+            id,
+            fieldKey,
+            label,
+            required: false,
+            FieldType.Formula,
+            minLength: null,
+            maxLength: null,
+            textFormat: null,
+            numberMode: null,
+            numberMin: null,
+            numberMax: null,
+            selectOptions: [],
+            position,
+            isActive,
+            linkedTableId: null,
+            lookupSourceFieldId: null,
+            lookupTargetFieldId: null,
+            expression,
+            rollupLinkFieldId,
+            rollupSourceFieldId);
 
     public void Rename(string label) => Label = label;
 

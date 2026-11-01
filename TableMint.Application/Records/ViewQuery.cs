@@ -1,0 +1,89 @@
+using System.Globalization;
+using System.Text.Json;
+using TableMint.Application.Errors;
+using TableMint.Domain.Tables;
+
+namespace TableMint.Application.Records;
+
+public sealed record ViewFilter(Guid FieldId, string Operator, JsonElement? Value = null);
+public sealed record ViewSort(Guid FieldId, string Direction = "asc");
+public sealed record ViewFormat(Guid FieldId, string Operator, decimal Threshold);
+public sealed record ViewDefinition(IReadOnlyList<ViewFilter>? Filters = null,
+    IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
+    IReadOnlyList<ViewFormat>? Formats = null);
+public sealed record ViewQueryRequest(ViewDefinition? Definition, int Page = 1, int PageSize = 50);
+public sealed record QueryFilter(string Key, FieldType Type, string Operator, object? Value);
+public sealed record QuerySort(string Key, FieldType Type, string Direction);
+public sealed record ValidatedQuery(IReadOnlyList<QueryFilter> Filters, IReadOnlyList<QuerySort> Sorts);
+
+public static class ViewQueryRules
+{
+    public static ValidatedQuery Validate(Table table, ViewDefinition? definition)
+    {
+        if (definition is null) throw Invalid("Query definition is required.");
+        var filters = definition.Filters ?? [];
+        if (definition.Formats is { } formats)
+        {
+            if (formats.Count > 20) throw Invalid("At most 20 formats are supported.");
+            foreach (var format in formats)
+                if (format is null || format.Operator is not ("lt" or "gt") || Field(table, format.FieldId).Type is not (FieldType.Number or FieldType.Formula))
+                    throw Invalid("Formats require a numeric field and lt or gt.");
+        }
+        var sorts = definition.Sorts ?? [];
+        if (filters.Count > 20 || sorts.Count > 10) throw Invalid("At most 20 filters and 10 sorts are supported.");
+        if (definition.VisibleFieldIds is { } visible &&
+            (visible.Count == 0 || visible.Distinct().Count() != visible.Count || visible.Any(id => !table.Fields.Any(f => f.Id == id && f.IsActive))))
+            throw Invalid("Visible fields must be distinct active fields of this table.");
+        var parsed = new List<QueryFilter>();
+        foreach (var filter in filters)
+        {
+            if (filter is null) throw Invalid("Filter cannot be null.");
+            var field = Field(table, filter.FieldId);
+            var op = filter.Operator;
+            var numeric = field.Type is FieldType.Number or FieldType.Formula;
+            if (op is "empty" or "notEmpty")
+            {
+                if (filter.Value is { ValueKind: not JsonValueKind.Null }) throw Invalid("Empty checks do not accept a value.");
+                parsed.Add(new(field.FieldKey, field.Type, op, null));
+                continue;
+            }
+            if (op is not ("eq" or "ne") && !(op is "gt" or "gte" or "lt" or "lte" && (numeric || field.Type == FieldType.Date)) &&
+                !(op == "contains" && field.Type == FieldType.Text)) throw Invalid("Operator is not supported for this field type.");
+            var value = filter.Value;
+            object normalized;
+            if (numeric)
+            {
+                if (value is not { ValueKind: JsonValueKind.Number } || !value.Value.TryGetDecimal(out var number)) throw Invalid("Expected a JSON number.");
+                normalized = number;
+            }
+            else
+            {
+                if (value is not { ValueKind: JsonValueKind.String } || value.Value.GetString()!.Length > 500) throw Invalid("Expected text of at most 500 characters.");
+                var text = value.Value.GetString()!;
+                if (field.Type == FieldType.Date && !DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) throw Invalid("Expected an ISO date.");
+                if (field.Type == FieldType.Link)
+                {
+                    if (!Guid.TryParse(text, out var id)) throw Invalid("Expected a record id.");
+                    text = id.ToString("D");
+                }
+                if (field.Type == FieldType.SingleSelect && !field.SelectOptions.Any(o => o.Value == text)) throw Invalid("Unknown option value.");
+                normalized = text;
+            }
+            parsed.Add(new(field.FieldKey, field.Type, op, normalized));
+        }
+        var ordered = new List<QuerySort>();
+        var ids = new HashSet<Guid>();
+        foreach (var sort in sorts)
+        {
+            if (sort is null || sort.Direction is not ("asc" or "desc") || !ids.Add(sort.FieldId)) throw Invalid("Invalid or duplicate sort.");
+            var field = Field(table, sort.FieldId);
+            ordered.Add(new(field.FieldKey, field.Type, sort.Direction));
+        }
+        return new(parsed, ordered);
+    }
+
+    private static FieldDefinition Field(Table table, Guid id) =>
+        table.Fields.SingleOrDefault(f => f.Id == id && f.IsActive && f.Type != FieldType.Lookup)
+        ?? throw Invalid("Query field must be active, belong to this table, and cannot be a lookup.");
+    private static RequestValidationException Invalid(string message) => new("invalid_view_query", message);
+}

@@ -8,4 +8,6 @@ public sealed record TableView(
     int Version,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<FieldView> Fields);
+    IReadOnlyList<FieldView> Fields,
+    Guid? DisplayFieldId = null,
+    IReadOnlyList<TableMint.Domain.Tables.FormLayoutItem>? FormLayout = null);

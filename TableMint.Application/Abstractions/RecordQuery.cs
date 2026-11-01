@@ -24,4 +24,5 @@ public sealed record RecordQuery(
     JsonElement? FilterValue = null,
     IReadOnlyList<Guid>? Ids = null,
     string? SearchFieldKey = null,
-    string? SearchText = null);
+    string? SearchText = null,
+    TableMint.Application.Records.ValidatedQuery? Advanced = null);

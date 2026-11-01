@@ -1,11 +1,13 @@
+export const defaultVisibleColumnCount = 8;
+
 export function activeFieldKeys(fields) {
   return (fields || []).filter(field => field.isActive).map(field => field.fieldKey);
 }
 
-/** 沒有存過、或存的鍵都已不在這張表上時，顯示全部啟用欄位。 */
+/** 沒有存過時顯示前 8 個啟用欄位；存的鍵都已不在這張表上時改顯示全部。 */
 export function visibleFieldKeys(fields, stored) {
   const active = activeFieldKeys(fields);
-  if (!Array.isArray(stored)) return active;
+  if (!Array.isArray(stored)) return active.slice(0, defaultVisibleColumnCount);
   const kept = stored.filter(key => active.includes(key));
   if (!kept.length) return active;
   return active.filter(key => kept.includes(key));

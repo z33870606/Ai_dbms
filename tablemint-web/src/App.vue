@@ -13,7 +13,8 @@ import {
   store,
 } from './store';
 import AuthGate from './components/AuthGate.vue';
-import FieldForm from './components/FieldForm.vue';
+import AddFieldDialog from './components/AddFieldDialog.vue';
+import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
 import ModalDialog from './components/ModalDialog.vue';
 import RecordForm from './components/RecordForm.vue';
@@ -35,7 +36,6 @@ const screen = ref('loading');
 const dialog = ref(null);
 const editingRecord = ref(null);
 const editingField = ref(null);
-const fieldLabel = ref('');
 const workspaceName = ref('');
 const workspaceSeed = ref(false);
 const hasRecords = ref(false);
@@ -236,16 +236,14 @@ async function onImported(table) {
   await refreshTables(table.id);
 }
 
-function openRenameField(field) {
+function openFieldSettings(field) {
   editingField.value = field;
-  fieldLabel.value = field.label;
-  dialog.value = 'rename-field';
+  dialog.value = 'field-settings';
 }
 
-async function renameField() {
+async function renameField(label) {
   const table = selectedTable.value;
   const field = editingField.value;
-  const label = fieldLabel.value.trim();
   if (!table || !field || !label) return;
   try {
     // 只改顯示名稱。Field Key 建立後不能改，已存的 Record JSON 仍用原來的鍵。
@@ -261,6 +259,73 @@ async function renameField() {
   } catch (error) {
     showToast(error.message, 'error');
   }
+}
+
+async function setDisplayField() {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  try {
+    selectedTable.value = await api(`/api/tables/${table.id}`, {
+      method: 'PATCH',
+      body: { expectedVersion: table.version, displayFieldId: field.id },
+    });
+    store.tableCache[table.id] = selectedTable.value;
+    dialog.value = null;
+    showToast(`其他表連到「${table.name}」時，會顯示「${field.label}」`);
+    await loadTables();
+    workspaceRef.value?.reloadRecords();
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
+}
+
+async function moveField(delta) {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  const ids = [...table.fields].sort((a, b) => a.position - b.position).map(item => item.id);
+  const index = ids.indexOf(field.id);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= ids.length) return;
+  [ids[index], ids[target]] = [ids[target], ids[index]];
+  await reorderFields(ids);
+}
+
+async function changeFormula(expression) {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  reorderBusy.value = true;
+  try {
+    const result = await api(`/api/tables/${table.id}/fields/${field.id}/formula`, {
+      method: 'PUT',
+      body: { expression, expectedVersion: table.version },
+    });
+    selectedTable.value = result.table;
+    store.tableCache[table.id] = result.table;
+    dialog.value = null;
+    showToast(`已更新「${field.label}」的公式，重算了 ${result.recomputed} 筆資料`);
+    await loadTables();
+    workspaceRef.value?.reloadRecords();
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    reorderBusy.value = false;
+  }
+}
+
+async function deleteFieldFromSettings() {
+  const field = editingField.value;
+  dialog.value = null;
+  await deleteField(field);
+}
+
+async function onDetailCreated(child) {
+  dialog.value = null;
+  showToast(`已建立「${child.name}」，打開任一筆「${selectedTable.value.name}」即可在下方編輯明細`);
+  store.tableCache[child.id] = child;
+  await loadTables();
 }
 
 async function reorderFields(fieldIds) {
@@ -356,7 +421,8 @@ async function createField(payload) {
       const synced = payload.fields.filter(field => field.type === 'lookup').map(field => field.label);
       if (link && synced.length) showToast(`已建立「${link.label}」，並同步顯示${synced.join('、')}`);
       else if (synced.length) showToast(`已同步顯示${synced.join('、')}`);
-      else showToast(`已新增欄位「${link?.label || payload.fields[0]?.label || ''}」`);
+      else if (link) showToast(`已新增欄位「${link.label}」`);
+      else showToast(`已新增 ${payload.fields.length} 個欄位：${payload.fields.map(field => field.label).join('、')}`);
       await loadTables();
       return;
     }
@@ -380,6 +446,11 @@ const linkedPreview = ref(null);
 function openLinkedRecord(payload) {
   if (!payload?.tableId || !payload?.recordId) return;
   linkedPreview.value = payload;
+}
+
+function onRecordSynced(record) {
+  editingRecord.value = record;
+  workspaceRef.value?.reloadRecords();
 }
 
 function onLinkedSaved() {
@@ -566,11 +637,12 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           ref="workspaceRef"
           :table="selectedTable"
           :reorder-busy="reorderBusy"
+            @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event"
           @create-record="openRecord()"
           @edit-record="openRecord"
           @create-field="openField"
           @open-link="openLinkedRecord"
-          @rename-field="openRenameField"
+          @rename-field="openFieldSettings"
           @delete-field="deleteField"
           @reorder-fields="reorderFields"
           @delete-table="deleteTable"
@@ -612,21 +684,25 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     <ImportForm @imported="onImported" @close="dialog = null" />
   </ModalDialog>
 
-  <ModalDialog v-if="dialog === 'rename-field'" title="修改顯示名稱" @close="dialog = null">
-    <form @submit.prevent="renameField">
-      <label class="form-field">
-        <span>顯示名稱 <b>*</b></span>
-        <input v-model="fieldLabel" class="form-control" required maxlength="200" placeholder="例如：客戶姓名">
-      </label>
-      <div class="d-flex justify-content-end gap-2 mt-3">
-        <button class="btn btn-link" type="button" @click="dialog = null">取消</button>
-        <button class="btn btn-mint" type="submit">儲存</button>
-      </div>
-    </form>
+  <ModalDialog v-if="dialog === 'field-settings' && editingField" :title="`欄位設定：${editingField.label}`" size="lg" @close="dialog = null">
+    <FieldSettingsDialog
+      :table="selectedTable"
+      :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField"
+      :busy="reorderBusy"
+      @rename="renameField"
+      @set-display="setDisplayField"
+      @move="moveField"
+      @change-formula="changeFormula"
+      @remove="deleteFieldFromSettings" />
   </ModalDialog>
 
-  <ModalDialog v-if="dialog === 'field'" title="新增欄位" @close="dialog = null">
-    <FieldForm :table="selectedTable" :has-records="hasRecords" @save="createField" @close="dialog = null" />
+  <ModalDialog v-if="dialog === 'field'" title="新增欄位" size="lg" @close="dialog = null">
+    <AddFieldDialog
+      :table="selectedTable"
+      :has-records="hasRecords"
+      @save="createField"
+      @detail-created="onDetailCreated"
+      @close="dialog = null" />
   </ModalDialog>
 
   <ModalDialog
@@ -639,6 +715,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       :record="editingRecord"
       :readonly="!canEditRecords()"
       @save="saveRecord"
+      @synced="onRecordSynced"
       @open-source="openLinkedRecord"
       @close="dialog = null" />
   </ModalDialog>

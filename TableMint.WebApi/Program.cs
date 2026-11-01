@@ -106,10 +106,19 @@ builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 builder.Services.AddScoped<ITableRepository, PostgresTableRepository>();
 builder.Services.AddScoped<IRecordRepository, PostgresRecordRepository>();
+builder.Services.AddScoped<IUnitOfWork, EfUnitOfWork>();
 builder.Services.AddScoped<IWorkspaceProvisioner, PostgresWorkspaceProvisioner>();
 builder.Services.AddScoped<IWorkspaceMembership, PostgresWorkspaceMembership>();
 builder.Services.AddScoped<TableManagement>();
 builder.Services.AddScoped<RecordManagement>();
+builder.Services.AddScoped<TableMint.Application.Records.IViewRepository, PostgresViewRepository>();
+builder.Services.AddScoped<TableMint.Application.Records.SavedViewManagement>();
+builder.Services.AddScoped<TableMint.Application.Records.IReportRepository, PostgresReportRepository>();
+builder.Services.AddScoped<TableMint.Application.Records.ReportManagement>();
+builder.Services.AddScoped<TableMint.Application.Records.IApprovalRepository, PostgresApprovalRepository>();
+builder.Services.AddScoped<TableMint.Application.Records.IAutomationStore, PostgresAutomationStore>();
+builder.Services.AddScoped<TableMint.Application.Records.IAutomationEngine, TableMint.Application.Records.AutomationEngine>();
+builder.Services.AddScoped<TableMint.Application.Records.AutomationManagement>();
 builder.Services.AddScoped<TableImport>();
 builder.Services.AddScoped<FieldPresetManagement>();
 builder.Services.AddScoped<IFieldPresetRepository, PostgresFieldPresetRepository>();
@@ -138,9 +147,17 @@ if (bypassAuth)
         app.Environment.EnvironmentName);
 }
 
+var applyMigrations = app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup");
+if (applyMigrations)
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    await scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.MigrateAsync();
+}
+
 if (!authgearEnabled)
 {
     // 關閉登入時所有寫入共用 DefaultTenantId，必須先有對應的 Workspace 列，否則 tables 外鍵會失敗。
+    // 必須在 migration 之後執行，全新資料庫才有 workspaces 表。
     await using var localScope = app.Services.CreateAsyncScope();
     var dbContext = localScope.ServiceProvider.GetRequiredService<AppDbContext>();
     if (await dbContext.Database.CanConnectAsync())
@@ -155,18 +172,12 @@ if (!authgearEnabled)
     }
 }
 
-if (app.Configuration.GetValue<bool>("Database:ApplyMigrationsOnStartup"))
+if (applyMigrations && app.Configuration.GetValue<bool>("SeedData:Enabled"))
 {
     await using var scope = app.Services.CreateAsyncScope();
-    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-    await dbContext.Database.MigrateAsync();
-
-    if (app.Configuration.GetValue<bool>("SeedData:Enabled"))
-    {
-        await scope.ServiceProvider
-            .GetRequiredService<DemoDataSeeder>()
-            .SeedAsync();
-    }
+    await scope.ServiceProvider
+        .GetRequiredService<DemoDataSeeder>()
+        .SeedAsync();
 }
 
 app.UseExceptionHandler();

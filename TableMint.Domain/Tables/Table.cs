@@ -44,6 +44,30 @@ public sealed class Table
 
     public IReadOnlyList<FieldDefinition> Fields => _fields;
 
+    /// <summary>代表一筆資料的欄位（Link 選單與徽章顯示它）。null 時沿用第一個文字欄。</summary>
+    public Guid? DisplayFieldId { get; private set; }
+
+    public IReadOnlyList<FormLayoutItem>? FormLayout { get; private set; }
+
+    public void RestoreFormLayout(IReadOnlyList<FormLayoutItem>? items) => FormLayout = items?.ToArray();
+
+    public void SetFormLayout(IReadOnlyList<FormLayoutItem> items, DateTimeOffset now)
+    {
+        RestoreFormLayout(items);
+        Version++;
+        UpdatedAt = now;
+    }
+
+    public void Configure(string name, Guid? displayFieldId, DateTimeOffset updatedAt)
+    {
+        Name = name;
+        DisplayFieldId = displayFieldId;
+        Version++;
+        UpdatedAt = updatedAt;
+    }
+
+    public void RestoreDisplayField(Guid? fieldId) => DisplayFieldId = fieldId;
+
     public static Table Create(
         Guid id,
         Guid tenantId,
@@ -175,6 +199,11 @@ public sealed class Table
             return false;
         }
 
+        if (DisplayFieldId == fieldId)
+        {
+            DisplayFieldId = null;
+        }
+
         for (var position = 0; position < _fields.Count; position++)
         {
             _fields[position].MoveTo(position);
@@ -197,6 +226,15 @@ public sealed class Table
         }
 
         _fields.Sort((left, right) => left.Position.CompareTo(right.Position));
+        Version++;
+        UpdatedAt = updatedAt;
+    }
+
+    /// <summary>換公式等於換欄位定義，所以 SchemaVersion 與 Version 一起增加。</summary>
+    public void ChangeFormula(Guid fieldId, string expression, DateTimeOffset updatedAt)
+    {
+        _fields.Single(field => field.Id == fieldId).ReplaceExpression(expression);
+        SchemaVersion++;
         Version++;
         UpdatedAt = updatedAt;
     }

@@ -19,4 +19,7 @@ public sealed record FieldView(
     IReadOnlyList<SelectOption> Options,
     Guid? LinkedTableId = null,
     Guid? LookupSourceFieldId = null,
-    Guid? LookupTargetFieldId = null);
+    Guid? LookupTargetFieldId = null,
+    string? Expression = null,
+    Guid? RollupLinkFieldId = null,
+    Guid? RollupSourceFieldId = null);

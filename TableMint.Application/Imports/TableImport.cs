@@ -62,6 +62,13 @@ public sealed class TableImport(TableManagement tables, RecordManagement records
                 "Imported fields cannot be lookups.");
         }
 
+        if (fields.Any(field => field.Type is FieldType.Formula))
+        {
+            throw new RequestValidationException(
+                "import_formula_not_supported",
+                "Imported fields cannot be formulas.");
+        }
+
         var taken = new HashSet<string>(StringComparer.Ordinal);
         var fieldRequests = new List<AddFieldRequest>(fields.Count);
         var optionMaps = new List<Dictionary<string, string>?>(fields.Count);

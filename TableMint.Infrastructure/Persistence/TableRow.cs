@@ -17,4 +17,8 @@ internal sealed class TableRow
     public DateTimeOffset UpdatedAt { get; set; }
 
     public DateTimeOffset? DeletedAt { get; set; }
+
+    public Guid? DisplayFieldId { get; set; }
+
+    public System.Text.Json.JsonElement? FormLayout { get; set; }
 }

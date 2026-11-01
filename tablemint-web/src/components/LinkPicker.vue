@@ -29,7 +29,8 @@ async function loadChoices() {
   loading.value = true;
   try {
     const table = await getTable(props.linkedTableId);
-    const textField = displayFieldOf(table);
+    const display = displayFieldOf(table);
+    const textField = display?.type === 'text' ? display : null;
     const page = await api(`/api/tables/${props.linkedTableId}/records?${buildQuery({
       page: 1,
       pageSize: 20,

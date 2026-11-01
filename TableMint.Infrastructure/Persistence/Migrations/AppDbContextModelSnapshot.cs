@@ -70,6 +70,10 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<string>("Expression")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean");
 
@@ -108,6 +112,12 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.Property<bool>("Required")
                         .HasColumnType("boolean");
 
+                    b.Property<Guid?>("RollupLinkFieldId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("RollupSourceFieldId")
+                        .HasColumnType("uuid");
+
                     b.Property<JsonElement>("SelectOptions")
                         .HasColumnType("jsonb");
 
@@ -126,6 +136,10 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("LookupSourceFieldId");
 
+                    b.HasIndex("RollupLinkFieldId");
+
+                    b.HasIndex("RollupSourceFieldId");
+
                     b.HasIndex("TableId", "FieldKey")
                         .IsUnique();
 
@@ -140,6 +154,8 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<JsonElement?>("Approval").HasColumnType("jsonb");
 
                     b.Property<JsonElement>("Data")
                         .HasColumnType("jsonb");
@@ -188,6 +204,12 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTimeOffset?>("DeletedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DisplayFieldId")
+                        .HasColumnType("uuid");
+
+                    b.Property<JsonElement?>("FormLayout")
+                        .HasColumnType("jsonb");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -336,6 +358,16 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .HasForeignKey("LookupSourceFieldId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("TableMint.Infrastructure.Persistence.FieldRow", null)
+                        .WithMany()
+                        .HasForeignKey("RollupLinkFieldId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TableMint.Infrastructure.Persistence.FieldRow", null)
+                        .WithMany()
+                        .HasForeignKey("RollupSourceFieldId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("TableMint.Infrastructure.Persistence.TableRow", null)
                         .WithMany()
                         .HasForeignKey("TableId")
@@ -378,6 +410,37 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.SavedViewRow", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("TableId").HasColumnType("uuid");
+                b.Property<string>("Name").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<JsonElement>("Definition").HasColumnType("jsonb");
+                b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                b.HasKey("Id");
+                b.HasIndex("TableId");
+                b.HasIndex("TenantId", "TableId");
+                b.ToTable("views");
+                b.HasOne("TableMint.Infrastructure.Persistence.TableRow", null).WithMany().HasForeignKey("TableId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+            });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.AutomationRuleRow", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid"); b.Property<Guid>("TableId").HasColumnType("uuid");
+                b.Property<string>("Name").IsRequired().HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<bool>("Enabled").HasColumnType("boolean"); b.Property<JsonElement>("Definition").HasColumnType("jsonb");
+                b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer"); b.HasKey("Id"); b.HasIndex("TenantId", "TableId"); b.ToTable("automation_rules");
+            });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.AutomationLogRow", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid"); b.Property<Guid>("TableId").HasColumnType("uuid");
+                b.Property<Guid>("RuleId").HasColumnType("uuid"); b.Property<Guid>("RecordId").HasColumnType("uuid");
+                b.Property<string>("Outcome").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                b.Property<string>("Error").HasMaxLength(2000).HasColumnType("character varying(2000)"); b.Property<DateTimeOffset>("At").HasColumnType("timestamp with time zone");
+                b.HasKey("Id"); b.HasIndex("TenantId", "TableId", "At"); b.ToTable("automation_logs");
+            });
 #pragma warning restore 612, 618
         }
     }

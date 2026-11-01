@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using TableMint.Application.Errors;
+using TableMint.Application.Records;
 
 namespace TableMint.WebApi.Runtime;
 
@@ -35,6 +36,7 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetailsSer
                 error.Message,
                 error.Code),
             RecordValidationException error => CreateRecordValidationProblem(error),
+            BatchValidationException error => CreateBatchProblem(error),
             SchemaChangeRejectedException error => CreateSchemaChangeProblem(error),
             _ => null,
         };
@@ -79,6 +81,19 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetailsSer
             exception.Message,
             "record_validation_failed");
         problem.Extensions["errors"] = exception.Errors;
+        return problem;
+    }
+
+    private static ProblemDetails CreateBatchProblem(BatchValidationException exception)
+    {
+        var problem = CreateProblem(
+            exception.Code == "batch_version_conflict"
+                ? StatusCodes.Status409Conflict
+                : StatusCodes.Status422UnprocessableEntity,
+            "Batch rejected",
+            exception.Message,
+            exception.Code);
+        problem.Extensions["rows"] = exception.Rows;
         return problem;
     }
 

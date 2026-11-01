@@ -61,6 +61,12 @@ public sealed class TablesController(TableManagement tables) : ControllerBase
         CancellationToken cancellationToken) =>
         Ok(await tables.UpdateAsync(tableId, request, cancellationToken));
 
+    [HttpPut("{tableId:guid}/form-layout")]
+    [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    public async Task<ActionResult<TableView>> UpdateFormLayout(Guid tableId,
+        UpdateFormLayoutRequest request, CancellationToken cancellationToken) =>
+        Ok(await tables.UpdateFormLayoutAsync(tableId, request, cancellationToken));
+
     [HttpDelete("{tableId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

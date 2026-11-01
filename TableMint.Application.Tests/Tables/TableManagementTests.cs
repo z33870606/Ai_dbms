@@ -1076,6 +1076,88 @@ public sealed class TableManagementTests
             field => Assert.Equal(link.Id, field.LookupSourceFieldId));
     }
 
+    [Fact]
+    public async Task Formula_values_are_calculated_and_rolled_up_when_child_records_change()
+    {
+        var tenantId = Guid.NewGuid();
+        var tables = new InMemoryTableRepository();
+        var recordRepository = new InMemoryRecordRepository();
+        var tenant = new FixedTenantContext(tenantId);
+        var clock = new FixedClock(new DateTimeOffset(2026, 10, 15, 1, 0, 0, TimeSpan.Zero));
+        var tableManagement = new TableManagement(tables, recordRepository, tenant, clock);
+        var recordManagement = new RecordManagement(
+            recordRepository,
+            tables,
+            tenant,
+            clock,
+            new DynamicValidator());
+
+        var orders = await tableManagement.CreateAsync(new CreateTableRequest(
+            "訂單",
+            [AddFieldRequest.Text("order_no", "訂單編號", true, 1)]));
+        var order = await recordManagement.CreateAsync(
+            orders.Id,
+            new CreateRecordRequest(JsonSerializer.SerializeToElement(new { order_no = "A-1" })));
+
+        var lines = await tableManagement.CreateAsync(new CreateTableRequest(
+            "明細",
+            [AddFieldRequest.Link("order_id", "訂單", true, 1, orders.Id)]));
+        lines = await tableManagement.AddFieldAsync(
+            lines.Id,
+            AddFieldRequest.Number("quantity", "數量", true, lines.Version, NumberMode.Integer));
+        lines = await tableManagement.AddFieldAsync(
+            lines.Id,
+            AddFieldRequest.Number("unit_price", "單價", true, lines.Version, NumberMode.Decimal));
+        lines = await tableManagement.AddFieldAsync(
+            lines.Id,
+            AddFieldRequest.Formula("subtotal", "小計", lines.Version, "{quantity} * {unit_price}"));
+        var orderLink = lines.Fields.Single(field => field.FieldKey == "order_id");
+        var subtotal = lines.Fields.Single(field => field.FieldKey == "subtotal");
+        await tableManagement.AddFieldAsync(
+            orders.Id,
+            AddFieldRequest.Formula(
+                "total_amount",
+                "總金額",
+                orders.Version,
+                rollupLinkFieldId: orderLink.Id,
+                rollupSourceFieldId: subtotal.Id));
+
+        var line = await recordManagement.CreateAsync(
+            lines.Id,
+            new CreateRecordRequest(JsonSerializer.SerializeToElement(new
+            {
+                order_id = order.Id.ToString("D"),
+                quantity = 2,
+                unit_price = 10.5m,
+            })));
+        Assert.Equal(21.0m, line.Data.GetProperty("subtotal").GetDecimal());
+        var rolled = await recordManagement.GetAsync(orders.Id, order.Id);
+        Assert.Equal(21.0m, rolled!.Data.GetProperty("total_amount").GetDecimal());
+
+        var rejected = await Assert.ThrowsAsync<RecordValidationException>(() =>
+            recordManagement.UpdateAsync(
+                lines.Id,
+                line.Id,
+                new UpdateRecordRequest(
+                    JsonSerializer.SerializeToElement(new { subtotal = 1 }),
+                    line.Version)));
+        Assert.Contains(rejected.Errors, error => error.Code == "formula_readonly");
+
+        var updated = await recordManagement.UpdateAsync(
+            lines.Id,
+            line.Id,
+            new UpdateRecordRequest(
+                JsonSerializer.SerializeToElement(new { quantity = 4 }),
+                line.Version));
+        Assert.Equal(42.0m, updated.Data.GetProperty("subtotal").GetDecimal());
+        rolled = await recordManagement.GetAsync(orders.Id, order.Id);
+        Assert.Equal(42.0m, rolled!.Data.GetProperty("total_amount").GetDecimal());
+
+        await recordManagement.DeleteAsync(lines.Id, line.Id, updated.Version);
+        rolled = await recordManagement.GetAsync(orders.Id, order.Id);
+        Assert.Equal(0m, rolled!.Data.GetProperty("total_amount").GetDecimal());
+    }
+
     private sealed class InMemoryTableRepository : ITableRepository
     {
         private readonly Dictionary<(Guid TenantId, Guid TableId), Table> _tables = [];

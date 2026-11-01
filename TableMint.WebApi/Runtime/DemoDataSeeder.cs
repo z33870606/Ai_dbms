@@ -154,24 +154,13 @@ public sealed class DemoDataSeeder(
                     new SelectOption("done", "已完成", true),
                 ]),
             cancellationToken);
-        orders = await tables.AddFieldAsync(
-            orders.Id,
-            AddFieldRequest.Number(
-                "total_amount",
-                "訂單總金額 (NT$)",
-                false,
-                orders.Version,
-                NumberMode.Integer,
-                min: 0),
-            cancellationToken);
-
         var orderIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
         foreach (var order in new[]
         {
-            new { No = "ORD20260100", Date = "2026-01-15", Customer = "溫立誠", City = "桃園市", Pay = "transfer", Status = "pending", Total = 2689 },
-            new { No = "ORD20260099", Date = "2026-01-12", Customer = "阿成", City = "台南市", Pay = "cod", Status = "shipped", Total = 4530 },
-            new { No = "ORD20260098", Date = "2026-01-08", Customer = "莊雅雯", City = "台南市", Pay = "linepay", Status = "done", Total = 2588 },
-            new { No = "ORD20260097", Date = "2026-01-20", Customer = "何思妤", City = "台北市", Pay = "transfer", Status = "pending", Total = 2490 },
+            new { No = "ORD20260100", Date = "2026-01-15", Customer = "溫立誠", City = "桃園市", Pay = "transfer", Status = "pending" },
+            new { No = "ORD20260099", Date = "2026-01-12", Customer = "阿成", City = "台南市", Pay = "cod", Status = "shipped" },
+            new { No = "ORD20260098", Date = "2026-01-08", Customer = "莊雅雯", City = "台南市", Pay = "linepay", Status = "done" },
+            new { No = "ORD20260097", Date = "2026-01-20", Customer = "何思妤", City = "台北市", Pay = "transfer", Status = "pending" },
         })
         {
             var record = await records.CreateAsync(
@@ -184,7 +173,6 @@ public sealed class DemoDataSeeder(
                     shipping_city = order.City,
                     payment_method = order.Pay,
                     status = order.Status,
-                    total_amount = order.Total,
                 })),
                 cancellationToken);
             orderIds[order.No] = record.Id;
@@ -209,22 +197,37 @@ public sealed class DemoDataSeeder(
             lines.Id,
             AddFieldRequest.Number("quantity", "數量", true, lines.Version, NumberMode.Integer, min: 1),
             cancellationToken);
-        await tables.AddFieldAsync(
+        lines = await tables.AddFieldAsync(
             lines.Id,
-            AddFieldRequest.Number("subtotal", "小計 (NT$)", true, lines.Version, NumberMode.Integer, min: 0),
+            AddFieldRequest.Formula(
+                "subtotal",
+                "小計 (NT$)",
+                lines.Version,
+                "{quantity} * {unit_price}"),
+            cancellationToken);
+        var orderLink = lines.Fields.Single(field => field.FieldKey == "order_id");
+        var subtotal = lines.Fields.Single(field => field.FieldKey == "subtotal");
+        await tables.AddFieldAsync(
+            orders.Id,
+            AddFieldRequest.Formula(
+                "total_amount",
+                "訂單總金額 (NT$)",
+                orders.Version,
+                rollupLinkFieldId: orderLink.Id,
+                rollupSourceFieldId: subtotal.Id),
             cancellationToken);
 
         foreach (var line in new[]
         {
-            new { Order = "ORD20260100", Product = "充電線", Quantity = 1, Subtotal = 199 },
-            new { Order = "ORD20260100", Product = "藍牙耳機", Quantity = 1, Subtotal = 2490 },
-            new { Order = "ORD20260099", Product = "藍牙耳機", Quantity = 1, Subtotal = 2490 },
-            new { Order = "ORD20260099", Product = "網路攝影機", Quantity = 1, Subtotal = 1590 },
-            new { Order = "ORD20260099", Product = "筆記型電腦支架", Quantity = 1, Subtotal = 450 },
-            new { Order = "ORD20260098", Product = "桌上型麥克風", Quantity = 1, Subtotal = 2190 },
-            new { Order = "ORD20260098", Product = "充電線", Quantity = 2, Subtotal = 398 },
-            new { Order = "ORD20260097", Product = "網路攝影機", Quantity = 1, Subtotal = 1590 },
-            new { Order = "ORD20260097", Product = "筆記型電腦支架", Quantity = 2, Subtotal = 900 },
+            new { Order = "ORD20260100", Product = "充電線", Quantity = 1 },
+            new { Order = "ORD20260100", Product = "藍牙耳機", Quantity = 1 },
+            new { Order = "ORD20260099", Product = "藍牙耳機", Quantity = 1 },
+            new { Order = "ORD20260099", Product = "網路攝影機", Quantity = 1 },
+            new { Order = "ORD20260099", Product = "筆記型電腦支架", Quantity = 1 },
+            new { Order = "ORD20260098", Product = "桌上型麥克風", Quantity = 1 },
+            new { Order = "ORD20260098", Product = "充電線", Quantity = 2 },
+            new { Order = "ORD20260097", Product = "網路攝影機", Quantity = 1 },
+            new { Order = "ORD20260097", Product = "筆記型電腦支架", Quantity = 2 },
         })
         {
             await records.CreateAsync(
@@ -234,7 +237,6 @@ public sealed class DemoDataSeeder(
                     order_id = orderIds[line.Order].ToString("D"),
                     product_id = productIds[line.Product].ToString("D"),
                     quantity = line.Quantity,
-                    subtotal = line.Subtotal,
                 })),
                 cancellationToken);
         }

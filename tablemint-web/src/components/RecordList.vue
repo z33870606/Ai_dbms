@@ -2,30 +2,38 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { toggleVisibleField, visibleFieldKeys } from '../columns';
-import { canEditRecords, confirmAction, firstTextField, getTable, recordLabel, showToast } from '../store';
+import { canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, recordLabel, showToast } from '../store';
+import DataGrid from './DataGrid.vue';
+import ViewPanel from './ViewPanel.vue';
+import ReportPanel from './ReportPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
 });
-const emit = defineEmits(['create', 'edit', 'changed', 'open-link']);
+const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'field-menu']);
 
 const page = ref(1);
-const pageSize = 20;
+const pageSize = 50;
 const search = ref('');
 const items = ref([]);
 const total = ref(0);
 const labels = ref({});
 const error = ref('');
 const loading = ref(false);
+const viewDefinition = ref(null);
+const reportOpen = ref(false), reportRevision = ref(0);
+function applyView(definition) { viewDefinition.value = definition; page.value = 1; load(); }
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const columnsOpen = ref(false);
 const storedKeys = ref(null);
 const textField = computed(() => firstTextField(props.table));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const shownFields = computed(() => {
+  if (viewDefinition.value?.visibleFieldIds) return viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean);
   const keys = new Set(visibleFieldKeys(props.table.fields, storedKeys.value));
   return fields.value.filter(field => keys.has(field.fieldKey));
 });
+let loadSeq = 0;
 
 function storageKey() {
   return `tablemint.visible-fields.${props.table.id}`;
@@ -58,82 +66,72 @@ function toggleColumn(field) {
   localStorage.setItem(storageKey(), JSON.stringify(next.keys));
 }
 
-function onRowClick(event, record) {
-  if (event.target.closest('button, a, .link-badge')) return;
-  emit('edit', record);
-}
-
 async function load() {
+  reportRevision.value++;
+  const seq = ++loadSeq;
   loading.value = true;
   error.value = '';
   try {
+    // 格線依建立順序排列，存檔後列不會跳到最上面。
     const query = {
       page: page.value,
       pageSize,
-      sortBy: 'updatedAt',
-      sortDirection: 'descending',
+      sortBy: 'createdAt',
+      sortDirection: 'ascending',
     };
     if (search.value.trim() && textField.value) {
       query.searchField = textField.value.fieldKey;
       query.search = search.value.trim();
     }
-    const result = await api(`/api/tables/${props.table.id}/records?${buildQuery(query)}`);
+    let result;
+    if (viewDefinition.value) {
+      const definition = JSON.parse(JSON.stringify(viewDefinition.value));
+      if (search.value.trim() && textField.value) definition.filters = [...(definition.filters || []), { fieldId: textField.value.id, operator: 'contains', value: search.value.trim() }];
+      result = await api(`/api/tables/${props.table.id}/records/query`, { method: 'POST', body: { definition, page: page.value, pageSize } });
+    } else result = await api(`/api/tables/${props.table.id}/records?${buildQuery(query)}`);
+    if (seq !== loadSeq) return;
     items.value = result.items;
     total.value = result.totalCount;
     await resolveLinks(result.items);
   } catch (caught) {
+    if (seq !== loadSeq) return;
     error.value = caught.message;
     items.value = [];
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 async function resolveLinks(records) {
-  const next = {};
+  const next = { ...labels.value };
   for (const field of fields.value.filter(item => item.type === 'link' && item.linkedTableId)) {
-    const ids = [...new Set(records.map(record => record.data?.[field.fieldKey]).filter(Boolean))];
+    const ids = [...new Set(records.map(record => record.data?.[field.fieldKey]).filter(Boolean))]
+      .filter(id => !next[`${field.fieldKey}:${id}`]);
     if (!ids.length) continue;
     const table = await getTable(field.linkedTableId);
-    const pageResult = await api(`/api/tables/${field.linkedTableId}/records?${buildQuery({
-      page: 1,
-      pageSize: 100,
-      ids: ids.join(','),
-    })}`);
-    for (const record of pageResult.items) {
-      next[`${field.fieldKey}:${record.id}`] = recordLabel(table, record);
+    for (let start = 0; start < ids.length; start += 100) {
+      const pageResult = await api(`/api/tables/${field.linkedTableId}/records?${buildQuery({
+        page: 1,
+        pageSize: 100,
+        ids: ids.slice(start, start + 100).join(','),
+      })}`);
+      for (const record of pageResult.items) {
+        next[`${field.fieldKey}:${record.id}`] = recordLabel(table, record);
+      }
     }
   }
   labels.value = next;
 }
 
-function openLink(field, record) {
-  const recordId = record.data?.[field.fieldKey];
-  if (!field.linkedTableId || !recordId) return;
-  emit('open-link', {
-    tableId: field.linkedTableId,
-    recordId,
-    label: labels.value[`${field.fieldKey}:${recordId}`] || '',
-  });
-}
-
-function display(record, field) {
-  if (field.type === 'lookup') {
-    const lookedUp = record.lookups?.[field.fieldKey];
-    return lookedUp == null || lookedUp === '' ? '—' : String(lookedUp);
-  }
-  const value = record.data?.[field.fieldKey];
-  if (value == null || value === '') return '—';
-  if (field.type === 'singleSelect') {
-    return field.options.find(option => option.value === value)?.label || value;
-  }
-  if (field.type === 'link') return labels.value[`${field.fieldKey}:${value}`] || String(value).slice(0, 8);
-  return String(value);
-}
-
-function formatTime(value) {
-  return new Intl.DateTimeFormat('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    .format(new Date(value));
+async function onRecordSaved(saved) {
+  if (viewDefinition.value) { await load(); emit('changed'); return; }
+  const index = items.value.findIndex(item => item.id === saved.id);
+  if (index < 0) return;
+  const current = items.value[index];
+  if (current.version > saved.version) return;
+  items.value.splice(index, 1, saved);
+  await resolveLinks([saved]);
+  emit('changed');
 }
 
 async function remove(record) {
@@ -148,15 +146,23 @@ async function remove(record) {
   }
 }
 
+async function onCreated() {
+  await load();
+  if (page.value < pageCount.value) showToast('新資料在最後一頁');
+  emit('changed');
+}
+
 let searchTimer = 0;
 watch(search, () => {
   window.clearTimeout(searchTimer);
   searchTimer = window.setTimeout(() => { page.value = 1; load(); }, 300);
 });
 watch(() => props.table.id, () => {
+  viewDefinition.value = null;
   page.value = 1;
   search.value = '';
   columnsOpen.value = false;
+  labels.value = {};
   storedKeys.value = readStored();
   load();
 });
@@ -168,10 +174,13 @@ defineExpose({ load });
 </script>
 
 <template>
+  <ViewPanel :key="table.id" :table="table" @apply="applyView" />
+  <button type="button" class="btn btn-outline-secondary mb-3" @click="reportOpen = !reportOpen">{{ reportOpen ? '隱藏報表' : '顯示報表' }}</button>
+  <ReportPanel v-if="reportOpen" :table="table" :definition="viewDefinition ? { ...viewDefinition, filters: [...(viewDefinition.filters || []), ...(search.trim() && textField ? [{ fieldId: textField.id, operator: 'contains', value: search.trim() }] : [])] } : { filters: search.trim() && textField ? [{ fieldId: textField.id, operator: 'contains', value: search.trim() }] : [] }" :revision="reportRevision" />
   <div v-if="error" class="alert alert-danger">{{ error }}</div>
   <div v-else-if="loading && !items.length && !search" class="panel-card empty-state">正在讀取資料…</div>
   <div v-else class="panel-card">
-    <div v-if="items.length || search" class="panel-toolbar">
+    <div class="panel-toolbar">
       <div class="toolbar-filters">
         <div class="search-box">
           <input
@@ -179,7 +188,7 @@ defineExpose({ load });
             :placeholder="textField ? `搜尋 ${textField.label}` : '沒有可搜尋的文字欄'"
             :disabled="!textField">
         </div>
-        <div class="column-picker">
+        <div v-if="!viewDefinition" class="column-picker">
           <button class="btn btn-outline-secondary" type="button" @click="columnsOpen = !columnsOpen">顯示欄位</button>
           <div v-if="columnsOpen" class="column-menu">
             <label v-for="field in fields" :key="field.id">
@@ -189,58 +198,41 @@ defineExpose({ load });
           </div>
         </div>
       </div>
-      <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 新增資料</button>
+      <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
     </div>
-    <div v-if="!items.length" class="empty-state">
+    <div v-if="!items.length && !canEditRecords()" class="empty-state">
       <h3>{{ search ? '沒有符合的資料' : '還沒有資料' }}</h3>
-      <p v-if="!search">{{ canEditRecords() ? '新增第一筆資料，開始使用這張表。' : '目前沒有可顯示的資料。' }}</p>
-      <button v-if="canEditRecords() && !search" class="btn btn-mint" type="button" @click="$emit('create')">新增第一筆資料</button>
+      <p>目前沒有可顯示的資料。</p>
     </div>
     <template v-else>
-    <div class="table-responsive">
-      <table class="table data-table mb-0">
-        <thead>
-          <tr>
-            <th v-for="field in shownFields" :key="field.id">{{ field.type === 'link' ? '🔗 ' : '' }}{{ field.label }}</th>
-            <th class="cell-time">更新時間</th>
-            <th class="cell-actions"></th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="record in items" :key="record.id" class="data-row" @click="onRowClick($event, record)">
-            <td v-for="field in shownFields" :key="field.id">
-              <button
-                v-if="field.type === 'link' && record.data?.[field.fieldKey]"
-                class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-2 py-1 link-badge"
-                type="button"
-                @click="openLink(field, record)">
-                🔗 {{ display(record, field) }}
-              </button>
-              <span v-else-if="field.type === 'singleSelect' && record.data?.[field.fieldKey]" class="pill">{{ display(record, field) }}</span>
-              <span v-else>{{ display(record, field) }}</span>
-            </td>
-            <td class="cell-time">{{ formatTime(record.updatedAt) }}</td>
-            <td class="cell-actions">
-              <div v-if="canEditRecords()" class="d-flex justify-content-end gap-1 flex-nowrap">
-                <button class="btn btn-sm btn-outline-secondary" type="button" @click="$emit('edit', record)">編輯</button>
-                <button class="btn btn-sm btn-outline-danger" type="button" @click="remove(record)">刪除</button>
-              </div>
-              <div v-else class="d-flex justify-content-end flex-nowrap">
-                <button class="btn btn-sm btn-outline-secondary" type="button" @click="$emit('edit', record)">檢視</button>
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="d-flex justify-content-between align-items-center px-3 py-2">
-      <small class="text-secondary">共 {{ total }} 筆</small>
-      <div class="btn-group btn-group-sm">
-        <button class="btn btn-outline-secondary" type="button" :disabled="page <= 1" @click="page--; load()">上一頁</button>
-        <span class="btn btn-outline-secondary disabled">{{ page }} / {{ pageCount }}</span>
-        <button class="btn btn-outline-secondary" type="button" :disabled="page >= pageCount" @click="page++; load()">下一頁</button>
+      <p class="grid-hint">
+        單擊選取格子，雙擊或按 Enter 編輯；Tab 存檔並移到下一格，Esc 取消。可從 Excel 複製多格後按 Ctrl+V 貼上。
+        <span v-if="search && !items.length">沒有符合的資料。</span>
+      </p>
+      <DataGrid
+        :table="table"
+        :fields="shownFields"
+        :formats="viewDefinition?.formats || []"
+        :records="items"
+        :labels="labels"
+        :can-edit="canEditRecords()"
+        :can-add-field="canManageSchema()"
+        @open="$emit('edit', $event)"
+        @delete="remove"
+        @record-saved="onRecordSaved"
+        @created="onCreated"
+        @reload="load"
+        @open-link="$emit('open-link', $event)"
+        @add-field="$emit('add-field')"
+        @field-menu="$emit('field-menu', $event)" />
+      <div class="d-flex justify-content-between align-items-center px-3 py-2">
+        <small class="text-secondary">共 {{ total }} 筆</small>
+        <div class="btn-group btn-group-sm">
+          <button class="btn btn-outline-secondary" type="button" :disabled="page <= 1" @click="page--; load()">上一頁</button>
+          <span class="btn btn-outline-secondary disabled">{{ page }} / {{ pageCount }}</span>
+          <button class="btn btn-outline-secondary" type="button" :disabled="page >= pageCount" @click="page++; load()">下一頁</button>
+        </div>
       </div>
-    </div>
     </template>
   </div>
 </template>

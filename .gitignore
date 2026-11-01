@@ -9,6 +9,8 @@
 .tools/
 tablemint-web/node_modules/
 tablemint-web/dist/
+tablemint-web/e2e-shots/
+tablemint-web/e2e-layout.png
 
 # Vite 建置結果。Docker 映像與 compose.ui.yaml 會自行產生。
 TableMint.WebApi/wwwroot/

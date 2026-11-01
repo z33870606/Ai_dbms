@@ -13,8 +13,11 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         DomainRecord record,
         CancellationToken cancellationToken)
     {
+        await using var writeTransaction = dbContext.Database.CurrentTransaction is null ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
+        await ApprovalGuard.EnsureWritable(dbContext, record.TenantId, record.TableId, null, null, record.Data, cancellationToken);
         dbContext.Records.Add(ToRow(record));
         await dbContext.SaveChangesAsync(cancellationToken);
+        if (writeTransaction is not null) await writeTransaction.CommitAsync(cancellationToken);
     }
 
     public async Task<DomainRecord?> GetAsync(
@@ -42,6 +45,18 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         RecordQuery query,
         CancellationToken cancellationToken)
     {
+        if (query.Advanced is not null)
+        {
+            var sql = new ViewQuerySql(tenantId, tableId, query.Advanced);
+            var countCommand = $"SELECT COUNT(*)::int AS \"Value\" FROM records WHERE {sql.Where}";
+            var count = await dbContext.Database.SqlQueryRaw<int>(countCommand, sql.Parameters.ToArray()).SingleAsync(cancellationToken);
+            var limit = sql.Parameter(query.PageSize);
+            var offset = sql.Parameter((query.Page - 1) * query.PageSize);
+            var selectCommand = $"SELECT * FROM records WHERE {sql.Where} ORDER BY {sql.Order} LIMIT {limit} OFFSET {offset}";
+            var selected = await dbContext.Records.FromSqlRaw(selectCommand, sql.Parameters.ToArray())
+                .AsNoTracking().ToListAsync(cancellationToken);
+            return new RecordPage(selected.Select(ToDomain).ToArray(), count);
+        }
         IQueryable<RecordRow> source = dbContext.Records;
         if (query.SearchFieldKey is not null && query.SearchText is not null)
         {
@@ -104,6 +119,8 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         CancellationToken cancellationToken)
     {
         var data = record.Data.Clone();
+        await using var writeTransaction = dbContext.Database.CurrentTransaction is null ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
+        await ApprovalGuard.EnsureWritable(dbContext, record.TenantId, record.TableId, record.Id, null, data, cancellationToken);
         var expectedVersion = record.Version - 1;
         var affected = await dbContext.Records
             .Where(stored =>
@@ -125,6 +142,7 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
                 "record_version_conflict",
                 "The record was modified by another request.");
         }
+        if (writeTransaction is not null) await writeTransaction.CommitAsync(cancellationToken);
     }
 
     /// <summary>使用者輸入的 %、_ 與跳脫字元本身須當作一般文字比對。</summary>
@@ -147,8 +165,9 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
             DeletedAt = record.DeletedAt,
         };
 
-    private static DomainRecord ToDomain(RecordRow row) =>
-        DomainRecord.Rehydrate(
+    private static DomainRecord ToDomain(RecordRow row)
+    {
+        var record = DomainRecord.Rehydrate(
             row.Id,
             row.TenantId,
             row.TableId,
@@ -158,4 +177,7 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
             row.CreatedAt,
             row.UpdatedAt,
             row.DeletedAt);
+        record.RestoreApproval(row.Approval?.Deserialize<TableMint.Domain.Tables.ApprovalInfo>());
+        return record;
+    }
 }

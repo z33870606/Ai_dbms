@@ -4,7 +4,7 @@ import { api } from '../api';
 import { allocateFieldKey, emptyFieldDraft, fieldTypeNames, showToast, store, toFieldPayload } from '../store';
 
 const emit = defineEmits(['save', 'close']);
-const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link'];
+const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link', 'formula'];
 const name = ref('');
 const drafts = reactive([emptyFieldDraft()]);
 const otherTables = store.tables;
@@ -70,6 +70,10 @@ function submit() {
   if (fields.some(field => field.type === 'singleSelect' && !field.options?.length)) {
     return;
   }
+  if (fields.some(field => field.type === 'formula' && !field.expression)) {
+    showToast('公式欄位要填運算式，例如 {quantity} * {unit_price}', 'error');
+    return;
+  }
   emit('save', { name: name.value.trim(), fields });
 }
 </script>
@@ -121,7 +125,10 @@ function submit() {
             <option v-for="table in otherTables" :key="table.id" :value="table.id">{{ table.name }}</option>
           </select>
         </label>
-        <label class="required-check"><input v-model="draft.required" type="checkbox"> 必填欄位</label>
+        <label v-if="draft.type === 'formula'" class="compact-field" style="grid-column:1/-1">運算式
+          <input v-model="draft.expression" class="form-control form-control-sm" required placeholder="{quantity} * {unit_price}">
+        </label>
+        <label v-if="draft.type !== 'formula'" class="required-check"><input v-model="draft.required" type="checkbox"> 必填欄位</label>
       </div>
     </div>
     <div class="d-flex justify-content-end gap-2 mt-3">

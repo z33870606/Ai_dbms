@@ -11,6 +11,7 @@ internal sealed class RecordRow
     public Guid TableId { get; set; }
 
     public JsonElement Data { get; set; }
+    public JsonElement? Approval { get; set; }
 
     public int SchemaVersion { get; set; }
 

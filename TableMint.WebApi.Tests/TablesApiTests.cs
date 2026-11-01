@@ -13,6 +13,7 @@ using TableMint.Application.Presets;
 using TableMint.Application.Errors;
 using TableMint.Domain.Tables;
 using DomainRecord = TableMint.Domain.Tables.Record;
+using TableMint.Application.Records;
 
 namespace TableMint.WebApi.Tests;
 
@@ -1577,10 +1578,271 @@ public sealed class TablesApiTests
         Assert.Equal("行動配件", cable.GetProperty("lookups").GetProperty("product_category").GetString());
         Assert.False(cable.GetProperty("data").TryGetProperty("product_name", out _));
         Assert.False(cable.GetProperty("data").TryGetProperty("unit_price", out _));
+        Assert.Equal(199, cable.GetProperty("data").GetProperty("subtotal").GetInt32());
+        Assert.Equal(2689, order.GetProperty("data").GetProperty("total_amount").GetInt32());
+        Assert.Equal(199, cable.GetProperty("data").GetProperty("subtotal").GetDecimal());
+        Assert.Equal(2689, order.GetProperty("data").GetProperty("total_amount").GetDecimal());
 
         var again = await client.PostAsync("/api/demo/orders", null);
         Assert.Equal(HttpStatusCode.Conflict, again.StatusCode);
     }
+
+    [Fact]
+    public async Task Batch_creates_rows_and_dry_run_writes_nothing()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var tableId = await CreateQuantityTableAsync(client);
+        var endpoint = $"/api/tables/{tableId}/records/batch";
+
+        var dryRun = await client.PostAsJsonAsync(endpoint, new
+        {
+            dryRun = true,
+            operations = new[] { new { data = new { name = "A", qty = 1 } } },
+        });
+        Assert.Equal(HttpStatusCode.OK, dryRun.StatusCode);
+        Assert.Equal(0, await RecordCountAsync(client, tableId));
+
+        var created = await client.PostAsJsonAsync(endpoint, new
+        {
+            operations = new[]
+            {
+                new { data = new { name = "A", qty = 1 } },
+                new { data = new { name = "B", qty = 2 } },
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        var body = await created.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, body.GetProperty("created").GetInt32());
+        Assert.Equal(2, body.GetProperty("items").GetArrayLength());
+        Assert.Equal(2, await RecordCountAsync(client, tableId));
+    }
+
+    [Fact]
+    public async Task Batch_reports_errors_per_row_and_rejects_the_whole_batch()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var tableId = await CreateQuantityTableAsync(client);
+
+        var response = await client.PostAsJsonAsync($"/api/tables/{tableId}/records/batch", new
+        {
+            operations = new object[]
+            {
+                new { data = new { name = "合法", qty = 1 } },
+                new { data = new { name = "", qty = "三" } },
+            },
+        });
+
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("batch_validation_failed", problem.GetProperty("code").GetString());
+        var row = Assert.Single(problem.GetProperty("rows").EnumerateArray());
+        Assert.Equal(1, row.GetProperty("index").GetInt32());
+        var keys = row.GetProperty("errors").EnumerateArray()
+            .Select(error => error.GetProperty("fieldKey").GetString())
+            .ToArray();
+        Assert.Contains("name", keys);
+        Assert.Contains("qty", keys);
+        Assert.Equal(0, await RecordCountAsync(client, tableId));
+    }
+
+    [Fact]
+    public async Task Batch_rejects_empty_or_oversized_batches()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var tableId = await CreateQuantityTableAsync(client);
+        var endpoint = $"/api/tables/{tableId}/records/batch";
+
+        var empty = await client.PostAsJsonAsync(endpoint, new { operations = Array.Empty<object>() });
+        var tooMany = await client.PostAsJsonAsync(endpoint, new
+        {
+            operations = Enumerable.Range(0, 201).Select(index => new { data = new { name = $"R{index}" } }),
+        });
+
+        Assert.Equal(HttpStatusCode.BadRequest, empty.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, tooMany.StatusCode);
+    }
+
+    [Fact]
+    public async Task Batch_update_with_stale_version_returns_conflict()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var tableId = await CreateQuantityTableAsync(client);
+        var record = await (await client.PostAsJsonAsync(
+                $"/api/tables/{tableId}/records",
+                new { data = new { name = "A", qty = 1 } }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        var recordId = record.GetProperty("id").GetGuid();
+
+        var response = await client.PostAsJsonAsync($"/api/tables/{tableId}/records/batch", new
+        {
+            operations = new[] { new { recordId, expectedVersion = 99, data = new { qty = 5 } } },
+        });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("batch_version_conflict", problem.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Viewer_cannot_write_through_the_batch_endpoint()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-dan");
+        await FirstWorkspaceIdAsync(viewer);
+        var tableId = await CreateQuantityTableAsync(alice);
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var invite = await alice.PostAsJsonAsync(
+            $"/api/workspaces/{workspaceId}/invitations",
+            new { role = "viewer" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>())
+            .GetProperty("token").GetString();
+        await viewer.PostAsJsonAsync("/api/invitations/accept", new { token });
+        viewer.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+
+        var response = await viewer.PostAsJsonAsync($"/api/tables/{tableId}/records/batch", new
+        {
+            operations = new[] { new { data = new { name = "偷寫" } } },
+        });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(0, await RecordCountAsync(alice, tableId));
+    }
+
+    [Fact]
+    public async Task Formula_previews_use_the_server_calculation_and_write_nothing()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var created = await client.PostAsJsonAsync("/api/tables", new
+        {
+            name = "預覽表",
+            fields = new object[]
+            {
+                new { fieldKey = "qty", label = "數量", type = "number", required = false, numberMode = "decimal" },
+                new { fieldKey = "total", label = "小計", type = "formula", expression = "IF({qty} > 10, {qty} * 0.9, {qty})" },
+            },
+        });
+        var tableId = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        var preview = await client.PostAsJsonAsync($"/api/tables/{tableId}/records/preview", new { data = new { qty = 20 } });
+        var body = await preview.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
+        Assert.Equal(18m, body.GetProperty("values").GetProperty("total").GetDecimal());
+        Assert.Equal(0, await RecordCountAsync(client, tableId));
+
+        var invalid = await client.PostAsJsonAsync($"/api/tables/{tableId}/formulas/preview", new { expression = "IF({qty} > 1, 2)" });
+        var result = await invalid.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(result.GetProperty("valid").GetBoolean());
+        Assert.False(string.IsNullOrEmpty(result.GetProperty("error").GetString()));
+    }
+
+    [Fact]
+    public async Task Viewer_cannot_change_a_formula()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-erin");
+        await FirstWorkspaceIdAsync(viewer);
+        var created = await alice.PostAsJsonAsync("/api/tables", new
+        {
+            name = "權限公式",
+            fields = new object[]
+            {
+                new { fieldKey = "qty", label = "數量", type = "number", required = false, numberMode = "decimal" },
+                new { fieldKey = "total", label = "小計", type = "formula", expression = "{qty} * 2" },
+            },
+        });
+        var table = await created.Content.ReadFromJsonAsync<JsonElement>();
+        var fieldId = table.GetProperty("fields")[1].GetProperty("id").GetGuid();
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "viewer" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        await viewer.PostAsJsonAsync("/api/invitations/accept", new { token });
+        viewer.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+
+        var response = await viewer.PutAsJsonAsync(
+            $"/api/tables/{table.GetProperty("id").GetGuid()}/fields/{fieldId}/formula",
+            new { expression = "{qty} * 3", expectedVersion = table.GetProperty("version").GetInt32() });
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Form_layout_enforces_workspace_permissions_validation_and_version()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var admin = factory.CreateClient();
+        using var outsider = factory.CreateClient();
+        admin.DefaultRequestHeaders.Add("X-Test-User", "layout-admin");
+        outsider.DefaultRequestHeaders.Add("X-Test-User", "layout-outsider");
+        var id = await CreateQuantityTableAsync(admin);
+        var table = await admin.GetFromJsonAsync<JsonElement>($"/api/tables/{id}");
+        var version = table.GetProperty("version").GetInt32();
+        var fieldId = table.GetProperty("fields")[0].GetProperty("id").GetGuid();
+        var path = $"/api/tables/{id}/form-layout";
+        var payload = new { expectedVersion = version, items = new[] { new { fieldId, width = 2 } } };
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.PutAsJsonAsync(path, payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync(path,
+            new { expectedVersion = version, items = new[] { new { fieldId, width = 8 } } })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync(path, payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PutAsJsonAsync(path, payload)).StatusCode);
+        var saved = await admin.GetFromJsonAsync<JsonElement>($"/api/tables/{id}");
+        Assert.Equal(2, saved.GetProperty("formLayout")[0].GetProperty("width").GetInt32());
+        var workspaceId = await FirstWorkspaceIdAsync(admin);
+        foreach (var role in new[] { "viewer", "editor" })
+        {
+            using var member = factory.CreateClient();
+            member.DefaultRequestHeaders.Add("X-Test-User", $"layout-{role}");
+            await FirstWorkspaceIdAsync(member);
+            var invite = await admin.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role });
+            var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+            await member.PostAsJsonAsync("/api/invitations/accept", new { token });
+            member.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+            Assert.Equal(HttpStatusCode.OK, (await member.GetAsync($"/api/tables/{id}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.PutAsJsonAsync(path, payload)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync($"/api/tables/{id}/automations", new { name="Denied", enabled=true })).StatusCode);
+            if (role == "viewer")
+            {
+                Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync($"/api/tables/{id}/records/{Guid.NewGuid()}/approval", new { action = "submit", expectedVersion = 1 })).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync($"/api/tables/{id}/views", new { name = "Forbidden", definition = new { } })).StatusCode);
+                Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync($"/api/tables/{id}/records/query", new { definition = new { }, page = 0 })).StatusCode);
+            }
+            if (role == "editor")
+                Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync($"/api/tables/{id}/records/{Guid.NewGuid()}/approval", new { action = "approve", expectedVersion = 1 })).StatusCode);
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.PostAsJsonAsync($"/api/tables/{id}/records/query", new { definition = new { } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/views")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/automations")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/automations/logs")).StatusCode);
+    }
+
+    private static async Task<Guid> CreateQuantityTableAsync(HttpClient client)
+    {
+        var response = await client.PostAsJsonAsync("/api/tables", new
+        {
+            name = "批次表",
+            fields = new object[]
+            {
+                new { fieldKey = "name", label = "名稱", type = "text", required = true },
+                new { fieldKey = "qty", label = "數量", type = "number", required = false, numberMode = "integer" },
+            },
+        });
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+    }
+
+    private static async Task<int> RecordCountAsync(HttpClient client, Guid tableId) =>
+        (await client.GetFromJsonAsync<JsonElement>($"/api/tables/{tableId}/records"))
+            .GetProperty("totalCount").GetInt32();
 
     private sealed class ApiFactory : TableMintWebApplicationFactory
     {
@@ -1596,6 +1858,10 @@ public sealed class TablesApiTests
                 services.RemoveAll<IClock>();
                 services.AddSingleton<ITableRepository, InMemoryTableRepository>();
                 services.AddSingleton<IRecordRepository, InMemoryRecordRepository>();
+                services.RemoveAll<IAutomationStore>();
+                services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
+                services.RemoveAll<IUnitOfWork>();
+                services.AddSingleton<IUnitOfWork>(ImmediateUnitOfWork.Instance);
                 services.AddSingleton<ITenantContext>(
                     new FixedTenantContext(Guid.Parse(
                         "11111111-1111-1111-1111-111111111111")));
@@ -1628,6 +1894,10 @@ public sealed class TablesApiTests
                 services.RemoveAll<IClock>();
                 services.AddSingleton<ITableRepository, InMemoryTableRepository>();
                 services.AddSingleton<IRecordRepository, InMemoryRecordRepository>();
+                services.RemoveAll<IAutomationStore>();
+                services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
+                services.RemoveAll<IUnitOfWork>();
+                services.AddSingleton<IUnitOfWork>(ImmediateUnitOfWork.Instance);
                 services.RemoveAll<IWorkspaceMembership>();
                 services.AddSingleton<InMemoryWorkspaceProvisioner>();
                 services.AddSingleton<IWorkspaceProvisioner>(provider =>
