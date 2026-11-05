@@ -109,6 +109,8 @@ node e2e/transfer-retry.e2e.mjs http://localhost:5091
 
 本機環境備註：專案用的 Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。電腦異常關機後，5433 叢集會留下過期的 `postmaster.pid`。只要確認該 PID 已不存在，用 `pg_ctl -D %LOCALAPPDATA%\TableMintTools\pgdata -o "-p 5433" start` 就能正常啟動並自動復原，不要手動刪鎖或重建資料。5432 是另外安裝的系統 PostgreSQL 服務，與本專案無關。
 
+完整回歸時，舊套件與 toolbar、record-panel、modes、schema-panel、analysis、workflow 都對「免登入＋範例資料」的 API 執行（即 run-local 的設定；建議另建專用資料庫）。creation、transfer、transfer-retry 對測試身分 API 執行。viewer 則對 Vite 開發伺服器執行（`TABLEMINT_API` 指向測試身分 API，port 5175）。
+
 獨立 Compose 驗收可把上述網址改為 `http://localhost:18080`。測試會建立與修改驗收資料，請使用測試工作區。viewer 驗收另見 `e2e/viewer.e2e.mjs` 的本機 Development 認證與 Vite 環境設定；它不涵蓋外部 Authgear 登入。各次結果及限制見 [PROGRESS.md](PROGRESS.md)。
 
 ## 專案結構

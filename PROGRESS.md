@@ -118,3 +118,11 @@ AI 尚未接模型。候選方向是「一句話建表」：只產生結構草�
 - 匯入：多 CSV 預覽兩張表，批次建立顯示「已建立 2 張」；資料庫各 1 張，`transfer_receipts` 有 2 筆 import 收據，確認登入環境下前端確實送出 operationId。
 - 結果不明重試：關聯預覽符合 2 筆後停止 API 容器再套用，畫面顯示「尚未確認關聯是否已建立」並鎖住其他候選；Esc 關閉會先詢問。啟動容器後按「重試確認關聯結果」，顯示已套用 1 個關聯；資料庫只有 1 個連結欄，2 筆訂單的連結值皆已填入，relation 收據 1 筆。重新整理後仍為登入狀態且資料保存。
 - 限制：Authgear SDK 使用自身保存的 fetch，前端無法注入「已提交但回應遺失」；此情境以本機 `transfer-retry.e2e`（Development 測試身分、真實 API／資料庫）驗證。本次停止容器時第一次請求未到達伺服器。未操作匯出下載。測試表依使用者決定保留在「我的工作區」。
+
+## 本批：合併後 main 完整回歸（2026-11-05）
+
+- 範圍：PR #1、#2 合併後的 main（6a43415），只跑測試，未改程式。目的是取代先前「只重跑匯入相關套件、其他沿用 11/04 紀錄」的狀態。
+- 後端：Release 建置通過；本機 PostgreSQL 18.6（5433）專用 `tablemint_test`，Application 89、Infrastructure 59、WebApi 58，共 206 項通過。
+- 前端：純邏輯 53 項、Vite 建置通過。
+- 瀏覽器（Edge headless、真實 API／資料庫）18 支套件全部通過，共 79 個 PASS 情境：grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow（免登入＋範例資料 API，新建專用庫 `tablemint_e2e`）；creation、transfer、transfer-retry（Development 測試身分 API，`tablemint_test`）；viewer（Vite 開發伺服器代理至測試身分 API）。各套件輸出留在 local-notes/e2e-full，未納入 Git。
+- 未涵蓋：外部登入以外的正式部署環境、代表性使用者任務、正式負載目標，以及完整的鍵盤焦點循環／網路中斷矩陣，均留待下一個對話依 P0 順序處理。未改動使用者的展示庫與 Docker 資料。
