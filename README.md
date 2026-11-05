@@ -11,26 +11,22 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - 產品驗收：[PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md)；介面規範：[UX_GUIDELINES.md](docs/UX_GUIDELINES.md)。
 - 歷史依據：[開發與驗證紀錄](docs/archive/DEVELOPMENT_HISTORY.md)、[原 UI/UX 設計提案](docs/archive/UI_UX_DESIGN_PROPOSAL.md)。封存內容不代表最新狀態。
 
-正式文件（包含 AGENTS、進度、docs 與封存紀錄）應跟程式一起納入 GitHub。私人草稿放 `local-notes/`；帳密、真實客戶資料、臨時截圖與測試／建置產物不提交。不要用 `*.md` 或整個 `docs/` 的忽略規則排除專案知識。
-
-## 目前介面
-
-原定七批 UI/UX 整合已完成。資料表內以「資料、設計、分析、流程」切換工作模式；單筆詳情與欄位設定使用側邊面板。首頁「建立與範本」或側欄資料表旁的＋，統一進入空白建表、Excel 匯入、訂單範例與常用欄位。
-
-操作步驟見 [DEMO.md](docs/DEMO.md)，驗證摘要、限制與下一步見 [PROGRESS.md](PROGRESS.md)。多 Excel／CSV 匯入、關聯建議與批次匯出已實作；驗證與限制見 PROGRESS。完整應用範本及 AI 仍屬規劃。
+文件與提交規則見 AGENTS；私人草稿放 `local-notes/`（不納入 Git）。
 
 ## 目前能做什麼
 
-狀態以 [PROGRESS.md](PROGRESS.md) 為準；以下皆已有自動測試或瀏覽器操作驗證。
+狀態以 [PROGRESS.md](PROGRESS.md) 為準；以下皆已有自動測試或瀏覽器操作驗證。介面以「資料、設計、分析、流程」四模式切換，單筆詳情與欄位設定使用側邊面板。
 
 - **資料表與欄位**：文字、數字（整數／小數）、日期、單選、連結其他資料表、自動帶入、公式。欄位可改名、調整順序、停用、刪除；規則收緊前會檢查既有資料。
 - **試算表式編輯**：單擊選取、雙擊或 Enter 編輯、Tab／方向鍵移動、Esc 取消；依型態的編輯器（連結可搜尋）；同一筆依序儲存並顯示儲存中／成功／失敗；別人先改時保留你的輸入並可「載入最新版本並重新套用」；底部新增列；拖拉欄寬；從 Excel 貼上矩形範圍並先預覽每格的錯誤，全部成功或全部不寫入。
 - **建立結構**：一次新增多個欄位（可貼上多行名稱）；關聯精靈（選表 → 選顯示名稱 → 選帶入欄位 → 預覽 → 一次建立）；明細表精靈；表頭「⋯」欄位設定。
 - **公式**：點選欄位與符號組公式，支援 `+ - * /`、括號、比較、`IF`、`ROUND`；伺服器即時試算；修改公式會在交易中重算所有資料；統計明細表的加總與筆數，新增、修改、改連結、刪除明細時都會更新。
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
-- **Excel 匯入建表**、常用欄位範本、範例資料。
+- **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、常用欄位範本、範例資料。
+- **排版、檢視與分析**：表單排版、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式。
+- **流程**：單關卡簽核、有限同筆自動化。
 
-已實作並驗證 D1–E2：表單排版、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式、單關卡簽核、有限同筆自動化。子表格與明細表單的衝突輸入遺失已修正。限制與後續項目見 [PROGRESS.md](PROGRESS.md)。
+完整應用範本、儀表板及 AI 仍屬規劃。
 
 ## 啟動
 
@@ -46,9 +42,9 @@ docker compose up --build
 
 Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migration。資料存在 `tablemint-postgres` volume，一般 `docker compose down` 不會刪除資料。修改前端時用 `docker compose -f compose.yaml -f compose.ui.yaml up --build`（Vite 熱更新）。
 
-> 2026-11-01 已用獨立驗收專案確認 Compose 建置、PostgreSQL 健康檢查、全新 migration、API 與範例資料。原 compose 使用 Authgear；2026-11-05 使用者已在 http://localhost:8080 驗收真實登入、重新整理與持續登入（見 PROGRESS）。本機免登入驗收請用 `docker compose -p tablemint-verify-20261101 -f compose.yaml -f scripts/compose.verify.yaml up --build -d`，網址 http://localhost:18080。不要加 `down -v`。
+> Compose 使用 Authgear 登入，Authgear 只允許 8080 來源。本機免登入驗收請用 `docker compose -p tablemint-verify-20261101 -f compose.yaml -f scripts/compose.verify.yaml up --build -d`，網址 http://localhost:18080。不要加 `down -v`。
 
-### 方式二：不用 Docker 的本機展示（本週實際使用）
+### 方式二：不用 Docker 的本機展示
 
 需要 .NET 10 SDK、本機安裝的 PostgreSQL（只用到它的執行檔）、Node 22（建置前端時）。
 
