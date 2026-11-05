@@ -228,6 +228,7 @@ DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
 | 單筆 | `RecordDetailPanel`、`RecordDetailEntry`、`RecordForm`、`SubtablePanel`、`LinkPicker` | 完整表單、明細區、連結選擇 |
 | 建立 | `CreatePanel`、`TableForm`、`ImportForm`、`PresetsPanel` | 共用建立入口、Excel 匯入、訂單範例、常用欄位 |
 | 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
+| 關聯圖 | `RelationGraph`；純邏輯 `relationGraph.js` | 由資料表清單推出連結、分層版面、SVG 連線、選取與詳情 |
 | 成員 | `MembersPanel` | 工作區成員與權限 |
 
 `SubtablePanel` 保留既有 `InlineCell` 互動；衝突／驗證失敗保留 raw 輸入，重套用只 PATCH 該格。完整明細表單也只重送修改欄位。`formula.js`（舊的前端計算）已不再被引用。
@@ -274,6 +275,8 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel.refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先讀最新狀態，保留意見。
 - **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；範例 409 不重送。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
 
+- **關聯圖（第 3 階段第一批）**：純前端、唯讀推導，沒有新增 API 或資料結構。App.showRelations（hash `#relations`）→ RelationGraph → loadTables（`GET /api/tables` 已含欄位）→ relationGraph.buildRelations 把每個啟用中的 Link 當一條邊（來源表＝多、目標表＝一），附上同 Link 的 Lookup 與目標表上 `rollupLinkFieldId` 指向它的統計欄 → layoutRelations 依連通分組，層級＝1＋所連目標最大層級（循環截斷），同欄依目標平均位置排序，未連結的表另列。卡片是 HTML 按鈕（可 Tab／Enter），連線是 SVG 路徑（滑鼠點選輔助，鍵盤改用卡片內連結列）。圖上的寫入只是開啟既有入口：App.useSchemaTable 讀最新結構當 selectedTable（不切換畫面），再以 openField('relation'|'detail') 或 openFieldSettings 開 SchemaPanel；保存仍走 fields/batch、POST tables 與欄位 PATCH／DELETE 的既有驗證、版本與交易，成功後 loadTables 讓圖重算。按鈕依 canManageSchema 顯示，授權仍由後端 ManageSchema 決定。
+
 ## 16. 程式追讀路徑
 
 建議依序閱讀：先資料模型與一般讀寫，再關聯與公式，最後交易與權限。詳情、結構面板、排版、檢視、報表、簽核與自動化的呼叫路徑見第 10–15 節。
@@ -288,7 +291,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，viewer 補真實會員角色。故障注入與真實 API 的證據範圍見 PROGRESS。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，viewer 補真實會員角色。故障注入與真實 API 的證據範圍見 PROGRESS。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 

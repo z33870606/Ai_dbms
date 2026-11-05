@@ -21,6 +21,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **資料表與欄位**：文字、數字（整數／小數）、日期、單選、連結其他資料表、自動帶入、公式。欄位可改名、調整順序、停用、刪除；規則收緊前會檢查既有資料。
 - **試算表式編輯**：單擊選取、雙擊或 Enter 編輯、Tab／方向鍵移動、Esc 取消；依型態的編輯器（連結可搜尋）；同一筆依序儲存並顯示儲存中／成功／失敗；別人先改時保留你的輸入並可「載入最新版本並重新套用」；底部新增列；拖拉欄寬；從 Excel 貼上矩形範圍並先預覽每格的錯誤，全部成功或全部不寫入。
 - **建立結構**：一次新增多個欄位（可貼上多行名稱）；關聯精靈（選表 → 選顯示名稱 → 選帶入欄位 → 預覽 → 一次建立）；明細表精靈；表頭「⋯」欄位設定。
+- **關聯圖**：側欄「關聯圖」以卡片與連線顯示整個工作區的資料表關係（被選的一方在左、連過去的一方在右），可搜尋定位、只看相關表；從圖上開啟資料表、新增連結、建立明細表或開欄位設定，沿用既有精靈與驗證。
 - **公式**：點選欄位與符號組公式，支援 `+ - * /`、括號、比較、`IF`、`ROUND`；伺服器即時試算；修改公式會在交易中重算所有資料；統計明細表的加總與筆數，新增、修改、改連結、刪除明細時都會更新。
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
 - **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、常用欄位範本、範例資料。
@@ -92,6 +93,7 @@ node e2e/views.e2e.mjs http://localhost:5080
 node e2e/approval.e2e.mjs http://localhost:5080
 node e2e/automation.e2e.mjs http://localhost:5080
 node e2e/subtable-conflict.e2e.mjs http://localhost:5080
+node e2e/relations.e2e.mjs http://localhost:5080
 ```
 
 需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：

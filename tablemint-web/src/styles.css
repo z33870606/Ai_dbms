@@ -643,3 +643,69 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
   .creation-example { align-items: stretch; flex-direction: column; }
   .creation-tabs .tab-button { padding-inline: 8px; }
 }
+
+/* 關聯圖：卡片＋SVG 連線，沿用薄荷綠變數，不引入圖形元件庫。 */
+.sidebar-nav.active { background: var(--mint-soft); }
+.rg { display: grid; gap: 12px; padding-bottom: 24px; }
+.rg-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.rg-search { flex: 0 1 280px; }
+.rg-summary { color: var(--muted); font-size: 13px; }
+.rg-body { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.rg-main { display: grid; gap: 12px; min-width: 0; }
+.rg-empty { padding: 16px; }
+.rg-canvas {
+  position: relative; overflow: auto; min-height: 320px; max-height: calc(100vh - 260px);
+  border: 1px solid var(--line); border-radius: 14px; outline: none;
+  background-color: var(--surface-soft);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 16px 16px;
+}
+.rg-stage { position: relative; }
+.rg-lines { position: absolute; inset: 0; overflow: visible; }
+.rg-path { cursor: pointer; }
+.rg-hit { fill: none; stroke: transparent; stroke-width: 12; }
+.rg-line { fill: none; stroke: var(--line-strong); stroke-width: 1.6; transition: stroke .15s, opacity .15s; }
+.rg-arrow { fill: var(--muted); }
+.rg-path:hover .rg-line, .rg-path.active .rg-line { stroke: var(--mint); stroke-width: 2.4; }
+.rg-path.dim .rg-line { opacity: .3; }
+.rg-card {
+  position: absolute; display: flex; flex-direction: column; overflow: hidden;
+  border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow);
+  transition: opacity .15s, border-color .15s, box-shadow .15s;
+}
+.rg-card.related { border-color: var(--mint); }
+.rg-card.selected { border-color: var(--mint-dark); box-shadow: 0 0 0 3px var(--mint-soft), var(--shadow); }
+.rg-card.match { border-color: var(--mint); box-shadow: 0 0 0 3px var(--mint-soft); }
+.rg-card.dim { opacity: .45; }
+.rg-card-head {
+  height: 46px; flex: none; padding: 0 12px; display: flex; align-items: center; gap: 8px;
+  border: 0; border-bottom: 1px solid var(--line); background: var(--mint-soft); text-align: left; cursor: pointer;
+}
+.rg-card-head:only-child { height: 100%; border-bottom: 0; }
+.rg-card-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; color: var(--ink); }
+.rg-card-head small { margin-left: auto; flex: none; color: var(--muted); font-size: 12px; }
+.rg-row {
+  height: 28px; flex: none; padding: 0 12px; display: flex; align-items: center; gap: 6px;
+  border: 0; background: transparent; text-align: left; cursor: pointer; font-size: 13px; color: var(--ink);
+}
+.rg-row:hover, .rg-row.active { background: var(--mint-soft); }
+.rg-icon { width: 14px; flex: none; color: var(--mint-dark); font-weight: 800; }
+.rg-row-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rg-row small { margin-left: auto; flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.rg-card-head:focus-visible, .rg-row:focus-visible, .rg-chip:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: -2px; }
+.rg-isolated { padding: 8px 12px 12px; }
+.rg-isolated summary { cursor: pointer; padding: 4px 0; color: var(--mint-dark); font-size: 13px; font-weight: 800; }
+.rg-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.rg-chip { padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); font-size: 13px; cursor: pointer; }
+.rg-chip.selected, .rg-chip.match { border-color: var(--mint-dark); background: var(--mint-soft); }
+.rg-detail { position: sticky; top: 16px; padding: 16px; outline: none; }
+.rg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.rg-subhead { margin: 16px 0 4px; color: var(--muted); font-size: 12px; font-weight: 800; letter-spacing: .04em; }
+.rg-list { margin: 0; padding: 0; list-style: none; font-size: 14px; }
+.rg-list li { padding: 2px 0; }
+.rg-list .btn-link { padding: 0; text-align: left; font-size: 14px; }
+@media (max-width: 900px) {
+  .rg-body { grid-template-columns: 1fr; }
+  .rg-detail { position: static; }
+  .rg-canvas { max-height: 60vh; }
+}
+@media (max-width: 560px) { .rg-search { flex: 1 1 100%; } }

@@ -11,7 +11,7 @@ const props = defineProps({
   recordCount: { type: Number, default: 0 },
   reorderBusy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated']);
+const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations']);
 const tab = ref('records');
 const designTab = ref('fields');
 const records = ref(null);
@@ -66,6 +66,7 @@ defineExpose({
       <nav class="workspace-subnav" aria-label="設計工具">
         <button class="btn" :class="designTab === 'fields' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'fields'" type="button" @click="designTab = 'fields'">欄位</button>
         <button v-if="canManageSchema()" class="btn" :class="designTab === 'layout' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'layout'" type="button" @click="designTab = 'layout'">表單排版</button>
+        <button class="btn btn-outline-secondary" :class="{ 'ms-auto': !(designTab === 'fields' && canManageSchema()) }" type="button" @click="$emit('open-relations')">在關聯圖查看</button>
         <button v-if="designTab === 'fields' && canManageSchema()" class="btn btn-mint ms-auto" type="button" @click="$emit('create-field')">＋ 新增欄位</button>
       </nav>
       <FieldList v-show="designTab === 'fields'" :table="table" :busy="reorderBusy"

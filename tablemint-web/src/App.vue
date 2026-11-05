@@ -19,6 +19,7 @@ import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
 import ModalDialog from './components/ModalDialog.vue';
 import RecordDetailPanel from './components/RecordDetailPanel.vue';
+import RelationGraph from './components/RelationGraph.vue';
 import CreatePanel from './components/CreatePanel.vue';
 import TableList from './components/TableList.vue';
 import TableWorkspace from './components/TableWorkspace.vue';
@@ -63,6 +64,8 @@ const workspaceSeed = ref(false);
 const hasRecords = ref(false);
 const reorderBusy = ref(false);
 const creationPanel = ref(null);
+// 關聯圖：顯示時 selectedTable 只當作結構面板的操作對象，不切到該表的工作區。
+const showRelations = ref(false), relationFocus = ref(''), fieldMode = ref('batch');
 function openCreation() { dialog.value='create';sidebarOpen.value=false; }
 function readInvite() {
   const fromUrl = new URLSearchParams(location.search).get('invite');
@@ -73,7 +76,7 @@ function readInvite() {
 const inviteToken = ref(readInvite());
 let authClient = null;
 
-const pageTitle = computed(() => selectedTable.value?.name || store.user?.workspace?.name || '工作台');
+const pageTitle = computed(() => showRelations.value ? '關聯圖' : selectedTable.value?.name || store.user?.workspace?.name || '工作台');
 const userName = computed(() => store.user?.displayName || '使用者');
 const profile = { name: '', email: '' };
 
@@ -88,8 +91,43 @@ async function selectTable(tableId, updateHash = true) {
   }
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
+  showRelations.value = false;
   if (updateHash) history.replaceState(null, '', `#table-${tableId}`);
   sidebarOpen.value = false;
+}
+
+async function openRelations(focusId = '') {
+  const from = selectedTable.value?.id;
+  if (!showRelations.value && !await canLeaveView()) {
+    if (from) history.replaceState(null, '', `#table-${from}`);
+    return;
+  }
+  relationFocus.value = typeof focusId === 'string' && focusId ? focusId : (showRelations.value ? '' : from || '');
+  if (!showRelations.value) selectedTable.value = null;
+  showRelations.value = true;
+  sidebarOpen.value = false;
+  history.replaceState(null, '', '#relations');
+}
+
+// 從關聯圖操作某張表的結構：先讀最新結構作為面板對象，畫面仍停在關聯圖。
+async function useSchemaTable(tableId) {
+  try {
+    selectedTable.value = await api(`/api/tables/${tableId}`);
+    store.tableCache[tableId] = selectedTable.value;
+    return true;
+  } catch (error) {
+    showToast(error.message, 'error');
+    return false;
+  }
+}
+async function graphAddField(tableId, mode) {
+  if (await useSchemaTable(tableId)) await openField(mode);
+}
+async function graphFieldSettings({ tableId, fieldId }) {
+  if (!await useSchemaTable(tableId)) return;
+  const field = selectedTable.value.fields.find(item => item.id === fieldId);
+  if (field) openFieldSettings(field);
+  else showToast('這個欄位已不存在，請重新整理關聯圖。', 'error');
 }
 
 async function canLeaveView() {
@@ -109,11 +147,13 @@ async function goHome() {
     return;
   }
   selectedTable.value = null;
+  showRelations.value = false;
   history.replaceState(null, '', location.pathname);
 }
 
 async function refreshTables(selectId) {
   await loadTables();
+  if (!selectId && location.hash === '#relations') { selectedTable.value = null; showRelations.value = true; return; }
   const target = selectId || tableIdFromHash();
   if (target && store.tables.some(table => table.id === target)) await selectTable(target, false);
   else selectedTable.value = null;
@@ -508,7 +548,10 @@ function openRecord(record = null) {
   detailTarget.value = { tableId: selectedTable.value.id, recordId: record?.id || null };
 }
 
-async function openField() {
+async function openField(mode) {
+  // 一般入口不帶參數時回到「一般欄位」；重新讀取按鈕傳入事件物件時保留原本類型。
+  if (mode === undefined) fieldMode.value = 'batch';
+  else if (typeof mode === 'string') fieldMode.value = mode;
   resetSchemaFeedback(); dialog.value = 'field'; schemaLoading.value = true;
   try {
     const page = await api(`/api/tables/${selectedTable.value.id}/records?page=1&pageSize=1`);
@@ -518,6 +561,7 @@ async function openField() {
 }
 
 function onHash() {
+  if (location.hash === '#relations') { if (!showRelations.value) openRelations(); return; }
   const id = tableIdFromHash();
   if (id && id !== selectedTable.value?.id) selectTable(id, false).catch(error => showToast(error.message, 'error'));
   if (!id) goHome();
@@ -554,11 +598,12 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @change="switchWorkspace"
         @create="dialog = 'workspace'"
         @members="dialog = 'members'" />
+      <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
       <div class="sidebar-heading">
         <span>資料表</span>
         <button v-if="canManageSchema()" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
       </div>
-      <TableList :tables="store.tables" :selected-id="selectedTable?.id" @select="selectTable" />
+      <TableList :tables="store.tables" :selected-id="showRelations ? null : selectedTable?.id" @select="selectTable" />
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
@@ -585,7 +630,9 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       </header>
 
       <div class="workspace-body">
-        <WelcomePanel v-if="!selectedTable" @create="openCreation" @open="selectTable" />
+        <RelationGraph v-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
+          @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" />
+        <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" @relations="openRelations()" />
         <TableWorkspace
           v-else
           ref="workspaceRef"
@@ -600,6 +647,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           @delete-field="deleteField"
           @reorder-fields="reorderFields"
           @delete-table="deleteTable"
+          @open-relations="openRelations(selectedTable.id)"
           @records-changed="hasRecords = true" />
       </div>
     </main>
@@ -641,7 +689,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         :table="selectedTable" :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField" :busy="schemaBusy || reorderBusy"
         @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @move="runSchemaAction(moveField, $event)"
         @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
-      <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :has-records="hasRecords" :busy="schemaBusy"
+      <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :has-records="hasRecords" :busy="schemaBusy"
         @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />
     </fieldset>
   </SchemaPanel>

@@ -53,6 +53,12 @@ try{
  const deniedRule=await page.request.post(base+`/api/tables/${table.id}/automations`,{data:{name:'forbidden',enabled:true,definition:{trigger:'create',conditions:[],actions:[{fieldId:table.fields[0].id,value:'blocked'}]}}});assert.equal(deniedRule.status(),403);
  const denied=await page.request.patch(base+`/api/tables/${table.id}/records/${record.id}`,{data:{data:{name:'forbidden'},expectedVersion:record.version}});assert.equal(denied.status(),403);
  console.log('PASS membership-backed viewer UI: no edit/create/delete/layout/approval/rule controls; API returns 403. External Authgear login not tested.');
+ await page.getByRole('button',{name:'關聯圖',exact:true}).first().click();await page.locator('.rg').waitFor();
+ await page.getByRole('searchbox',{name:'尋找資料表'}).fill(table.name);await page.getByRole('searchbox',{name:'尋找資料表'}).press('Enter');
+ const graphDetail=page.getByRole('complementary',{name:'關聯詳情'});await graphDetail.getByRole('heading',{name:table.name,exact:true}).waitFor();
+ assert.equal(await graphDetail.getByRole('button',{name:'開啟資料表',exact:true}).count(),1);
+ for(const name of ['＋ 新增連結','＋ 建立明細表'])assert.equal(await graphDetail.getByRole('button',{name,exact:true}).count(),0);
+ console.log('PASS viewer sees relation graph and can open tables, but no add-link/detail actions');
  const editor=`toolbar-editor-${stamp}`;
  await context.setExtraHTTPHeaders({});
  await request(editor,'/api/workspaces');

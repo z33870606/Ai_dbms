@@ -10,7 +10,7 @@ async function exportTables() {
   catch (caught) { exportError.value = caught.message; }
   finally { exporting.value = false; }
 }
-const emit = defineEmits(['create', 'open']);
+const emit = defineEmits(['create', 'open', 'relations']);
 const search = ref('');
 const tables = computed(() => store.tables.filter(table => table.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())));
 </script>
@@ -19,6 +19,7 @@ const tables = computed(() => store.tables.filter(table => table.name.toLocaleLo
     <header class="home-toolbar">
       <h2 class="h4 mb-0">資料表</h2>
       <input v-model="search" type="search" class="form-control" aria-label="尋找資料表" placeholder="尋找資料表">
+      <button type="button" class="btn btn-outline-secondary" @click="emit('relations')">關聯圖</button>
       <button v-if="canManageSchema()" type="button" class="btn btn-mint" @click="emit('create')">建立與範本</button>
     </header>
     <div class="d-flex align-items-center gap-2 my-2">
