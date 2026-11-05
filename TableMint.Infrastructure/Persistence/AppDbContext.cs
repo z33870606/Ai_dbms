@@ -22,6 +22,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.Entity<TransferReceiptRow>(b =>
+        {
+            b.ToTable("transfer_receipts");
+            b.HasKey(r => new { r.TenantId, r.OperationId });
+            b.Property(r => r.Kind).HasMaxLength(20);
+            b.Property(r => r.RequestHash).HasMaxLength(64);
+        });
         modelBuilder.Entity<AutomationRuleRow>(b =>
         {
             b.ToTable("automation_rules"); b.HasKey(r => r.Id);

@@ -11,7 +11,7 @@ namespace TableMint.WebApi.Controllers;
 
 [ApiController]
 [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
-public sealed class ImportsController(TableImport imports) : ControllerBase
+public sealed class ImportsController(TransferExecution imports) : ControllerBase
 {
     private const long MaxBytes = 5 * 1024 * 1024;
 
@@ -50,6 +50,43 @@ public sealed class ImportsController(TableImport imports) : ControllerBase
         return Ok(SpreadsheetPreviewBuilder.Build(sheetName, grid));
     }
 
+    [HttpPost("api/imports/preview")]
+    [RequestSizeLimit(MaxBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxBytes)]
+    public async Task<IActionResult> PreviewFile(IFormFile file, CancellationToken cancellationToken)
+    {
+        if (file.Length == 0 || file.Length > MaxBytes)
+            throw new RequestValidationException("spreadsheet_too_large", "Choose a file up to 5 MB.");
+        await using var stream = file.OpenReadStream();
+        if (file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
+            return Ok(new[] { SpreadsheetPreviewBuilder.Build(Path.GetFileNameWithoutExtension(file.FileName), CsvGridReader.Read(stream)) });
+        if (!file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            throw new RequestValidationException("spreadsheet_unreadable", "Choose .xlsx or UTF-8 .csv files.");
+        var previews = new List<SpreadsheetPreview>();
+        try
+        {
+            using var workbook = new ClosedXML.Excel.XLWorkbook(stream);
+            if (workbook.Worksheets.Count > 20)
+                throw new RequestValidationException("spreadsheet_too_large", "Choose at most 20 worksheets per workbook.");
+            foreach (var sheet in workbook.Worksheets)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (sheet.RangeUsed() is null) continue;
+                stream.Position = 0;
+                var (_, grid) = XlsxGridReader.Read(stream, sheet.Name);
+                previews.Add(SpreadsheetPreviewBuilder.Build(sheet.Name, grid));
+            }
+        }
+        catch (RequestValidationException) { throw; }
+        catch (Exception error) when (error is not OutOfMemoryException and not OperationCanceledException)
+        {
+            throw new RequestValidationException("spreadsheet_unreadable", "The workbook cannot be read.");
+        }
+        if (previews.Count == 0)
+            throw new RequestValidationException("spreadsheet_empty", "The workbook has no data.");
+        return Ok(previews);
+    }
+
     [HttpPost("api/tables/import")]
     [ProducesResponseType<TableView>(StatusCodes.Status201Created)]
     public async Task<ActionResult<TableView>> Import(
@@ -65,7 +102,7 @@ public sealed class ImportsController(TableImport imports) : ControllerBase
                     field.Required,
                     field.NumberMode,
                     field.Options)).ToArray(),
-                request.Rows),
+                request.Rows), request.OperationId,
             cancellationToken);
         return Created($"/api/tables/{table.Id}", table);
     }
@@ -81,4 +118,5 @@ public sealed record ImportFieldContract(
 public sealed record ImportTableContract(
     string? Name,
     IReadOnlyList<ImportFieldContract>? Fields,
-    IReadOnlyList<IReadOnlyList<string?>>? Rows);
+    IReadOnlyList<IReadOnlyList<string?>>? Rows,
+    Guid? OperationId = null);

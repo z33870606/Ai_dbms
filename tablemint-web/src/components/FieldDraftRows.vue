@@ -4,17 +4,21 @@ import { batchFieldTypes, batchProblems, draftRow, MAX_BATCH_FIELDS, moveRow, na
 import { fieldTypeNames } from '../store';
 
 const props = defineProps({
+  showProblems: Boolean,
   modelValue: { type: Array, required: true },
   existingLabels: { type: Array, default: () => [] },
   allowRequired: { type: Boolean, default: true },
 });
 const emit = defineEmits(['update:modelValue']);
 const pasteText = ref('');
+const touched = ref(new Set());
+const showProblemsFor = row => props.showProblems || touched.value.has(row.id) || !!row.label.trim();
 const problems = computed(() => batchProblems(props.modelValue, props.existingLabels));
 const typeLabel = type => fieldTypeNames[type].replace(/\s*\(.*\)$/, '');
 
 function update(rows) { emit('update:modelValue', rows); }
 function patch(index, change) {
+  touched.value.add(props.modelValue[index].id);
   update(props.modelValue.map((row, i) => (i === index ? { ...row, ...change } : row)));
 }
 function addRow() { update([...props.modelValue, draftRow()]); }
@@ -27,7 +31,7 @@ function addPasted() {
   pasteText.value = '';
 }
 
-defineExpose({ hasProblems: () => Object.keys(problems.value).length > 0 });
+defineExpose({ hasDraft: () => !!pasteText.value.trim(), hasProblems: () => Object.keys(problems.value).length > 0 });
 </script>
 
 <template>
@@ -42,7 +46,7 @@ defineExpose({ hasProblems: () => Object.keys(problems.value).length > 0 });
       <button class="btn btn-outline-secondary btn-sm mt-2" type="button" @click="addPasted">加入這些欄位</button>
     </details>
 
-    <div v-for="(row, index) in modelValue" :key="row.id" class="draft-row" :class="{ invalid: problems[row.id] }">
+    <div v-for="(row, index) in modelValue" :key="row.id" class="draft-row" :class="{ invalid: showProblemsFor(row) && problems[row.id] }">
       <span class="draft-index">{{ index + 1 }}</span>
       <input
         class="form-control form-control-sm"
@@ -79,7 +83,7 @@ defineExpose({ hasProblems: () => Object.keys(problems.value).length > 0 });
         <option value="decimal">可以有小數</option>
         <option value="integer">只能整數</option>
       </select>
-      <small v-if="problems[row.id]" class="draft-problem draft-wide">{{ problems[row.id].join('；') }}</small>
+      <small v-if="showProblemsFor(row) && problems[row.id]" class="draft-problem draft-wide">{{ problems[row.id].join('；') }}</small>
     </div>
 
     <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="modelValue.length >= MAX_BATCH_FIELDS" @click="addRow">＋ 再加一個欄位</button>

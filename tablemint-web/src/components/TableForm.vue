@@ -3,6 +3,7 @@ import { onMounted, reactive, ref } from 'vue';
 import { api } from '../api';
 import { allocateFieldKey, emptyFieldDraft, fieldTypeNames, showToast, store, toFieldPayload } from '../store';
 
+const props = defineProps({ busy: Boolean });
 const emit = defineEmits(['save', 'close']);
 const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link', 'formula'];
 const name = ref('');
@@ -10,13 +11,16 @@ const drafts = reactive([emptyFieldDraft()]);
 const otherTables = store.tables;
 const presets = ref([]);
 const applied = ref({});
+const presetError = ref(''), presetsLoading = ref(false);
+const initial = JSON.stringify(drafts);
+defineExpose({ hasDraft: () => !!name.value || JSON.stringify(drafts) !== initial });
 
 async function loadPresets() {
+  presetsLoading.value = true; presetError.value = '';
   try {
     presets.value = await api('/api/field-presets');
-  } catch {
-    presets.value = [];
-  }
+  } catch { presetError.value = '無法讀取常用欄位。'; }
+  finally { presetsLoading.value = false; }
 }
 
 onMounted(loadPresets);
@@ -55,6 +59,7 @@ function removeRow(index) {
 }
 
 function submit() {
+  if (props.busy) return;
   const taken = [];
   const fields = drafts
     .filter(draft => draft.label.trim())
@@ -79,13 +84,15 @@ function submit() {
 </script>
 
 <template>
-  <form @submit.prevent="submit">
+  <form @submit.prevent="submit"><fieldset :disabled="busy">
     <label class="form-field mb-3">
-      <span>Table 名稱 <b>*</b></span>
+      <span>資料表名稱 <b>*</b></span>
       <input v-model="name" class="form-control" required maxlength="200" placeholder="例如：客戶名單">
     </label>
-    <div v-if="presets.length" class="preset-import mb-3">
-      <strong>匯入常用欄位</strong>
+    <p v-if="presetsLoading" role="status">載入常用欄位中…</p>
+    <p v-if="presetError" role="alert">{{presetError}} <button type="button" class="btn btn-link" @click="loadPresets">重試常用欄位</button></p>
+    <details v-if="presets.length" class="preset-import mb-3"><summary>套用常用欄位</summary>
+
       <ul>
         <li v-for="preset in presets" :key="preset.id">
           <span>{{ preset.label }}<small>{{ fieldTypeNames[preset.type] || preset.type }}</small></span>
@@ -94,7 +101,7 @@ function submit() {
           </button>
         </li>
       </ul>
-    </div>
+    </details>
     <div class="d-flex justify-content-between align-items-center mb-2">
       <strong>欄位</strong>
       <button class="btn btn-outline-secondary btn-sm" type="button" @click="addRow">＋ 新增欄位</button>
@@ -133,7 +140,7 @@ function submit() {
     </div>
     <div class="d-flex justify-content-end gap-2 mt-3">
       <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>
-      <button class="btn btn-mint" type="submit">建立 Table</button>
+      <button class="btn btn-mint" type="submit">建立資料表</button>
     </div>
-  </form>
+  </fieldset></form>
 </template>

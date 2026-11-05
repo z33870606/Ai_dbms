@@ -13,14 +13,19 @@ const type = ref('text');
 const required = ref(false);
 const numberMode = ref('decimal');
 const optionsText = ref('');
-const busy = ref(false);
+const busy = ref(false), loading = ref(false), error = ref('');
+defineExpose({ hasDraft: () => !!label.value || required.value || type.value !== 'text' || numberMode.value !== 'decimal' || !!optionsText.value, isBusy: () => busy.value });
 const fieldTypes = ['text', 'number', 'date', 'singleSelect'];
 
 async function load() {
-  presets.value = await api('/api/field-presets');
+  loading.value=true;error.value='';
+  try { presets.value = await api('/api/field-presets'); }
+  catch(caught) { error.value=caught.message; }
+  finally { loading.value=false; }
 }
 
 async function add() {
+  if (busy.value) return;
   const options = optionsText.value.split(',').map(option => option.trim()).filter(Boolean);
   if (type.value === 'singleSelect' && !options.length) {
     showToast('單選欄位至少要有一個選項。', 'error');
@@ -32,26 +37,26 @@ async function add() {
     if (type.value === 'number') body.numberMode = numberMode.value;
     if (type.value === 'singleSelect') body.options = options;
     await api('/api/field-presets', { method: 'POST', body });
-    label.value = '';
+    label.value = '';type.value='text';numberMode.value='decimal';
     required.value = false;
     optionsText.value = '';
     showToast('已加入常用欄位');
     await load();
-  } catch (error) {
-    showToast(error.message, 'error');
+  } catch (caught) { error.value=caught.message;
   } finally {
     busy.value = false;
   }
 }
 
 async function remove(preset) {
+  if (busy.value) return;
+  busy.value=true;
   try {
     await api(`/api/field-presets/${preset.id}`, { method: 'DELETE' });
     showToast(`已刪除「${preset.label}」`);
     await load();
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
+  } catch (caught) { error.value=caught.message; }
+  finally { busy.value=false; }
 }
 
 onMounted(load);
@@ -60,17 +65,18 @@ onMounted(load);
 <template>
   <div class="preset-panel">
     <h2 v-if="showTitle">常用欄位</h2>
+    <p v-if="loading" role="status">載入常用欄位中…</p><p v-if="error" role="alert" class="text-danger">{{error}} <button type="button" class="btn btn-link" :disabled="busy || loading" @click="load">重新載入常用欄位</button></p>
     <ul v-if="presets.length" class="preset-list">
       <li v-for="preset in presets" :key="preset.id">
         <span>
           <b>{{ preset.label }}</b>
           <small>{{ fieldTypeNames[preset.type] || preset.type }}<template v-if="preset.required"> · 必填</template></small>
         </span>
-        <button class="btn btn-sm btn-outline-danger" type="button" @click="remove(preset)">刪除</button>
+        <button class="btn btn-sm btn-outline-danger" type="button" :disabled="busy" @click="remove(preset)">刪除</button>
       </li>
     </ul>
-    <p v-else class="preset-empty">還沒有常用欄位。</p>
-    <form class="preset-form" @submit.prevent="add">
+    <p v-else-if="!loading && !error" class="preset-empty">還沒有常用欄位。</p>
+    <form @submit.prevent="add"><fieldset class="preset-form" :disabled="busy">
       <label>顯示名稱
         <input v-model="label" class="form-control" required maxlength="200" placeholder="例如：電話">
       </label>
@@ -90,6 +96,6 @@ onMounted(load);
       </label>
       <label class="required-check"><input v-model="required" type="checkbox"> 必填欄位</label>
       <button class="btn btn-mint" type="submit" :disabled="busy">加入常用欄位</button>
-    </form>
+    </fieldset></form>
   </div>
 </template>

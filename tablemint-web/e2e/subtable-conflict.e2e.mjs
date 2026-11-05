@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
-const browser=await chromium.launch({channel:'msedge',headless:true});const page=await browser.newPage({viewport:{width:1440,height:1000}});const base=process.argv[2]||'http://localhost:5080';
+const browser=await chromium.launch({channel:process.env.E2E_BROWSER || 'msedge',headless:true});const page=await browser.newPage({viewport:{width:1440,height:1000}});const base=process.argv[2]||'http://localhost:5080';
 async function api(path,method='GET',data){const r=await page.request.fetch(base+path,{method,data});assert.ok(r.ok(),await r.text());return r.json();}
 try{
  const parent=await api('/api/tables','POST',{name:`衝突母表${Date.now()}`,fields:[{fieldKey:'name',label:'名稱',type:'text'}]});

@@ -12,6 +12,8 @@ const emit = defineEmits(['save', 'close']);
 const rows = ref([draftRow(), draftRow()]);
 const editor = ref(null);
 const tried = ref(false);
+const baseline = JSON.stringify(rows.value);
+defineExpose({ hasDraft: () => baseline !== JSON.stringify(rows.value) || !!editor.value?.hasDraft() });
 
 function submit() {
   tried.value = true;
@@ -23,12 +25,10 @@ function submit() {
 
 <template>
   <form @submit.prevent="submit">
-    <p class="text-secondary small">
-      一次列出要新增的欄位，按「建立」後會一起建立；其中任何一個有問題，全部都不會建立。
-      新欄位放在最右邊，已有的資料這些欄位會先是空白。
-    </p>
+    <details class="context-help"><summary>建立說明</summary><p>所有欄位一起建立；任何一欄失敗都不保存。既有資料的新欄位先留空。</p></details>
     <FieldDraftRows
       ref="editor"
+      :show-problems="tried"
       v-model="rows"
       :existing-labels="table.fields.map(field => field.label)"
       :allow-required="!hasRecords" />

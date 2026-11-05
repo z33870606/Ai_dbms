@@ -120,6 +120,10 @@ builder.Services.AddScoped<TableMint.Application.Records.IAutomationStore, Postg
 builder.Services.AddScoped<TableMint.Application.Records.IAutomationEngine, TableMint.Application.Records.AutomationEngine>();
 builder.Services.AddScoped<TableMint.Application.Records.AutomationManagement>();
 builder.Services.AddScoped<TableImport>();
+builder.Services.AddScoped<ImportRelations>();
+builder.Services.AddScoped<TransferExecution>();
+builder.Services.AddScoped<ITransferReceiptStore, PostgresTransferReceiptStore>();
+builder.Services.AddScoped<TableMint.Infrastructure.Imports.WorkbookExport>();
 builder.Services.AddScoped<FieldPresetManagement>();
 builder.Services.AddScoped<IFieldPresetRepository, PostgresFieldPresetRepository>();
 builder.Services.AddSingleton<DynamicValidator>();

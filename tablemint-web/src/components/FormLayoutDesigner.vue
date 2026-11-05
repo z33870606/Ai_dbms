@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { api } from '../api';
+import { useDraftGuard } from '../useDraftGuard';
 import { layoutItems, layoutPayload, moveLayout } from '../formLayout';
 import RecordForm from './RecordForm.vue';
 
@@ -12,12 +13,21 @@ const busy = ref(false);
 const message = ref('');
 const conflict = ref(false);
 const dragged = ref(-1);
+const draftGuard = useDraftGuard(() => JSON.stringify(layoutPayload(items.value)), busy);
+defineExpose(draftGuard);
 watch(() => props.table.id, () => {
   items.value = layoutItems(props.table);
   version.value = props.table.version;
   message.value = '';
   conflict.value = false;
+  draftGuard.markSaved();
 }, { immediate: true });
+watch(() => props.table.version, () => {
+  if (busy.value || draftGuard.hasDraft()) return;
+  items.value = layoutItems(props.table);
+  version.value = props.table.version;
+  draftGuard.markSaved();
+});
 const preview = computed(() => ({ ...props.table, formLayout: layoutPayload(items.value) }));
 function move(from, to) { items.value = moveLayout(items.value, from, to); }
 function drop(index) {
@@ -32,6 +42,7 @@ async function reload() {
     version.value = latest.version;
     emit('saved', latest);
     conflict.value = false;
+    draftGuard.markSaved();
     message.value = '已載入最新排版。';
   } catch (error) { message.value = error.message; }
   finally { busy.value = false; }
@@ -46,6 +57,7 @@ async function save() {
     });
     version.value = table.version;
     emit('saved', table);
+    draftGuard.markSaved();
     message.value = '排版已儲存。';
     conflict.value = false;
   } catch (error) {
@@ -57,7 +69,7 @@ async function save() {
 
 <template>
   <section class="layout-designer">
-    <p>拖拉卡片或用上下按鈕排序。固定兩欄格線，單欄佔一半、雙欄佔整列；窄螢幕會改為單列。</p>
+    <details class="context-help"><summary>排版說明</summary><p>拖拉或用上下按鈕排序；單欄佔半列、雙欄佔整列。手機自動排成單列。</p></details>
     <div v-if="message" role="status" class="alert" :class="conflict ? 'alert-warning' : 'alert-info'">{{ message }}</div>
     <button v-if="conflict" type="button" class="btn btn-outline-secondary mb-3" :disabled="busy" @click="reload">放棄草稿並載入最新排版</button>
     <div class="layout-columns">

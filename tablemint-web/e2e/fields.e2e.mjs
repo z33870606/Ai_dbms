@@ -10,7 +10,7 @@ const base = process.argv[2] || 'http://localhost:5080';
 const shots = process.env.E2E_SHOTS || 'e2e-shots';
 mkdirSync(shots, { recursive: true });
 
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: process.env.E2E_BROWSER || 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const steps = [];
 async function step(name, run) {
@@ -41,7 +41,7 @@ async function openTable(name) {
   await page.locator('.grid-table').waitFor();
 }
 
-const modal = () => page.locator('.modal').last();
+const modal = () => page.locator('.side-panel').last();
 const stamp = Date.now().toString().slice(-6);
 const mainName = `B驗收${stamp}`;
 const vendorName = `廠商${stamp}`;
@@ -94,7 +94,7 @@ try {
     await modal().getByLabel('第 1 個欄位名稱').fill('數量');
     await page.screenshot({ path: `${shots}/b-01-batch.png` });
     await modal().getByRole('button', { name: /建立 3 個欄位/ }).click();
-    await page.locator('.modal').waitFor({ state: 'detached' });
+    await page.locator('.side-panel').waitFor({ state: 'detached' });
     const table = (await api(`/api/tables/${main.id}`)).body;
     assert.deepEqual(table.fields.map(f => f.label), ['標題', '數量', '備註', '單價']);
     assert.deepEqual(table.fields.map(f => f.type), ['text', 'number', 'text', 'number']);
@@ -102,7 +102,7 @@ try {
 
   await step('關聯精靈：選表、選顯示名稱、選帶入欄位、預覽後一次建立', async () => {
     await page.locator('.grid-addcol button').click();
-    await modal().getByRole('tab', { name: '連結其他資料表' }).click();
+    await modal().getByRole('button', { name: '連結其他資料表' }).click();
     await modal().locator('select').first().selectOption({ label: vendorName });
     await modal().locator('input.form-control').first().fill('供應商');
     await modal().getByRole('button', { name: '下一步' }).click();
@@ -114,7 +114,7 @@ try {
     await modal().locator('tbody td', { hasText: '02-1234' }).waitFor();
     await page.screenshot({ path: `${shots}/b-02-relation-preview.png` });
     await modal().getByRole('button', { name: '建立連結' }).click();
-    await page.locator('.modal').waitFor({ state: 'detached' });
+    await page.locator('.side-panel').waitFor({ state: 'detached' });
     const table = (await api(`/api/tables/${main.id}`)).body;
     const link = table.fields.find(f => f.type === 'link');
     const lookup = table.fields.find(f => f.type === 'lookup');
@@ -142,7 +142,7 @@ try {
     await header.locator('.grid-th-menu').click();
     await modal().locator('input').fill('說明');
     await modal().getByRole('button', { name: '改名稱' }).click();
-    await page.locator('.modal').waitFor({ state: 'detached' });
+    await page.locator('.side-panel').waitFor({ state: 'detached' });
     const reopened = page.locator('.grid-table thead th', { hasText: '說明' });
     await reopened.hover();
     await reopened.locator('.grid-th-menu').click();
@@ -155,11 +155,11 @@ try {
   });
 
   await step('明細表精靈：建立後在母表詳細資料下方新增明細列', async () => {
-    await page.locator('.modal').waitFor({ state: 'detached' }).catch(() => {});
+    await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
     await page.locator('.grid-addcol button').click();
-    await modal().getByRole('tab', { name: '明細表' }).click();
+    await modal().getByRole('button', { name: '明細表' }).click();
     await modal().getByRole('button', { name: '建立明細表' }).click();
-    await page.locator('.modal').waitFor({ state: 'detached' });
+    await page.locator('.side-panel').waitFor({ state: 'detached' });
     const tables = (await api('/api/tables')).body;
     const child = tables.find(t => t.name === `${mainName}明細`);
     assert.ok(child, 'detail table created');

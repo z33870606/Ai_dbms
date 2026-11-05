@@ -1,47 +1,59 @@
 <script setup>
-import { ref } from 'vue';
+import { nextTick, ref, watch } from 'vue';
 import { canManageSchema } from '../store';
 import FieldList from './FieldList.vue';
 import RecordList from './RecordList.vue';
 import FormLayoutDesigner from './FormLayoutDesigner.vue';
 import AutomationPanel from './AutomationPanel.vue';
 
-defineProps({
+const props = defineProps({
   table: { type: Object, required: true },
   recordCount: { type: Number, default: 0 },
   reorderBusy: { type: Boolean, default: false },
 });
 const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated']);
 const tab = ref('records');
+const designTab = ref('fields');
 const records = ref(null);
+const modes = [{ id: 'records', label: '資料' }, { id: 'design', label: '設計' }, { id: 'analysis', label: '分析' }, { id: 'automations', label: '流程' }];
+const visited = ref(new Set(['records']));
+const layout = ref(null), automation = ref(null);
+const hasDraft = () => !!(records.value?.hasViewDraft() || layout.value?.hasDraft() || automation.value?.hasDraft());
+function changeTab(next) { tab.value = next; visited.value.add(next); }
+async function moveMode(event, index) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? 3 : (index + (event.key === 'ArrowRight' ? 1 : -1) + 4) % 4;
+  changeTab(modes[next].id);
+  await nextTick(); document.getElementById(`mode-${modes[next].id}`)?.focus();
+}
+watch(() => props.table.id, () => { tab.value = 'records'; designTab.value = 'fields'; visited.value = new Set(['records']); });
 
 defineExpose({
   reloadRecords: () => records.value?.load(),
+  hasViewDraft: hasDraft,
+  isBusy: () => !!(layout.value?.isBusy() || automation.value?.isBusy()),
+  allowViewUnload: value => { records.value?.allowViewUnload(value); layout.value?.allowUnload(value); automation.value?.allowUnload(value); },
 });
 </script>
 
 <template>
   <section class="workspace-panel">
-    <div class="table-header">
-      <div>
-        <h2>{{ table.name }}</h2>
-        <div class="table-meta">
-          <span>{{ table.fields.length }} 個欄位</span>
-        </div>
-      </div>
-      <div class="d-flex flex-wrap gap-2">
-        <button v-if="canManageSchema()" class="btn btn-outline-danger" type="button" @click="$emit('delete-table')">刪除 Table</button>
-        <button v-if="tab === 'fields' && canManageSchema()" class="btn btn-mint" type="button" @click="$emit('create-field')">＋ 新增欄位</button>
-      </div>
-    </div>
-    <div class="tabs" role="tablist">
-      <button class="tab-button" :class="{ active: tab === 'records' }" type="button" @click="tab = 'records'">資料</button>
-      <button class="tab-button" :class="{ active: tab === 'fields' }" type="button" @click="tab = 'fields'">欄位</button>
-      <button v-if="canManageSchema()" class="tab-button" :class="{ active: tab === 'layout' }" type="button" @click="tab = 'layout'">表單排版</button>
-      <button class="tab-button" :class="{ active: tab === 'automations' }" type="button" @click="tab = 'automations'">自動化</button>
+    <div class="table-header workspace-modebar">
+    <nav class="tabs" aria-label="工作模式">
+      <button v-for="(mode, index) in modes" :id="`mode-${mode.id}`" :key="mode.id" class="tab-button"
+        :class="{ active: tab === mode.id }" :aria-pressed="tab === mode.id" type="button"
+        @click="changeTab(mode.id)" @keydown="moveMode($event, index)">{{ mode.label }}</button>
+    </nav>
+
+      <details v-if="canManageSchema()" class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
+        <summary class="btn btn-outline-secondary" aria-label="資料表選單">⋯</summary>
+        <div class="table-actions-menu"><button class="btn btn-link text-danger" type="button" @click="$emit('delete-table'); $event.currentTarget.closest('details').open = false">刪除資料表</button></div>
+      </details>
     </div>
     <RecordList
-      v-if="tab === 'records'"
+      v-show="tab === 'records' || tab === 'analysis'"
+      :analysis="tab === 'analysis'"
       ref="records"
       :table="table"
       @create="$emit('create-record')"
@@ -50,14 +62,16 @@ defineExpose({
       @open-link="$emit('open-link', $event)"
       @add-field="$emit('create-field')"
       @field-menu="$emit('rename-field', $event)" />
-    <FieldList
-      v-else-if="tab === 'fields'"
-      :table="table"
-      :busy="reorderBusy"
-      @rename="$emit('rename-field', $event)"
-      @remove="$emit('delete-field', $event)"
-      @reorder="$emit('reorder-fields', $event)" />
-    <FormLayoutDesigner v-else-if="tab === 'layout' && canManageSchema()" :table="table" @saved="$emit('table-updated', $event)" />
-    <AutomationPanel v-else-if="tab === 'automations'" :table="table" />
+    <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="資料表設計">
+      <nav class="workspace-subnav" aria-label="設計工具">
+        <button class="btn" :class="designTab === 'fields' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'fields'" type="button" @click="designTab = 'fields'">欄位</button>
+        <button v-if="canManageSchema()" class="btn" :class="designTab === 'layout' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'layout'" type="button" @click="designTab = 'layout'">表單排版</button>
+        <button v-if="designTab === 'fields' && canManageSchema()" class="btn btn-mint ms-auto" type="button" @click="$emit('create-field')">＋ 新增欄位</button>
+      </nav>
+      <FieldList v-show="designTab === 'fields'" :table="table" :busy="reorderBusy"
+        @rename="$emit('rename-field', $event)" @remove="$emit('delete-field', $event)" @reorder="$emit('reorder-fields', $event)" />
+      <FormLayoutDesigner v-if="canManageSchema()" v-show="designTab === 'layout'" ref="layout" :table="table" @saved="$emit('table-updated', $event)" />
+    </section>
+    <AutomationPanel v-if="visited.has('automations')" v-show="tab === 'automations'" ref="automation" :active="tab === 'automations'" :table="table" />
   </section>
 </template>

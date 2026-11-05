@@ -1,6 +1,6 @@
 # TableMint 架構
 
-依最終程式碼整理，2026-11-01。這份文件說明「資料怎麼存、怎麼算、誰能改」。逐檔閱讀路線見 [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md)；進度與驗證紀錄見 [PROGRESS.md](PROGRESS.md)。
+技術內容依 2026-11-03 文件整理，2026-11-04 濃縮；本次未重新驗證執行行為。這份文件說明「資料怎麼存、怎麼算、誰能改」。逐檔閱讀路線見 [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md)；進度與驗證紀錄見 [PROGRESS.md](../PROGRESS.md)。
 
 ## 1. 定位
 
@@ -51,6 +51,14 @@ flowchart TB
 | Infrastructure | EF Core repository、jsonb 查詢、樂觀鎖、交易實作 | 不做業務判斷 |
 
 專案參考：`Domain ← Application ← Infrastructure`，`WebApi` 參考 Application 與 Infrastructure；前端只透過 HTTP。
+
+### 匯入關聯與批次匯出
+
+`ImportRelations` 以現有 TableManagement／RecordManagement 讀取工作區完整資料，產生版本指紋與配對統計；套用時在 IUnitOfWork 內取得工作區鎖、重新核對指紋、建 Link 欄，再只更新連結值。失敗由外層交易完整回復。預覽及套用端點要求 ManageSchema。
+
+**冪等重試**：`POST /api/tables/import` 與 `/api/imports/relations/apply` 可帶 `operationId`。`TransferExecution` 在同一 IUnitOfWork 內先取工作區寫入鎖，再查 `transfer_receipts`（主鍵 TenantId＋OperationId，存 Kind、請求 SHA-256 與結果 TableId）。找到相同內容即回傳原資料表，不重建、不重寫連結值；內容不同回 409 `transfer_operation_changed`，結果表已刪回 409 `transfer_result_removed`。收據與建表／套用同交易寫入，收據失敗整批回復，可用同鍵重試。未帶鍵的舊呼叫行為不變。收據沒有保留期限，按工作區隔離。
+
+`WorkbookExport` 使用 PostgreSQL repeatable-read 交易，以 RecordManagement 分頁讀取一致快照，再由 ClosedXML 輸出多工作表。端點要求 ReadData，每表均經租戶篩選。上限 20 表與合計十萬筆，超限回驗證錯誤。文字不指派 FormulaA1，Link 目前輸出 ID，其他值以文字保留，Lookup 使用顯示值。
 
 ## 3. 資料模型
 
@@ -122,12 +130,12 @@ Lookup 指定「本表哪個 Link」與「目標表哪個欄位」。`LookupRead
 
 公式結果在寫入時算好存進 data。好處是列表、排序、篩選、報表可直接讀 jsonb；代價是來源或公式改變時要主動重算。Lookup 則是讀取時計算。
 
-### 5.2 一筆資料寫入時的順序（全部在同一交易）
+### 5.2 一筆資料寫入時的順序
 
 1. 使用者送出的值 → `FormulaApplier.RejectClientValues`（公式欄不能由外部寫入）。
 2. 合併 PATCH → `DynamicValidator` 驗證型態與規則 → `LinkTargetValidator`。
 3. `AutomationEngine.ApplyAsync`：符合條件的同筆規則，失敗略過並記錄；接著 `FormulaApplier.ApplyAsync`：先算統計明細表（SUM／COUNT），再取 Lookup 的數字，最後依相依順序（拓撲排序）算各公式；循環引用拒絕。
-4. `PostgresRecordRepository` 取得工作區交易鎖、檢查本筆與 Link 祖先簽核鎖，再以 Version 條件更新。
+4. `PostgresRecordRepository` 檢查本筆與 Link 祖先簽核鎖，再以 Version 條件更新。正式寫入的連結檢查與計算都在工作區交易鎖內，見第 7 節。
 5. `FormulaApplier.RefreshParentsAsync`：找出引用這張表的母表統計欄，重算受影響的母表資料（新舊兩個母表都算，涵蓋「改連結」）；深度上限 8，衝突時重試 3 次。
 
 ### 5.3 公式語言
@@ -157,9 +165,9 @@ Lookup 指定「本表哪個 Link」與「目標表哪個欄位」。`LookupRead
 
 `PUT /api/tables/{id}/fields/{fieldId}/formula`：驗證（語法、引用、循環）→ 更新定義 → 逐頁（200 筆）重算所有資料並連帶更新母表，全部在同一交易。任何一筆失敗就全部回復（`formula_recompute_failed`）。統計明細表目前不能修改，只能刪除重建。
 
-### 5.6 自動化的計算順序（已實作，詳見第 15 節）
+### 5.6 自動化的計算順序（已實作，詳見第 14 節）
 
-使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態）→ 公式計算 → 寫入。規則觸發的更新不再觸發規則（防迴圈），並寫執行紀錄。見 [TODO_NEXT.md](TODO_NEXT.md)。
+使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態）→ 公式計算 → 寫入。規則觸發的更新不再觸發規則（防迴圈），並寫執行紀錄。限制見 [PROGRESS.md](../PROGRESS.md)。
 
 ## 6. 權限與隔離
 
@@ -177,6 +185,7 @@ Lookup 指定「本表哪個 Link」與「目標表哪個欄位」。`LookupRead
 
 - **樂觀鎖**：Table 與 Record 都有整數 `Version`。寫入時帶 `expectedVersion`，資料庫以 `WHERE Version = expected` 更新；被別人先改就回 409，前端保留使用者輸入並提供「載入最新版本並重新套用」。
 - **交易**：`IUnitOfWork`（Application 介面）→ `EfUnitOfWork`（Infrastructure）。已在交易中就沿用，否則開新交易；例外時回復並清掉 EF 追蹤狀態。
+- **連結與刪除的並行**：正式資料寫入進交易後先取得同工作區 advisory lock。新增與修改在鎖內驗證目標仍存在，刪除在鎖內檢查仍無引用。批次與單筆修改也比對預先驗證的資料表版本。刪除先完成時，後續新增或修改連結會回欄位錯誤。連結先完成時，後續刪除會回 `record_referenced`。預覽結果可能在正式寫入前改變。
 - **批次寫入資料** `POST /records/batch`（最多 200 列）：先驗證全部列（型態、必填、Link、版本、公式能否計算），任一列有錯回 422／409 並帶回每列錯誤；全部通過才在單一交易寫入。`dryRun=true` 只驗證，用於貼上預覽。
 - **批次建欄** `POST /fields/batch`（最多 50 欄）：同一交易逐欄建立，任一欄失敗全部回復。Lookup 可用 `lookupSourceFieldKey` 指向同批建立的 Link。
 
@@ -216,63 +225,53 @@ DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
 | 格線 | `RecordList`、`DataGrid`、`GridEditor`、`PastePreview`；純邏輯 `grid.js` | 選取、鍵盤、格子編輯、同筆依序儲存、衝突處理、貼上預覽、欄寬 |
 | 結構 | `AddFieldDialog`、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldForm`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js` | 批次建欄、關聯精靈、明細精靈、欄位設定 |
 | 公式 | `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、呼叫伺服器預覽 |
-| 單筆 | `RecordForm`、`SubtablePanel`、`LinkPicker`、`LinkedRecordModal` | 完整表單、明細區、連結選擇 |
-| 周邊 | `ImportForm`、`PresetsPanel`、`MembersPanel`、`TableForm` | Excel 匯入、常用欄位、成員 |
+| 單筆 | `RecordDetailPanel`、`RecordDetailEntry`、`RecordForm`、`SubtablePanel`、`LinkPicker` | 完整表單、明細區、連結選擇 |
+| 建立 | `CreatePanel`、`TableForm`、`ImportForm`、`PresetsPanel` | 共用建立入口、Excel 匯入、訂單範例、常用欄位 |
+| 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
+| 成員 | `MembersPanel` | 工作區成員與權限 |
 
 `SubtablePanel` 保留既有 `InlineCell` 互動；衝突／驗證失敗保留 raw 輸入，重套用只 PATCH 該格。完整明細表單也只重送修改欄位。`formula.js`（舊的前端計算）已不再被引用。
 
-## 10. 名詞解釋
-
-程式與 API 用英文識別名；畫面上給使用者看的用右欄的說法。
-
-| 名詞 | 意思 | 畫面上的說法 |
-|---|---|---|
-| Table | 使用者定義的資料集合 | 資料表 |
-| Field Definition | 表裡的一個欄位，定義值的意義與規則；只屬於一張表 | 欄位 |
-| Field Key | 欄位不可變的內部識別，是 jsonb 的鍵 | 不顯示 |
-| Label | 欄位顯示名稱，可隨時改 | 欄位名稱 |
-| Record | 表裡的一筆資料 | 資料、一列 |
-| Table Schema | 目前有效、有順序的欄位定義 | 欄位設定 |
-| Schema Version | 欄位定義改變時遞增，Record 記住寫入時的版本 | 不顯示 |
-| Version | 每次修改遞增，用於樂觀鎖 | 「別人剛改過」 |
-| Select Option | 單選的一個選項，`value` 不可變、`label` 可改 | 選項 |
-| Link | 指向另一張表某一筆資料 | 連結其他資料表 |
-| Display Field | 代表一筆資料的欄位 | 代表一筆資料的欄位、顯示名稱 |
-| Lookup | 透過 Link 即時讀出對方某欄 | 帶入、自動帶入 |
-| 明細表／子表格 | 有 Link 指向母表的另一張表，嵌在母表單筆畫面 | 明細表、明細列 |
-| Formula | 系統依運算式算出並寫入的欄位 | 公式 |
-| Rollup／彙總 | 母表上統計明細表的公式（SUM 或 COUNT） | 統計明細表 |
-| Tenant | 工作區在資料層的隔離邊界 | 不顯示 |
-| Workspace | 協作空間，成員共用其中的表 | 工作區 |
-| Workspace Member | 使用者與工作區的關係，帶角色 | 成員 |
-| Schema Suggestion | 匯入時依欄名與樣本提出的欄位建議，使用者接受前不改動 | 建議欄位 |
-
-## 11. 表單排版（D1，已實作並驗證）
+## 10. 表單排版（D1，已實作並驗證）
 
 FormLayoutDesigner → PUT /api/tables/{id}/form-layout → TablesController.UpdateFormLayout（ManageSchema）→ TableManagement.UpdateFormLayoutAsync → Table.SetFormLayout → PostgresTableRepository.UpdateAsync。沿用 TenantId 與 Table.Version 樂觀鎖；設定存在 tables.FormLayout jsonb（migration 20261031090000_AddFormLayout）。
 
-採最小擴充而不重寫表單：FieldId／width 及 title 項目不帶資料值；Field.Position 仍控制列表。RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。設計器保存時驗證同表啟用欄位、重複、寬度、標題大小。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；詳見 [PROGRESS.md](PROGRESS.md)、[TODO_NEXT.md](TODO_NEXT.md)，展示見 [DEMO.md](DEMO.md)。
+採最小擴充而不重寫表單：FieldId／width 及 title 項目不帶資料值；Field.Position 仍控制列表。RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。設計器保存時驗證同表啟用欄位、重複、寬度、標題大小。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；狀態見 [PROGRESS.md](../PROGRESS.md)，展示見 [DEMO.md](DEMO.md)。
 
-## 12. 共用檢視（D2，已驗證）
+## 11. 共用檢視（D2，已驗證）
+
+RecordList 透過 ViewPanel 的 search/actions slots 組成同一工具列；SidePanel 內維護檢視設定，ViewPanel 保留草稿。hasDraft 經 RecordList／TableWorkspace 傳至 App，供離表確認。409 可另存或明確放棄載入最新，不靜默換版本覆寫。設定內「預設列表的個人顯示欄位」保存在 localStorage，與伺服器共用 Definition 分開。
 
 ViewPanel → /views（SavedViewManagement、PostgresViewRepository）保存工作區共用設定；表 views 保存 Definition JSONB 與 Version。POST records/query → RecordManagement.QueryViewAsync → ViewQueryRules（FieldId、型別、操作、上限）→ ViewQuerySql（參數化 key/value）→ PostgresRecordRepository 在 SQL 中 COUNT、ORDER、LIMIT/OFFSET → LookupReader → RecordPageView。排序只支援寫入型態（含 Formula），不支援 Lookup；NULLS LAST 加 Id 平手排序。維持既有 GET records 契約供子表／Link／公式使用，避免變更 A–C 路徑。
 
 API：GET/POST /api/tables/{id}/views；PUT/DELETE /views/{viewId}（expectedVersion）；POST /records/query 接受 {definition:{filters:[{fieldId,operator,value}],sorts:[{fieldId,direction}],visibleFieldIds:[...]},page,pageSize}。無效條件 400、越區 404、版本衝突 409，viewer 只有讀權限。檢視修改失敗保留草稿。
 
-## 13. 報表與條件格式（D3，已驗證）
+## 12. 報表與條件格式（D3，已驗證）
 
 ReportPanel → POST /api/tables/{id}/reports（ReadData）→ ReportManagement → ViewQueryRules → PostgresReportRepository。請求 {definition,sumFieldId?,groupFieldId?}，回 {count,sum,groups:[{key,count,sum}]}；SQL COUNT／SUM／GROUP BY 使用 ViewQuerySql 的相同 WHERE，沒有列表 LIMIT/OFFSET。最多 200 組，超過回 too_many_report_groups，不能以截斷的資料假裝總計。
 
 ViewDefinition.Formats 保存 {fieldId,operator:lt|gt,threshold}；後端只准數字／公式欄，DataGrid 由 matchesFormat 判斷已保存數字值，null 不當成 0，不改資料。展示流程見 [DEMO.md](DEMO.md)。
 
-## 14. 單關卡簽核（E1）
+## 13. 單關卡簽核（E1）
 
 ApprovalPanel → POST /api/tables/{t}/records/{r}/approval {action:submit|approve|reject,expectedVersion,comment}。ApprovalsController 以 EditRecords 驗證提交、ManageSchema 驗證審核，actor 從認證 sub 取得，本機模式 local-demo-admin；不能由 body 偽造。PostgresApprovalRepository 在交易內取工作區 advisory lock、讀最新版本、ApprovalRules 檢查合法狀態，再寫 Approval JSONB 與 Version+1，回 ApprovalInfo，前端再 GET RecordView 更新狀態。
 
 PostgresRecordRepository.Add/Update 在寫入入口呼叫 ApprovalGuard，與簽核持有相同交易鎖直到 commit；檢查本筆及新舊 Link 祖先（含停用 Link）。避免先檢查可改、核准後才寫入的競態。PostgresTableRepository 也阻擋會影響鎖定 records 的 schema 變更。草稿與退回可編輯；待審／核准不可改刪，核准不可重開。所有表皆可送審，admin 為審核者且允許自審；未指定個別審核人。
 
-## 15. 有限自動化（E2）
+## 14. 有限自動化（E2）
 
 AutomationPanel → /automations GET/POST/PUT、/automations/logs GET → AutomationManagement → PostgresAutomationStore。管理需 ManageSchema、讀取需 ReadData；規則包含 create/update、一般欄位 triggerFieldId、有限 AND 條件、同筆動作、enabled、Version。migration 建 automation_rules／automation_logs。
 
 RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 AutomationEngine.ApplyAsync。條件／觸發用使用者輸入快照，規則依 Id 各執行一次；動作驗證沿用 DynamicValidator、LinkTargetValidator、FormulaApplier 試算。規則失敗略過並記 error，成功候選值再走正式公式及 repository 簽核檢查。log 與資料同交易；整批失敗都回復。這是有限資料轉換，不是可執行任意程式的工作流。
+
+## 15. 現行介面與保存責任
+
+- **模式與草稿**：TableWorkspace 管理資料／設計／分析／流程；RecordList 保持掛載，設計／流程首次開啟才掛載，換表重設。useDraftGuard 與 hasDraft/isBusy 向 App 彙整離表與刷新保護；草稿沒有持久化。
+- **側邊容器**：SidePanel 管理焦點圈限、Esc、捲動、全幅與返回焦點；SchemaPanel 統一結構與建立面板的草稿／busy 守門，內容元件保留業務邏輯。
+- **單筆詳情**：App.detailTarget → RecordDetailPanel（來源堆疊）→ RecordDetailEntry（載入、POST/PATCH、409）→ RecordForm。PATCH 只送本次改動，選填可送 null；409 明確取得最新版本再套回變更。同欄位採本地修改。主筆成功記住 id，只重試失敗明細，不重建主筆；這些請求不是單一交易且無冪等鍵。
+- **結構設定**：表頭與欄位列表 → SchemaPanel → AddFieldDialog／FieldSettingsDialog。App.runSchemaAction 管 busy，schemaFailure 留住錯誤；reloadSchema 更新版本但保留元件草稿。RelationWizard 的來源顯示名稱 PATCH 與本表建欄分開交易，部分成功必須明示。
+- **分析**：RecordList.reportDefinition 只用已套用搜尋／篩選，reportRevision 在寫入後更新；不因分頁重算。ReportPanel 用不可變快照、150ms debounce 與序號避免舊回應覆蓋。載入／失敗清除舊統計；圖條只依 API 結果算比例，負值共用零軸。選項不跨刷新保存。
+- **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel.refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先讀最新狀態，保留意見。
+- **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；範例 409 不重送。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
+
+逐檔追讀見 [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md)，操作見 [DEMO.md](DEMO.md)，驗證、限制及待辦統一見 [PROGRESS.md](../PROGRESS.md)。

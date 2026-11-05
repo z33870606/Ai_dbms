@@ -27,6 +27,13 @@ public sealed class RecordManagement(
 
     private readonly IUnitOfWork transaction = unitOfWork ?? ImmediateUnitOfWork.Instance;
 
+    private Task<T> WriteInWorkspaceAsync<T>(Func<CancellationToken, Task<T>> write, CancellationToken cancellationToken) =>
+        transaction.ExecuteAsync(async token =>
+        {
+            await records.LockWorkspaceWritesAsync(tenantContext.TenantId, token);
+            return await write(token);
+        }, cancellationToken);
+
     public async Task EnsureAcceptableAsync(
         Guid tableId,
         JsonElement data,
@@ -40,9 +47,12 @@ public sealed class RecordManagement(
         CreateRecordRequest request,
         CancellationToken cancellationToken = default)
     {
-        var table = await LoadValidTableAsync(tableId, request.Data, cancellationToken);
-        var record = await transaction.ExecuteAsync(
-            token => WriteNewAsync(table, request.Data, token),
+        var (table, record) = await WriteInWorkspaceAsync(
+            async token =>
+            {
+                var current = await LoadValidTableAsync(tableId, request.Data, token);
+                return (current, await WriteNewAsync(current, request.Data, token));
+            },
             cancellationToken);
         return await ToViewAsync(table, record, cancellationToken);
     }
@@ -158,18 +168,25 @@ public sealed class RecordManagement(
                 Items: []);
         }
 
-        var written = await transaction.ExecuteAsync(
+        var written = await WriteInWorkspaceAsync(
             async token =>
             {
+                var current = await RequireTableAsync(tableId, token);
+                if (current.Version != table.Version)
+                    throw new ConflictException("table_version_conflict", "Table settings changed after batch validation.");
+
                 var results = new List<Record>(operations.Count);
                 for (var index = 0; index < operations.Count; index++)
                 {
                     var operation = operations[index];
                     try
                     {
+                        if (operation.RecordId is null)
+                            await EnsureLinkTargetsAsync(current, operation.Data, null, token);
+
                         results.Add(operation.RecordId is Guid recordId
-                            ? await WriteUpdateAsync(table, recordId, operation.ExpectedVersion!.Value, operation.Data, token)
-                            : await WriteNewAsync(table, operation.Data, token));
+                            ? await WriteUpdateAsync(current, recordId, operation.ExpectedVersion!.Value, operation.Data, token)
+                            : await WriteNewAsync(current, operation.Data, token));
                     }
                     catch (RecordValidationException error)
                     {
@@ -236,6 +253,14 @@ public sealed class RecordManagement(
     private static ValidationError RowError(string code, string message) =>
         new(null, string.Empty, string.Empty, code, message);
 
+    private async Task EnsureLinkTargetsAsync(Table table, JsonElement data, JsonElement? existing, CancellationToken token)
+    {
+        var errors = await LinkTargetValidator.FindMissingTargetsAsync(
+            records, tenantContext.TenantId, table.Fields, data, existing, token);
+        if (errors.Count > 0)
+            throw new RecordValidationException(errors);
+    }
+
     private async Task<Record> WriteNewAsync(
         Table table,
         JsonElement submitted,
@@ -293,6 +318,7 @@ public sealed class RecordManagement(
 
         var before = record.Data.Clone();
         var candidate = Merge(record.Data, patch);
+        await EnsureLinkTargetsAsync(table, candidate, before, cancellationToken);
         if (automations is not null) candidate = await automations.ApplyAsync(table, recordId, before, candidate, cancellationToken);
         var computed = await FormulaApplier.ApplyAsync(
             tables,
@@ -613,12 +639,11 @@ public sealed class RecordManagement(
                 "The record was modified by another request.");
         }
 
-        await EnsureNotReferencedAsync(tableId, recordId, cancellationToken);
-
-        var table = await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken);
-        await transaction.ExecuteAsync(
+        await WriteInWorkspaceAsync(
             async token =>
             {
+                await EnsureNotReferencedAsync(tableId, recordId, token);
+                var table = await tables.GetAsync(tenantContext.TenantId, tableId, token);
                 var before = record.Data.Clone();
                 record.Delete(clock.UtcNow);
                 await records.UpdateAsync(record, token);
@@ -804,8 +829,15 @@ public sealed class RecordManagement(
             throw new RecordValidationException([.. result.Errors, .. linkErrors]);
         }
 
-        var updated = await transaction.ExecuteAsync(
-            token => WriteUpdateAsync(table, recordId, request.ExpectedVersion, request.Data, token),
+        var updated = await WriteInWorkspaceAsync(
+            async token =>
+            {
+                var current = await RequireTableAsync(tableId, token);
+                if (current.Version != table.Version)
+                    throw new ConflictException("table_version_conflict", "Table settings changed after record validation.");
+
+                return await WriteUpdateAsync(current, recordId, request.ExpectedVersion, request.Data, token);
+            },
             cancellationToken);
         return await ToViewAsync(table, updated, cancellationToken);
     }

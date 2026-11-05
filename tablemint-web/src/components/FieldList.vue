@@ -139,11 +139,9 @@ function onDragEnd() {
           </div>
           <div class="field-actions">
             <button class="btn btn-outline-secondary btn-sm" type="button" @click="$emit('rename', field)">
-              改名稱
+              欄位設定
             </button>
-            <button class="btn btn-outline-danger btn-sm" type="button" @click="$emit('remove', field)">
-              刪除
-            </button>
+
           </div>
         </div>
       </div>

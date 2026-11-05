@@ -1,4 +1,5 @@
 using System.Globalization;
+using TableMint.Application.Abstractions;
 using System.Text.Json;
 using TableMint.Application.Errors;
 using TableMint.Application.Records;
@@ -19,9 +20,14 @@ public sealed record ImportTableRequest(
     IReadOnlyList<ImportFieldRequest>? Fields,
     IReadOnlyList<IReadOnlyList<string?>>? Rows);
 
-public sealed class TableImport(TableManagement tables, RecordManagement records)
+public sealed class TableImport(TableManagement tables, RecordManagement records, IUnitOfWork? unitOfWork = null)
 {
-    public async Task<TableView> ImportAsync(
+    public Task<TableView> ImportAsync(
+        ImportTableRequest request,
+        CancellationToken cancellationToken = default) =>
+        (unitOfWork ?? ImmediateUnitOfWork.Instance).ExecuteAsync(token => ImportCoreAsync(request, token), cancellationToken);
+
+    private async Task<TableView> ImportCoreAsync(
         ImportTableRequest request,
         CancellationToken cancellationToken = default)
     {

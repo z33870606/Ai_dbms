@@ -1,7 +1,7 @@
 <script setup>
 import { onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
-import { displayFieldOf, getTable, recordLabel } from '../store';
+import { displayFieldOf, getTable, recordLabel, store } from '../store';
 
 const props = defineProps({
   modelValue: { type: String, default: '' },
@@ -79,6 +79,7 @@ watch(query, () => {
   timer = window.setTimeout(loadChoices, 250);
 });
 onMounted(loadChoices);
+watch(() => store.linkedRevision, loadChoices);
 </script>
 
 <template>

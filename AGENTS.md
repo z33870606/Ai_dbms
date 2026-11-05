@@ -1,10 +1,10 @@
 # TableMint 開發規則
 
-適用於整個專案。產品方向見 [PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)，介面規則見 [UX_GUIDELINES.md](UX_GUIDELINES.md)。
+適用於整個專案。產品方向見 [PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md)，介面規則見 [UX_GUIDELINES.md](docs/UX_GUIDELINES.md)。
 
 ## 每次接手
 
-- 先讀本文件、[PROGRESS.md](PROGRESS.md)、[TODO_NEXT.md](TODO_NEXT.md)、產品與 UX 規範；按任務讀 [README.md](README.md)、[ARCHITECTURE.md](ARCHITECTURE.md) 與實際程式。
+- 先讀本文件、[PROGRESS.md](PROGRESS.md)、產品與 UX 規範；按任務讀 [README.md](README.md)、[ARCHITECTURE.md](docs/ARCHITECTURE.md) 與實際程式。
 - 檢查 git status、所在分支與相關 diff。文件和先前測試是線索，不能取代目前工作樹驗證。
 - 保留未提交變更，不重做已有功能，不擅自還原、刪檔或重置資料庫。資料結構變更使用 EF Core migration。
 
@@ -22,6 +22,12 @@
 - 依變更跑相關測試與建置；交易、狀態轉換、聚合、自動化與並行行為要有實際規則測試。測試環境使用專用資料庫，禁止破壞性重置。
 - UI 改動須實際瀏覽器操作，確認入口好找、步驟合理、鍵盤操作、成功／失敗／無權限／409、刷新保存與舊流程回歸。不能執行就記錄原因，不標通過。
 - 指令與環境見 README；只改文件時檢查連結、內容一致性與 diff，不必重跑全部功能測試。
-- 每批更新 PROGRESS：完成、驗證方式與結果、問題、下一步；未完成工作及原因放 TODO_NEXT。技術變動更新 ARCHITECTURE，操作變動更新 DEMO，主要路徑變動更新 CODE_WALKTHROUGH。
+- 每批更新 PROGRESS：完成、驗證方式與結果、問題、下一步；未完成工作、原因及優先順序統一放 PROGRESS，不另建待辦檔。技術變動更新 ARCHITECTURE，操作變動更新 DEMO，主要路徑變動更新 CODE_WALKTHROUGH。
 - 清楚區分已實作、已驗證及規劃中；不使用假成功提示或只有按鈕的空殼。
 - Commit／Push 依當次或持續有效的明確授權執行；不可把一次授權視為永久授權。檢查相依檔案，排除敏感設定、截圖與產物，禁止未授權強制推送、刪除分支或部署。
+
+## 文件分工與版本控制
+
+- 根目錄保留 README（啟動與索引）、AGENTS（開發規則）、PROGRESS（目前狀態、驗證摘要與待辦）。詳細規範、架構、操作及導讀放 docs；歷史證據放 docs/archive，不作現行規則來源。
+- 更新現有主題章節，避免每批在架構、操作及導讀文末重複追加相同內容。PROGRESS 只保留當前摘要，過往驗證移入歷史。
+- 正式文件與去識別化驗證紀錄應納入 Git；私人筆記放 local-notes。帳密、真實客戶資料、截圖與建置產物不提交。Git 追蹤不等於已推送，Commit／Push 仍需明確授權。

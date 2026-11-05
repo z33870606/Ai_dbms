@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { displayFieldTypes } from '../fieldBatch';
 import { displayFieldOf, fieldTypeNames } from '../store';
 import FormulaEditor from './FormulaEditor.vue';
@@ -9,10 +9,21 @@ const props = defineProps({
   field: { type: Object, required: true },
   busy: { type: Boolean, default: false },
 });
-defineEmits(['rename', 'set-display', 'move', 'remove', 'change-formula', 'close']);
+const emit = defineEmits(['rename', 'set-display', 'move', 'remove', 'change-formula', 'close']);
 const label = ref(props.field.label);
 const expression = ref(props.field.expression || '');
 const formulaValid = ref(false);
+const baseline = JSON.stringify({ label:label.value, expression:expression.value });
+const hasDraft = () => baseline !== JSON.stringify({ label:label.value, expression:expression.value });
+const pending = ref(null), warning = ref(null);
+async function request(action, value) {
+  const losesDraft = action === 'rename' ? expression.value !== (props.field.expression || '') :
+    action === 'change-formula' ? label.value !== props.field.label : hasDraft();
+  if (losesDraft) { pending.value = { action, value }; await nextTick(); warning.value?.querySelector('button')?.focus(); }
+  else emit(action, value);
+}
+function confirmAction() { const action = pending.value; pending.value = null; emit(action.action, action.value); }
+defineExpose({ hasDraft });
 const ordered = computed(() => [...props.table.fields].sort((a, b) => a.position - b.position));
 const index = computed(() => ordered.value.findIndex(item => item.id === props.field.id));
 const isDisplay = computed(() => displayFieldOf(props.table)?.id === props.field.id);
@@ -21,14 +32,19 @@ const typeName = computed(() => (fieldTypeNames[props.field.type] || props.field
 </script>
 
 <template>
-  <div class="field-settings">
+  <div class="field-settings"><fieldset :disabled="busy">
+    <section v-if="pending" ref="warning" class="alert alert-warning" role="alert">
+      <p>此操作不會保存其他未儲存的名稱或公式修改。</p>
+      <button type="button" class="btn btn-outline-secondary me-2" @click="pending = null">繼續編輯</button>
+      <button type="button" class="btn btn-danger" @click="confirmAction">放棄其他草稿並繼續</button>
+    </section>
     <p class="small text-secondary">類型：{{ typeName }}（建立後不能更換類型）</p>
-    <form class="d-flex gap-2" @submit.prevent="label.trim() && $emit('rename', label.trim())">
+    <form class="d-flex gap-2" @submit.prevent="label.trim() && request('rename', label.trim())">
       <input v-model="label" class="form-control" required maxlength="200" aria-label="欄位名稱">
       <button class="btn btn-mint" type="submit" :disabled="busy || !label.trim() || label.trim() === field.label">改名稱</button>
     </form>
 
-    <form v-if="field.type === 'formula' && field.expression" class="mt-3" @submit.prevent="formulaValid && expression !== field.expression && $emit('change-formula', expression)">
+    <form v-if="field.type === 'formula' && field.expression" class="mt-3" @submit.prevent="formulaValid && expression !== field.expression && request('change-formula', expression)">
       <span class="small fw-semibold">修改公式</span>
       <FormulaEditor v-model="expression" :table="table" :field-id="field.id" @validity="formulaValid = $event" />
       <div class="d-flex justify-content-between align-items-center mt-2">
@@ -45,11 +61,9 @@ const typeName = computed(() => (fieldTypeNames[props.field.type] || props.field
         class="btn btn-outline-secondary btn-sm"
         type="button"
         :disabled="busy || isDisplay"
-        @click="$emit('set-display')">{{ isDisplay ? '目前用來代表一筆資料' : '用這欄代表一筆資料' }}</button>
-      <button class="btn btn-outline-danger btn-sm ms-auto" type="button" :disabled="busy" @click="$emit('remove')">刪除欄位</button>
+        @click="request('set-display')">{{ isDisplay ? '目前用來代表一筆資料' : '用這欄代表一筆資料' }}</button>
+      <button class="btn btn-outline-danger btn-sm ms-auto" type="button" :disabled="busy" @click="request('remove')">刪除欄位</button>
     </div>
-    <p v-if="canBeDisplay" class="small text-secondary mt-2 mb-0">
-      「代表一筆資料」的欄位，會出現在其他表連到「{{ table.name }}」時的選單與名稱上。
-    </p>
-  </div>
+    <details v-if="canBeDisplay" class="context-help mt-2"><summary>顯示名稱說明</summary><p>其他資料表連到「{{ table.name }}」時，會用此欄顯示名稱。</p></details>
+  </fieldset></div>
 </template>

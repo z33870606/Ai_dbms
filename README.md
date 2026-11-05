@@ -4,17 +4,20 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 
 技術：ASP.NET Core（.NET 10）、EF Core + Npgsql、PostgreSQL、Vue 3 + Vite + Bootstrap、Authgear（登入）。
 
-## 文件
+## 文件怎麼看
 
-長期開發入口：[AGENTS.md](AGENTS.md)（開發規則）、[UX_GUIDELINES.md](UX_GUIDELINES.md)（介面與分批整合）、[PRODUCT_REQUIREMENTS.md](PRODUCT_REQUIREMENTS.md)（產品與廠商驗收）。新對話再核對 PROGRESS、TODO_NEXT 與實際工作樹。
+- 日常開發先看 [PROGRESS.md](PROGRESS.md)：目前完成狀態、驗證摘要、限制與下一步；開發規則見 [AGENTS.md](AGENTS.md)。
+- 操作與展示：[DEMO.md](docs/DEMO.md)。理解程式：[CODE_WALKTHROUGH.md](docs/CODE_WALKTHROUGH.md)；技術規則與 API：[ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+- 產品驗收：[PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md)；介面規範：[UX_GUIDELINES.md](docs/UX_GUIDELINES.md)。
+- 歷史依據：[開發與驗證紀錄](docs/archive/DEVELOPMENT_HISTORY.md)、[原 UI/UX 設計提案](docs/archive/UI_UX_DESIGN_PROPOSAL.md)。封存內容不代表最新狀態。
 
-| 文件 | 內容 |
-|---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 資料怎麼存（jsonb）、關聯、計算順序、權限、版本與交易、API、名詞解釋 |
-| [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md) | 一天讀懂程式的路線，含教授可能提問與回答 |
-| [DEMO.md](DEMO.md) | 可重現的展示資料與操作順序 |
-| [PROGRESS.md](PROGRESS.md) | 本週工作包狀態、驗證紀錄、已知問題、下一步 |
-| [TODO_NEXT.md](TODO_NEXT.md) | 未完成項目、優先順序、AI 功能提案、要問教授的問題 |
+正式文件（包含 AGENTS、進度、docs 與封存紀錄）應跟程式一起納入 GitHub。私人草稿放 `local-notes/`；帳密、真實客戶資料、臨時截圖與測試／建置產物不提交。不要用 `*.md` 或整個 `docs/` 的忽略規則排除專案知識。
+
+## 目前介面
+
+原定七批 UI/UX 整合已完成。資料表內以「資料、設計、分析、流程」切換工作模式；單筆詳情與欄位設定使用側邊面板。首頁「建立與範本」或側欄資料表旁的＋，統一進入空白建表、Excel 匯入、訂單範例與常用欄位。
+
+操作步驟見 [DEMO.md](docs/DEMO.md)，驗證摘要、限制與下一步見 [PROGRESS.md](PROGRESS.md)。多 Excel／CSV 匯入、關聯建議與批次匯出已實作；驗證與限制見 PROGRESS。完整應用範本及 AI 仍屬規劃。
 
 ## 目前能做什麼
 
@@ -27,9 +30,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
 - **Excel 匯入建表**、常用欄位範本、範例資料。
 
-已實作並驗證 D1–E2：表單排版、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式、單關卡簽核、有限同筆自動化。子表格與明細表單的衝突輸入遺失已修正。限制與後續項目見 [TODO_NEXT.md](TODO_NEXT.md)。
-
-已實作並驗證 D1：表單排版（拖拉排序、單／雙欄寬度、區塊標題、預覽、資料庫保存及衝突保留草稿）。最新結果見 [PROGRESS.md](PROGRESS.md)。
+已實作並驗證 D1–E2：表單排版、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式、單關卡簽核、有限同筆自動化。子表格與明細表單的衝突輸入遺失已修正。限制與後續項目見 [PROGRESS.md](PROGRESS.md)。
 
 ## 啟動
 
@@ -66,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run-local.ps1
 |---|---|
 | `ConnectionStrings:DefaultConnection` | PostgreSQL 連線字串 |
 | `Authgear:Enabled` | `false` 時關閉登入（本機展示） |
-| `Authgear:*` | Authgear endpoint 與 client，啟用登入時使用；Redirect URI 需包含 `http://localhost:8080/` |
+| `Authgear:*` | Authgear endpoint 與 client。實際網址須同時符合 Redirect URI 和瀏覽器允許來源，例如 Redirect URI 為 `http://localhost:8080/`，來源為 `http://localhost:8080`。換連接埠須重新核對兩項。 |
 | `Database:ApplyMigrationsOnStartup` | 啟動時套用 migration |
 | `SeedData:Enabled` | 關閉登入時，啟動建立範例資料表 |
 
@@ -95,6 +96,18 @@ node e2e/approval.e2e.mjs http://localhost:5080
 node e2e/automation.e2e.mjs http://localhost:5080
 node e2e/subtable-conflict.e2e.mjs http://localhost:5080
 ```
+
+需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：
+
+```powershell
+$env:ASPNETCORE_ENVIRONMENT="Development"; $env:ASPNETCORE_URLS="http://localhost:5091"
+$env:Authentication__BypassAuth="true"; $env:TableMint__DefaultTenantId="11111111-1111-1111-1111-111111111111"
+$env:ConnectionStrings__DefaultConnection="Host=localhost;Port=5433;Database=tablemint_test;Username=tablemint"
+dotnet TableMint.WebApi/bin/Release/net10.0/TableMint.WebApi.dll   # 先 npm run build 與 dotnet build -c Release
+node e2e/transfer-retry.e2e.mjs http://localhost:5091
+```
+
+本機環境備註：專案用的 Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。電腦異常關機後，5433 叢集會留下過期的 `postmaster.pid`。只要確認該 PID 已不存在，用 `pg_ctl -D %LOCALAPPDATA%\TableMintTools\pgdata -o "-p 5433" start` 就能正常啟動並自動復原，不要手動刪鎖或重建資料。5432 是另外安裝的系統 PostgreSQL 服務，與本專案無關。
 
 獨立 Compose 驗收可把上述網址改為 `http://localhost:18080`。測試會建立與修改驗收資料，請使用測試工作區。viewer 驗收另見 `e2e/viewer.e2e.mjs` 的本機 Development 認證與 Vite 環境設定；它不涵蓋外部 Authgear 登入。各次結果及限制見 [PROGRESS.md](PROGRESS.md)。
 

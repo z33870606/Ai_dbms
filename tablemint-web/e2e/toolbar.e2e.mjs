@@ -1,0 +1,140 @@
+// First UI slice: real view persistence/conflicts, recoverable failures and panel keyboard behavior.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdirSync } from 'node:fs';
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE || 'playwright-core');
+const base = process.argv[2] || 'http://localhost:5080';
+const browser = await chromium.launch({ channel: process.env.E2E_BROWSER || 'msedge', headless: true });
+const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+const shots = process.env.E2E_SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+async function api(path, method = 'GET', data) {
+  const response = await page.request.fetch(base + path, { method, data });
+  assert.ok(response.ok(), await response.text());
+  return response.json();
+}
+const settings = () => page.getByRole('dialog', { name: '檢視設定' });
+const open = () => page.getByRole('button', { name: /^檢視設定/ }).click();
+const close = () => page.getByRole('button', { name: '關閉檢視設定' }).click();
+try {
+  const table = process.env.E2E_TABLE_ID ? await api(`/api/tables/${process.env.E2E_TABLE_ID}`) : await api('/api/tables', 'POST', {
+    name: `工具列驗收${Date.now()}`, fields: [{ fieldKey: 'title', label: '名稱', type: 'text' }, { fieldKey: 'value', label: '數值', type: 'number', numberMode: 'integer' }],
+  });
+  if (!process.env.E2E_TABLE_ID) await api(`/api/tables/${table.id}/records`, 'POST', { data: { title: '範例', value: 10 } });
+  await page.goto(base + '/#table-' + table.id);
+  await page.locator('.grid-table').waitFor();
+  assert.equal(await page.locator('.table-toolbar').count(), 1);
+  if (shots) await page.screenshot({ path: shots + '/batch1-after.png', fullPage: true });
+  await open();
+  await settings().dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+  assert.equal(await settings().count(), 1);
+  await page.keyboard.press('Tab');
+  assert.equal(await page.getByRole('button', { name: '關閉檢視設定' }).evaluate(e => e === document.activeElement), true);
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await settings().evaluate(e => e.contains(document.activeElement)), true);
+  await page.getByLabel('檢視名稱').fill('草稿保留');
+  await page.keyboard.press('Escape');
+  assert.equal(await settings().count(), 0);
+  assert.equal(await page.getByRole('button', { name: /^檢視設定/ }).evaluate(e => e === document.activeElement), true);
+  await open(); assert.equal(await page.getByLabel('檢視名稱').inputValue(), '草稿保留');
+  await close();
+  await page.getByRole('button', { name: '設計', exact: true }).click();
+  await page.getByRole('button', { name: '資料', exact: true }).click();
+  await page.locator('.grid-table').waitFor();
+  await open();
+  assert.equal(await page.getByLabel('檢視名稱').inputValue(), '草稿保留');
+  console.log('PASS focus trap, Escape/focus return, close/reopen draft, mode navigation preserves draft');
+
+  await page.getByRole('button', { name: '新增排序', exact: true }).click();
+  await page.getByLabel('排序欄位').selectOption(table.fields[1].id);
+  await page.getByLabel('排序方向').selectOption('desc');
+  await page.getByRole('button', { name: '儲存共用檢視', exact: true }).click();
+  await settings().getByText('共用檢視已儲存', { exact: true }).waitFor();
+  const viewId = await page.getByLabel('共用檢視', { exact: true }).inputValue();
+  const saved = (await api(`/api/tables/${table.id}/views`)).find(v => v.id === viewId);
+  await api(`/api/tables/${table.id}/views/${viewId}`, 'PUT', { name: '另一人修改', expectedVersion: saved.version, definition: saved.definition });
+  await page.getByLabel('檢視名稱').fill('我的衝突草稿');
+  await page.getByRole('button', { name: '儲存共用檢視', exact: true }).click();
+  await settings().getByRole('alert').filter({ hasText: '檢視已被其他人修改' }).waitFor();
+  assert.equal(await page.getByLabel('檢視名稱').inputValue(), '我的衝突草稿');
+  assert.equal(await page.getByRole('button', { name: '儲存共用檢視', exact: true }).isDisabled(), true);
+  await page.getByRole('button', { name: '另存新檢視', exact: true }).click();
+  await settings().getByText('共用檢視已儲存', { exact: true }).waitFor();
+  const copyId = await page.getByLabel('共用檢視', { exact: true }).inputValue();
+  assert.notEqual(copyId, viewId);
+  await page.getByLabel('檢視名稱').fill('不要丟掉'); await close();
+  await page.getByLabel('共用檢視', { exact: true }).selectOption('');
+  await page.getByRole('button', { name: '保留草稿', exact: true }).click();
+  assert.equal(await page.getByLabel('共用檢視', { exact: true }).inputValue(), copyId);
+  await page.getByLabel('共用檢視', { exact: true }).selectOption('');
+  await page.getByRole('button', { name: '放棄草稿並切換', exact: true }).click();
+  await page.getByLabel('共用檢視', { exact: true }).selectOption(copyId);
+  await open();
+  assert.equal(await page.getByLabel('檢視名稱').inputValue(), '我的衝突草稿');
+  console.log('PASS real 409 keeps draft, save-as preserves both versions, view switching confirms discard');
+
+  await page.getByLabel('檢視名稱').fill('需要放棄的草稿');
+  await page.getByRole('button', { name: '放棄草稿並載入最新版本', exact: true }).click();
+  await page.getByRole('button', { name: '確認放棄草稿', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="檢視名稱"]').value === '我的衝突草稿');
+  await close(); await page.reload();
+  await page.getByLabel('共用檢視', { exact: true }).selectOption(copyId); await open();
+  assert.equal(await page.getByLabel('排序方向').inputValue(), 'desc');
+  console.log('PASS explicit reload discards draft; saved settings restore after refresh');
+
+  const endpoint = `**/api/tables/${table.id}/views/${copyId}`;
+  await page.route(endpoint, route => route.fulfill({ status: 403, json: { title: '無權限', detail: '沒有修改檢視權限' } }));
+  await page.getByLabel('檢視名稱').fill('403仍保留');
+  await page.getByRole('button', { name: '儲存共用檢視', exact: true }).click();
+  await settings().getByRole('alert').waitFor();
+  assert.equal(await page.getByLabel('檢視名稱').inputValue(), '403仍保留');
+  await page.unroute(endpoint);
+  await page.route(`**/api/tables/${table.id}/views`, route => route.abort());
+  await page.getByRole('button', { name: '重新載入檢視清單', exact: true }).click();
+  await settings().getByRole('alert').waitFor();
+  assert.equal(await page.getByLabel('檢視名稱').inputValue(), '403仍保留');
+  await page.unroute(`**/api/tables/${table.id}/views`);
+  await page.getByRole('button', { name: '重新載入檢視清單', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('.side-panel [role="alert"]'));
+  await page.getByRole('button', { name: '儲存共用檢視', exact: true }).click();
+  await settings().getByText('共用檢視已儲存', { exact: true }).waitFor();
+  console.log('PASS injected 403/network failure retain draft; retry recovers (not a substitute for membership tests)');
+
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    if (shots) await page.screenshot({ path: `${shots}/batch1-settings-${width}.png` });
+  }
+  await page.getByRole('button', { name: '刪除檢視', exact: true }).click();
+  await page.getByRole('button', { name: '確認刪除檢視', exact: true }).click();
+  await settings().getByText('共用檢視已刪除，資料保留', { exact: true }).waitFor();
+  assert.equal((await api(`/api/tables/${table.id}/views`)).some(v => v.id === copyId), false);
+  await close();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  console.log('PASS narrow viewport, deletion confirmation, persisted deletion');
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await open();
+  await page.locator('.personal-columns summary').click();
+  await page.locator('.personal-columns').getByLabel('數值', { exact: true }).uncheck();
+  await close(); await page.reload();
+  await page.locator('.grid-table').waitFor();
+  assert.deepEqual(await page.locator('.grid-th-label').allTextContents(), ['名稱']);
+  await open(); await page.locator('.personal-columns summary').click();
+  await page.locator('.personal-columns').getByLabel('數值', { exact: true }).check();
+  await page.getByRole('button', { name: '新增篩選條件', exact: true }).click();
+  await page.getByLabel('篩選值').fill('不會出現的值');
+  await page.getByRole('button', { name: '套用條件', exact: true }).click();
+  await page.getByText('共 0 筆', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '重設為預設列表', exact: true }).click();
+  await page.getByRole('button', { name: '確認放棄草稿', exact: true }).click();
+  await close();
+  await page.waitForFunction(() => document.querySelectorAll('.grid-table tbody tr').length > 1);
+  const recordEndpoint = `**/api/tables/${table.id}/records?*`;
+  await page.route(recordEndpoint, route => route.abort());
+  await page.getByRole('searchbox').fill('項目');
+  await page.getByRole('button', { name: '重試載入資料', exact: true }).waitFor();
+  await page.unroute(recordEndpoint);
+  await page.getByRole('button', { name: '重試載入資料', exact: true }).click();
+  await page.locator('.grid-table').waitFor();
+  console.log('PASS personal columns persist, no-match/reset returns data, failed record load can retry; IME Escape does not close panel');
+} finally { await browser.close(); }

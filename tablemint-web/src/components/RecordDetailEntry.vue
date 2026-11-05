@@ -1,0 +1,102 @@
+<script setup>
+import { onMounted, ref } from 'vue';
+import { api } from '../api';
+import { canEditRecords, getTable } from '../store';
+import RecordForm from './RecordForm.vue';
+
+const props = defineProps({ target: { type: Object, required: true } });
+const emit = defineEmits(['close', 'open-source', 'changed']);
+const table = ref(null), record = ref(null), form = ref(null);
+const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
+const conflict = ref(false), failures = ref([]);
+let pendingData = null;
+const path = () => `/api/tables/${props.target.tableId}/records`;
+async function load() {
+  loading.value = true; error.value = '';
+  try {
+    const [schema, row] = await Promise.all([getTable(props.target.tableId), props.target.recordId ? api(`${path()}/${props.target.recordId}`) : null]);
+    table.value = schema; record.value = row;
+  } catch (caught) { error.value = caught.message; }
+  finally { loading.value = false; }
+}
+async function saveChildren(drafts) {
+  const failed = [];
+  for (const draft of drafts) {
+    try {
+      await api(`/api/tables/${draft.tableId}/records`, { method: 'POST', body: { data: { ...draft.data, [draft.linkFieldKey]: record.value.id } } });
+    } catch (caught) { failed.push({ ...draft, error: caught.message }); }
+  }
+  failures.value = failed;
+}
+async function refreshSaved() {
+  // The write has already succeeded. A read failure must never cause another POST.
+  try {
+    record.value = await api(`${path()}/${record.value.id}`);
+    form.value?.acceptSaved(record.value);
+  } catch (caught) { error.value = `資料已儲存，但更新畫面失敗：${caught.message}。請關閉後重新開啟確認。`; }
+  emit('changed');
+}
+async function save(payload, reapply = false) {
+  if (busy.value || !canEditRecords()) return;
+  busy.value = true; error.value = ''; notice.value = '';
+  try {
+    const data = payload.data;
+    let version = record.value?.version;
+    if (reapply) version = (await api(`${path()}/${record.value.id}`)).version;
+    const saved = record.value
+      ? await api(`${path()}/${record.value.id}`, { method: 'PATCH', body: { data, expectedVersion: version } })
+      : await api(path(), { method: 'POST', body: { data } });
+    record.value = saved;
+    form.value?.acceptSaved(saved);
+    conflict.value = false; pendingData = null;
+    const retained = failures.value;
+    await saveChildren(payload.childDrafts || []);
+    failures.value = [...retained, ...failures.value];
+    await refreshSaved();
+    notice.value = failures.value.length ? '主筆已儲存；以下明細尚未儲存，內容已保留。' : '資料已儲存';
+  } catch (caught) {
+    error.value = caught.message;
+    conflict.value = caught.body?.code === 'record_version_conflict';
+    pendingData = conflict.value ? payload : null;
+  } finally { busy.value = false; }
+}
+async function retryChildren() {
+  if (busy.value) return;
+  busy.value = true; error.value = '';
+  try {
+    await saveChildren(failures.value);
+    // Preserve any parent edits made since the previous save.
+    try { form.value?.syncRecord(await api(`${path()}/${record.value.id}`)); }
+    catch (caught) { error.value = `明細已處理，但更新主筆畫面失敗：${caught.message}`; }
+    emit('changed');
+    notice.value = failures.value.length ? '仍有明細未儲存，請查看原因。' : '保留的明細已儲存';
+  } finally { busy.value = false; }
+}
+function synced(row) { record.value = row; emit('changed'); }
+defineExpose({ hasDraft: () => failures.value.length > 0 || !!form.value?.hasDraft(), isBusy: () => busy.value || !!form.value?.isBusy() });
+onMounted(load);
+</script>
+
+<template>
+  <div class="record-detail-entry" :aria-busy="loading || busy">
+    <p v-if="loading" role="status">正在讀取資料…</p>
+    <template v-else>
+      <p v-if="table" class="text-secondary">{{ table.name }} · {{ record ? '單筆詳情' : '新增資料' }}<span v-if="!canEditRecords()"> · 唯讀</span></p>
+      <div v-if="error" class="alert alert-danger" role="alert">
+        {{ error }}
+        <button v-if="!table" class="btn btn-sm btn-outline-danger" type="button" @click="load">重新讀取</button>
+        <template v-if="conflict">
+          <p class="mb-1">輸入已保留。重新套用只會覆寫本次修改的欄位；同欄位以你的輸入為準。</p>
+          <button class="btn btn-sm btn-outline-danger" type="button" :disabled="busy" @click="save(pendingData, true)">載入最新版本並重新套用修改</button>
+        </template>
+      </div>
+      <p v-if="notice" role="status" class="alert" :class="failures.length ? 'alert-warning' : 'alert-success'">{{ notice }}</p>
+      <section v-if="failures.length" class="alert alert-warning" aria-label="未儲存明細">
+        <ul><li v-for="(failure, index) in failures" :key="index">{{ Object.values(failure.data).join(' · ') }}：{{ failure.error }}</li></ul>
+        <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="retryChildren">重試未儲存明細</button>
+      </section>
+      <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy"
+        @save="save" @synced="synced" @open-source="emit('open-source', $event)" @close="emit('close')" />
+    </template>
+  </div>
+</template>

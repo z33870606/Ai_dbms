@@ -12,7 +12,7 @@ const base = process.argv[2] || 'http://localhost:5080';
 const shots = process.env.E2E_SHOTS || 'e2e-shots';
 mkdirSync(shots, { recursive: true });
 
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: process.env.E2E_BROWSER || 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 const steps = [];
 async function step(name, run) {
@@ -197,7 +197,7 @@ try {
     assert.equal(await page.locator('.grid-issue').count(), 0);
     assert.equal(await page.locator('.modal').count(), 0);
     await cell(0, col).locator('.grid-link-open').click();
-    await page.locator('.modal').waitFor();
+    await page.locator('.side-panel .record-fields').waitFor();
     await page.keyboard.press('Escape');
   });
 

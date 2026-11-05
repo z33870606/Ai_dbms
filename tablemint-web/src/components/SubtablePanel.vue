@@ -421,7 +421,12 @@ async function saveOpenEditor() {
   return !editorOpen.value;
 }
 
-defineExpose({ pendingDrafts, saveOpenEditor });
+function hasDraft() {
+  return (!live.value && drafts.value.length > 0) || !!editingKey.value || Object.keys(inlineIssues).length > 0 ||
+    (editorOpen.value && columns.value.some(field => !['lookup', 'formula'].includes(field.type) &&
+      String(values[field.fieldKey] ?? '') !== String((editing.value?.kind === 'server' ? editing.value.record : editing.value?.kind === 'draft' ? drafts.value[editing.value.index] : null)?.data?.[field.fieldKey] ?? '')));
+}
+defineExpose({ pendingDrafts, saveOpenEditor, hasDraft, isBusy: () => inlineBusy.value || editorBusy.value });
 
 watch(() => props.parentRecordId, () => {
   page.value = 1;

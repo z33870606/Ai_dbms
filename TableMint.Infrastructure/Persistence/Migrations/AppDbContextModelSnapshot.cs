@@ -23,6 +23,17 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.TransferReceiptRow", b =>
+                {
+                    b.Property<Guid>("TenantId").HasColumnType("uuid");
+                    b.Property<Guid>("OperationId").HasColumnType("uuid");
+                    b.Property<string>("Kind").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                    b.Property<string>("RequestHash").IsRequired().HasMaxLength(64).HasColumnType("character varying(64)");
+                    b.Property<Guid>("TableId").HasColumnType("uuid");
+                    b.HasKey("TenantId", "OperationId");
+                    b.ToTable("transfer_receipts");
+                });
+
             modelBuilder.Entity("TableMint.Infrastructure.Persistence.FieldPresetRow", b =>
                 {
                     b.Property<Guid>("Id")
