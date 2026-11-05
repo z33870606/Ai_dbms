@@ -29,6 +29,12 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             b.Property(r => r.Kind).HasMaxLength(20);
             b.Property(r => r.RequestHash).HasMaxLength(64);
         });
+        modelBuilder.Entity<DashboardRow>(b =>
+        {
+            b.ToTable("dashboards"); b.HasKey(d => d.Id);
+            b.Property(d => d.Name).HasMaxLength(100); b.Property(d => d.Widgets).HasColumnType("jsonb");
+            b.Property(d => d.Version).IsConcurrencyToken(); b.HasIndex(d => d.TenantId);
+        });
         modelBuilder.Entity<AutomationRuleRow>(b =>
         {
             b.ToTable("automation_rules"); b.HasKey(r => r.Id);

@@ -21,6 +21,7 @@ import ModalDialog from './components/ModalDialog.vue';
 import RecordDetailPanel from './components/RecordDetailPanel.vue';
 import RelationGraph from './components/RelationGraph.vue';
 import CreatePanel from './components/CreatePanel.vue';
+import DashboardPage from './components/DashboardPage.vue';
 import TableList from './components/TableList.vue';
 import TableWorkspace from './components/TableWorkspace.vue';
 import WelcomePanel from './components/WelcomePanel.vue';
@@ -66,6 +67,11 @@ const reorderBusy = ref(false);
 const creationPanel = ref(null);
 // 關聯圖：顯示時 selectedTable 只當作結構面板的操作對象，不切到該表的工作區。
 const showRelations = ref(false), relationFocus = ref(''), fieldMode = ref('batch');
+// 儀表板：工作區共用，與關聯圖一樣是側欄的獨立頁面（#dashboard）。
+const showDashboard = ref(false), dashboardRef = ref(null);
+function restoreHash() {
+  history.replaceState(null, '', showDashboard.value ? '#dashboard' : showRelations.value ? '#relations' : selectedTable.value ? `#table-${selectedTable.value.id}` : location.pathname);
+}
 function openCreation() { dialog.value='create';sidebarOpen.value=false; }
 function readInvite() {
   const fromUrl = new URLSearchParams(location.search).get('invite');
@@ -76,7 +82,7 @@ function readInvite() {
 const inviteToken = ref(readInvite());
 let authClient = null;
 
-const pageTitle = computed(() => showRelations.value ? '關聯圖' : selectedTable.value?.name || store.user?.workspace?.name || '工作台');
+const pageTitle = computed(() => showDashboard.value ? '儀表板' : showRelations.value ? '關聯圖' : selectedTable.value?.name || store.user?.workspace?.name || '工作台');
 const userName = computed(() => store.user?.displayName || '使用者');
 const profile = { name: '', email: '' };
 
@@ -85,13 +91,13 @@ function tableIdFromHash() {
 }
 
 async function selectTable(tableId, updateHash = true) {
-  if (selectedTable.value?.id !== tableId && !await canLeaveView()) {
-    if (selectedTable.value) history.replaceState(null, '', `#table-${selectedTable.value.id}`);
+  if ((selectedTable.value?.id !== tableId || showDashboard.value) && !await canLeaveView()) {
+    restoreHash();
     return;
   }
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
-  showRelations.value = false;
+  showRelations.value = false; showDashboard.value = false;
   if (updateHash) history.replaceState(null, '', `#table-${tableId}`);
   sidebarOpen.value = false;
 }
@@ -99,14 +105,22 @@ async function selectTable(tableId, updateHash = true) {
 async function openRelations(focusId = '') {
   const from = selectedTable.value?.id;
   if (!showRelations.value && !await canLeaveView()) {
-    if (from) history.replaceState(null, '', `#table-${from}`);
+    restoreHash();
     return;
   }
   relationFocus.value = typeof focusId === 'string' && focusId ? focusId : (showRelations.value ? '' : from || '');
   if (!showRelations.value) selectedTable.value = null;
-  showRelations.value = true;
+  showRelations.value = true; showDashboard.value = false;
   sidebarOpen.value = false;
   history.replaceState(null, '', '#relations');
+}
+
+async function openDashboard() {
+  sidebarOpen.value = false;
+  if (showDashboard.value) return;
+  if (!await canLeaveView()) { restoreHash(); return; }
+  selectedTable.value = null; showRelations.value = false; showDashboard.value = true;
+  history.replaceState(null, '', '#dashboard');
 }
 
 // 從關聯圖操作某張表的結構：先讀最新結構作為面板對象，畫面仍停在關聯圖。
@@ -131,6 +145,10 @@ async function graphFieldSettings({ tableId, fieldId }) {
 }
 
 async function canLeaveView() {
+  if (showDashboard.value) {
+    if (dashboardRef.value?.isBusy()) { showToast('儲存中，請稍候。'); return false; }
+    if (dashboardRef.value?.hasDraft() && !await confirmAction('離開儀表板？', '尚未儲存的儀表板修改會放棄，已保存的儀表板不受影響。', '放棄修改並離開')) return false;
+  }
   if (dialog.value === 'create') { creationPanel.value?.requestClose(); return false; }
   if (dialog.value === 'field' || dialog.value === 'field-settings') {
     if (schemaWorking.value || schemaEditor.value?.hasDraft?.()) { schemaPanel.value?.requestClose(); return false; }
@@ -143,17 +161,18 @@ async function canLeaveView() {
 }
 async function goHome() {
   if (!await canLeaveView()) {
-    if (selectedTable.value) history.replaceState(null, '', `#table-${selectedTable.value.id}`);
+    restoreHash();
     return;
   }
   selectedTable.value = null;
-  showRelations.value = false;
+  showRelations.value = false; showDashboard.value = false;
   history.replaceState(null, '', location.pathname);
 }
 
 async function refreshTables(selectId) {
   await loadTables();
   if (!selectId && location.hash === '#relations') { selectedTable.value = null; showRelations.value = true; return; }
+  if (!selectId && location.hash === '#dashboard') { selectedTable.value = null; showDashboard.value = true; return; }
   const target = selectId || tableIdFromHash();
   if (target && store.tables.some(table => table.id === target)) await selectTable(target, false);
   else selectedTable.value = null;
@@ -273,6 +292,7 @@ async function login() {
 async function logout() {
   if (!await canLeaveView()) return;
   workspaceRef.value?.allowViewUnload(true);
+  dashboardRef.value?.allowUnload(true);
   try {
     await authClient.logout({ redirectURI: `${location.origin}/` });
     location.assign('/');
@@ -562,6 +582,7 @@ async function openField(mode) {
 
 function onHash() {
   if (location.hash === '#relations') { if (!showRelations.value) openRelations(); return; }
+  if (location.hash === '#dashboard') { if (!showDashboard.value) openDashboard(); return; }
   const id = tableIdFromHash();
   if (id && id !== selectedTable.value?.id) selectTable(id, false).catch(error => showToast(error.message, 'error'));
   if (!id) goHome();
@@ -598,12 +619,13 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @change="switchWorkspace"
         @create="dialog = 'workspace'"
         @members="dialog = 'members'" />
+      <button class="sidebar-nav" :class="{ active: showDashboard }" type="button" :aria-current="showDashboard ? 'page' : undefined" @click="openDashboard()">儀表板</button>
       <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
       <div class="sidebar-heading">
         <span>資料表</span>
         <button v-if="canManageSchema()" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
       </div>
-      <TableList :tables="store.tables" :selected-id="showRelations ? null : selectedTable?.id" @select="selectTable" />
+      <TableList :tables="store.tables" :selected-id="showRelations || showDashboard ? null : selectedTable?.id" @select="selectTable" />
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
@@ -630,9 +652,10 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       </header>
 
       <div class="workspace-body">
-        <RelationGraph v-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
+        <DashboardPage v-if="showDashboard" ref="dashboardRef" @create-table="openCreation" />
+        <RelationGraph v-else-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
           @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" />
-        <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" @relations="openRelations()" />
+        <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" @relations="openRelations()" @dashboard="openDashboard()" />
         <TableWorkspace
           v-else
           ref="workspaceRef"

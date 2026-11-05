@@ -23,6 +23,18 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.DashboardRow", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<Guid>("TenantId").HasColumnType("uuid");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+                    b.Property<JsonElement>("Widgets").HasColumnType("jsonb");
+                    b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                    b.HasKey("Id");
+                    b.HasIndex("TenantId");
+                    b.ToTable("dashboards");
+                });
+
             modelBuilder.Entity("TableMint.Infrastructure.Persistence.TransferReceiptRow", b =>
                 {
                     b.Property<Guid>("TenantId").HasColumnType("uuid");
