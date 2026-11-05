@@ -876,6 +876,57 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Dashboards_are_shared_in_the_workspace_and_only_admins_can_change_them()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-erin");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        await FirstWorkspaceIdAsync(viewer);
+        var customer = await CreateCustomerAsync(alice, "王小明", "台北市中山路");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var widget = new { id = Guid.NewGuid(), type = "kpi", title = "客戶數", tableId = customer.TableId, metric = "count", size = "small" };
+
+        var create = await alice.PostAsJsonAsync("/api/dashboards", new { name = "總覽", widgets = new[] { widget } });
+        Assert.Equal(HttpStatusCode.OK, create.StatusCode);
+        var dashboard = await create.Content.ReadFromJsonAsync<JsonElement>();
+        var dashboardId = dashboard.GetProperty("id").GetGuid();
+        var invalid = await alice.PostAsJsonAsync("/api/dashboards", new { name = "", widgets = Array.Empty<object>() });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal("invalid_dashboard_name", await ProblemCodeAsync(invalid));
+
+        var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "viewer" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await viewer.PostAsJsonAsync("/api/invitations/accept", new { token })).StatusCode);
+        viewer.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+
+        var list = await viewer.GetFromJsonAsync<JsonElement>("/api/dashboards");
+        Assert.Equal("總覽", list[0].GetProperty("name").GetString());
+        var data = await viewer.PostAsJsonAsync("/api/dashboards/data", new { widgets = new[] { widget } });
+        Assert.Equal(HttpStatusCode.OK, data.StatusCode);
+        Assert.Equal(3, (await data.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("value").GetDecimal());
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/dashboards", new { name = "我的", widgets = Array.Empty<object>() })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PutAsJsonAsync($"/api/dashboards/{dashboardId}", new { name = "改名", widgets = Array.Empty<object>(), expectedVersion = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.DeleteAsync($"/api/dashboards/{dashboardId}?expectedVersion=1")).StatusCode);
+
+        // 其他工作區看不到，也不能拿別人的表算數字。
+        Assert.Equal(0, (await bob.GetFromJsonAsync<JsonElement>("/api/dashboards")).GetArrayLength());
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync($"/api/dashboards/{dashboardId}")).StatusCode);
+        var foreign = await (await bob.PostAsJsonAsync("/api/dashboards/data", new { widgets = new[] { widget } })).Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("table_not_found", foreign[0].GetProperty("errorCode").GetString());
+
+        var update = await alice.PutAsJsonAsync($"/api/dashboards/{dashboardId}", new { name = "總覽 2", widgets = new[] { widget }, expectedVersion = 1 });
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        var stale = await alice.PutAsJsonAsync($"/api/dashboards/{dashboardId}", new { name = "舊版", widgets = new[] { widget }, expectedVersion = 1 });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("dashboard_version_conflict", await ProblemCodeAsync(stale));
+        Assert.Equal(HttpStatusCode.NoContent, (await alice.DeleteAsync($"/api/dashboards/{dashboardId}?expectedVersion=2")).StatusCode);
+    }
+
+    [Fact]
     public async Task Viewer_can_list_orders_but_cannot_create_one()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -1958,6 +2009,10 @@ public sealed class TablesApiTests
                 services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
                 services.RemoveAll<IViewRepository>();
                 services.AddSingleton<IViewRepository, InMemoryViewRepository>();
+                services.RemoveAll<TableMint.Application.Dashboards.IDashboardRepository>();
+                services.AddSingleton<TableMint.Application.Dashboards.IDashboardRepository, InMemoryDashboardRepository>();
+                services.RemoveAll<IReportRepository>();
+                services.AddSingleton<IReportRepository, FixedReportRepository>();
                 services.RemoveAll<TableMint.Application.Imports.ITransferReceiptStore>();
                 services.AddSingleton<TableMint.Application.Imports.ITransferReceiptStore, InMemoryTransferReceiptStore>();
                 services.RemoveAll<IUnitOfWork>();

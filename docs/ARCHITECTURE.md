@@ -283,6 +283,11 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 - **關聯圖（第 3 階段第一批）**：純前端、唯讀推導，沒有新增 API 或資料結構。App.showRelations（hash `#relations`）→ RelationGraph → loadTables（`GET /api/tables` 已含欄位）→ relationGraph.buildRelations 把每個啟用中的 Link 當一條邊（來源表＝多、目標表＝一），附上同 Link 的 Lookup 與目標表上 `rollupLinkFieldId` 指向它的統計欄 → layoutRelations 依連通分組，層級＝1＋所連目標最大層級（循環截斷），同欄依目標平均位置排序，未連結的表另列。卡片是 HTML 按鈕（可 Tab／Enter），連線是 SVG 路徑（滑鼠點選輔助，鍵盤改用卡片內連結列）。圖上的寫入只是開啟既有入口：App.useSchemaTable 讀最新結構當 selectedTable（不切換畫面），再以 openField('relation'|'detail') 或 openFieldSettings 開 SchemaPanel；保存仍走 fields/batch、POST tables 與欄位 PATCH／DELETE 的既有驗證、版本與交易，成功後 loadTables 讓圖重算。按鈕依 canManageSchema 顯示，授權仍由後端 ManageSchema 決定。
 
+- **儀表板（第 6 階段第一批）**：App.showDashboard（hash `#dashboard`，側欄與首頁入口）→ DashboardPage → DashboardWidget／DashboardWidgetEditor，純邏輯在 `dashboard.js`。API 由 DashboardsController → DashboardManagement（Application/Dashboards）→ PostgresDashboardRepository：`GET/POST /api/dashboards`、`GET/PUT/DELETE /api/dashboards/{id}`（PUT 帶 expectedVersion、DELETE 用 `?expectedVersion=`）、`POST /api/dashboards/data`。讀取與計算需 ReadData，新增／修改／刪除需 ManageSchema；資料表 `dashboards`（Id、TenantId、Name、Widgets jsonb、Version，migration 20261107090000_AddDashboards）以版本條件更新，衝突回 409 `dashboard_version_conflict`。
+  - 元件 `{id,type:kpi|bar,title,tableId,filters,metric:count|sum|avg,valueFieldId,groupFieldId,size:small|medium|large}`，每個儀表板最多 24 個。保存時逐一驗證：表屬於本工作區、篩選沿用 ViewQueryRules、sum／avg 只准數字或公式欄、長條圖分組只准文字／單選／連結／日期（與報表相同）。
+  - 計算不另寫 SQL：`data` 端點對每個元件重用 IReportRepository.AggregateAsync（同一條 COUNT／SUM／GROUP BY，最多 200 組），所以跨表統計就是一頁裡多個元件各算各的表，不做跨表 join。平均＝加總÷有值筆數：後端替該元件多加一個 `notEmpty` 條件，空白不當 0；沒有資料回 null。單一元件的 400／404（表被刪、欄位停用、分組過多）只寫進該元件的 errorCode，不讓整頁失敗；前端也先用 widgetProblem 擋下指向已刪表／欄位的元件不送出。
+  - 前端：檢視模式一次送出整頁元件計算，序號排除舊回應；「重新整理」同時重讀清單與資料表結構。編輯模式只改本地草稿（useDraftGuard 處理離開與 beforeunload，App.canLeaveView 先問儀表板），元件面板即時預覽同一個 `data` 端點；按「儲存儀表板」才 POST／PUT。409 或已刪除時保留草稿，提供另存副本或確認後載入最新。上次選的儀表板只存 localStorage（依工作區），失敗不影響使用。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併）。
+
 ## 16. 程式追讀路徑
 
 建議依序閱讀：先資料模型與一般讀寫，再關聯與公式，最後交易與權限。詳情、結構面板、排版、檢視、報表、簽核與自動化的呼叫路徑見第 10–15 節。
@@ -297,7 +302,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，viewer 補真實會員角色。故障注入與真實 API 的證據範圍見 PROGRESS。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，dashboard 覆蓋儀表板，viewer 補真實會員角色（含儀表板唯讀）。故障注入與真實 API 的證據範圍見 PROGRESS。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 

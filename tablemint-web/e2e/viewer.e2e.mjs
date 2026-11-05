@@ -59,6 +59,12 @@ try{
  assert.equal(await graphDetail.getByRole('button',{name:'開啟資料表',exact:true}).count(),1);
  for(const name of ['＋ 新增連結','＋ 建立明細表'])assert.equal(await graphDetail.getByRole('button',{name,exact:true}).count(),0);
  console.log('PASS viewer sees relation graph and can open tables, but no add-link/detail actions');
+ const board=await request(admin,'/api/dashboards','POST',{name:'唯讀儀表板',widgets:[{id:crypto.randomUUID(),type:'kpi',title:'唯讀筆數',tableId:table.id,filters:[],metric:'count',size:'small'}]},workspace);
+ await page.getByRole('button',{name:'儀表板',exact:true}).first().click();
+ await page.locator('.dash-card').filter({hasText:'唯讀筆數'}).locator('.dash-kpi strong').filter({hasText:/^1$/}).waitFor();
+ for(const name of ['編輯儀表板','新增儀表板','建立第一個儀表板'])assert.equal(await page.getByRole('button',{name,exact:true}).count(),0);
+ const deniedBoard=await page.request.put(base+`/api/dashboards/${board.id}`,{data:{name:'forbidden',widgets:[],expectedVersion:board.version}});assert.equal(deniedBoard.status(),403);
+ console.log('PASS viewer reads the shared dashboard total without edit controls; dashboard write returns 403');
  const editor=`toolbar-editor-${stamp}`;
  await context.setExtraHTTPHeaders({});
  await request(editor,'/api/workspaces');
