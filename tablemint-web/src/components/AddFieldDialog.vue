@@ -9,9 +9,10 @@ const props = defineProps({
   busy: Boolean,
   table: { type: Object, required: true },
   hasRecords: { type: Boolean, default: false },
+  initialMode: { type: String, default: 'batch' },
 });
 defineEmits(['save', 'detail-created', 'close']);
-const mode = ref('batch'), editor = ref(null), pending = ref(''), warning = ref(null);
+const mode = ref(props.initialMode || 'batch'), editor = ref(null), pending = ref(''), warning = ref(null);
 async function changeMode(next) {
   if (next === mode.value || props.busy || editor.value?.isBusy?.()) return;
   if (editor.value?.hasDraft?.()) { pending.value = next; await nextTick(); warning.value?.querySelector('button')?.focus(); }
