@@ -1588,6 +1588,62 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Templates_list_previews_and_apply_once_per_operation()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+
+        var list = await client.GetFromJsonAsync<JsonElement>("/api/templates");
+        Assert.Equal(["orders", "repairs", "events"], list.EnumerateArray().Select(t => t.GetProperty("key").GetString()));
+        var repairs = list.EnumerateArray().Single(t => t.GetProperty("key").GetString() == "repairs");
+        Assert.Equal("維修工單", repairs.GetProperty("mainTable").GetString());
+        Assert.Contains(repairs.GetProperty("relations").EnumerateArray(), r => r.GetProperty("from").GetString() == "維修項目" && r.GetProperty("to").GetString() == "維修工單");
+
+        var key = Guid.NewGuid();
+        var first = await client.PostAsJsonAsync("/api/templates/repairs/apply", new { operationId = key, includeSampleData = true });
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var main = await first.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("維修工單", main.GetProperty("name").GetString());
+        var replay = await client.PostAsJsonAsync("/api/templates/repairs/apply", new { operationId = key, includeSampleData = true });
+        Assert.Equal(main.GetProperty("id").GetGuid(), (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+        Assert.Equal(4, (await client.GetFromJsonAsync<JsonElement>("/api/tables")).GetArrayLength());
+
+        var views = await client.GetFromJsonAsync<JsonElement>($"/api/tables/{main.GetProperty("id").GetGuid()}/views");
+        Assert.Equal(2, views.GetArrayLength());
+
+        var again = await client.PostAsJsonAsync("/api/templates/repairs/apply", new { operationId = Guid.NewGuid(), includeSampleData = false });
+        Assert.Equal("維修工單 2", (await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("name").GetString());
+
+        var missing = await client.PostAsJsonAsync("/api/templates/repairs/apply", new { includeSampleData = true });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        Assert.Equal("template_operation_required", await ProblemCodeAsync(missing));
+        var unknown = await client.PostAsJsonAsync("/api/templates/nope/apply", new { operationId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task Only_admins_can_see_or_apply_templates()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var editor = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        editor.DefaultRequestHeaders.Add("X-Test-User", "editor-dan");
+        await FirstWorkspaceIdAsync(editor);
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "editor" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await editor.PostAsJsonAsync("/api/invitations/accept", new { token })).StatusCode);
+        editor.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.GetAsync("/api/templates")).StatusCode);
+        var apply = await editor.PostAsJsonAsync("/api/templates/orders/apply", new { operationId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Forbidden, apply.StatusCode);
+        alice.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        Assert.Equal(0, (await alice.GetFromJsonAsync<JsonElement>("/api/tables")).GetArrayLength());
+    }
+
+    [Fact]
     public async Task Batch_creates_rows_and_dry_run_writes_nothing()
     {
         await using var factory = new ApiFactory();
@@ -1860,6 +1916,10 @@ public sealed class TablesApiTests
                 services.AddSingleton<IRecordRepository, InMemoryRecordRepository>();
                 services.RemoveAll<IAutomationStore>();
                 services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
+                services.RemoveAll<IViewRepository>();
+                services.AddSingleton<IViewRepository, InMemoryViewRepository>();
+                services.RemoveAll<TableMint.Application.Imports.ITransferReceiptStore>();
+                services.AddSingleton<TableMint.Application.Imports.ITransferReceiptStore, InMemoryTransferReceiptStore>();
                 services.RemoveAll<IUnitOfWork>();
                 services.AddSingleton<IUnitOfWork>(ImmediateUnitOfWork.Instance);
                 services.AddSingleton<ITenantContext>(
@@ -1896,6 +1956,10 @@ public sealed class TablesApiTests
                 services.AddSingleton<IRecordRepository, InMemoryRecordRepository>();
                 services.RemoveAll<IAutomationStore>();
                 services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
+                services.RemoveAll<IViewRepository>();
+                services.AddSingleton<IViewRepository, InMemoryViewRepository>();
+                services.RemoveAll<TableMint.Application.Imports.ITransferReceiptStore>();
+                services.AddSingleton<TableMint.Application.Imports.ITransferReceiptStore, InMemoryTransferReceiptStore>();
                 services.RemoveAll<IUnitOfWork>();
                 services.AddSingleton<IUnitOfWork>(ImmediateUnitOfWork.Instance);
                 services.RemoveAll<IWorkspaceMembership>();

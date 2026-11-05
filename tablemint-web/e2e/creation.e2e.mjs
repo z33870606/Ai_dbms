@@ -24,7 +24,7 @@ try {
  await button('建立資料表').click();await page.locator('.grid-table').waitFor();assert.match(page.url(),/#table-/);await page.reload();await page.getByRole('heading',{name:`新表${stamp}`,exact:true}).waitFor();
  console.log('PASS shared entry, empty home, mode/close draft protection, injected permission retry, create and persisted hash');
 
- await open();await page.route('**/api/field-presets',r=>r.fulfill({status:503,json:{detail:'範本讀取失敗'}}));await button('範本與常用欄位').click();await page.getByRole('alert').getByText('範本讀取失敗',{exact:false}).waitFor();assert.equal(await page.getByText('還沒有常用欄位。',{exact:true}).count(),0);await page.unroute('**/api/field-presets');await button('重新載入常用欄位').click();await page.getByText('還沒有常用欄位。',{exact:true}).waitFor();await page.getByLabel('顯示名稱',{exact:true}).fill('常用電話');await button('加入常用欄位').click();await page.locator('.preset-list').getByText('常用電話',{exact:true}).waitFor();
+ await open();await page.route('**/api/field-presets',r=>r.fulfill({status:503,json:{detail:'範本讀取失敗'}}));await button('應用範本').click();await page.getByRole('alert').getByText('範本讀取失敗',{exact:false}).waitFor();assert.equal(await page.getByText('還沒有常用欄位。',{exact:true}).count(),0);await page.unroute('**/api/field-presets');await button('重新載入常用欄位').click();await page.getByText('還沒有常用欄位。',{exact:true}).waitFor();await page.getByLabel('顯示名稱',{exact:true}).fill('常用電話');await button('加入常用欄位').click();await page.locator('.preset-list').getByText('常用電話',{exact:true}).waitFor();
  await button('空白資料表').click();await page.getByText('套用常用欄位',{exact:true}).click();await button('匯入').click();assert.equal(await page.getByLabel('顯示名稱',{exact:true}).inputValue(),'常用電話');
  await button('關閉建立與範本').click();await button('放棄草稿並關閉').click();
  await open();await button('Excel／CSV 匯入').click();await page.locator('input[type=file]').setInputFiles({name:'驗收.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbook});
@@ -35,13 +35,13 @@ try {
  assert.equal(await button('建立資料表').isDisabled(),true);await button('重試確認匯入結果').click();await button('開啟資料表').click();await page.locator('.grid-table').getByText('匯入內容',{exact:true}).waitFor();await page.reload();await page.locator('.grid-table').getByText('匯入內容',{exact:true}).waitFor();
  console.log('PASS preset create/apply, real xlsx preview and import, failure preserves draft, refresh persistence');
 
- await open();await button('範本與常用欄位').click();await button('匯入訂單範例').click();await page.getByRole('heading',{name:'訂單主檔',exact:true}).waitFor();
- await open();await button('範本與常用欄位').click();await button('匯入訂單範例').click();await page.getByText('工作區已有訂單範例，未重複建立。',{exact:true}).waitFor();assert.equal((await api('/api/tables')).filter(t=>t.name==='訂單主檔').length,1);
+ await open();await button('應用範本').click();await button('建立「訂單管理」').click();await page.getByRole('heading',{name:'訂單主檔',exact:true}).waitFor();
+ await open();await button('應用範本').click();await page.getByRole('note').getByText('「訂單主檔 2」',{exact:false}).waitFor();assert.equal((await api('/api/tables')).filter(t=>t.name==='訂單主檔').length,1);
  await button('關閉建立與範本').click();await page.getByRole('link',{name:'T TableMint'}).click();
  await page.getByRole('searchbox',{name:'尋找資料表'}).fill('不存在');await page.getByText('沒有符合名稱的資料表。',{exact:true}).waitFor();await page.getByRole('searchbox',{name:'尋找資料表'}).fill('');
  await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>getComputedStyle(document.querySelector('.sidebar')).transform==='matrix(1, 0, 0, 1, -236, 0)');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));if(shots)await page.screenshot({path:`${shots}/batch7-home-mobile.png`});
- await button('建立與範本').last().click();await button('範本與常用欄位').click();if(shots)await page.screenshot({path:`${shots}/batch7-templates-mobile.png`});
+ await button('建立與範本').last().click();await button('應用範本').click();if(shots)await page.screenshot({path:`${shots}/batch7-templates-mobile.png`});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));assert.deepEqual(errors,[]);
- console.log('PASS real demo creation/409, home search, mobile home and templates, no runtime errors');
+ console.log('PASS order template creation and conflict preview, home search, mobile home and templates, no runtime errors');
 } finally {await browser.close();}

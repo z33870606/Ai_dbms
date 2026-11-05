@@ -19,7 +19,7 @@ flowchart TB
   subgraph host [TableMint.WebApi 單一程序]
     JWT[JwtBearer 或本機免登入]
     WS[WorkspaceResolutionMiddleware 角色]
-    API[Controllers: Tables Fields Records Imports Workspaces Members Presets Demo]
+    API[Controllers: Tables Fields Records Imports Workspaces Members Presets Templates Demo]
   end
 
   subgraph app [TableMint.Application]
@@ -57,6 +57,10 @@ flowchart TB
 `ImportRelations` 以現有 TableManagement／RecordManagement 讀取工作區完整資料，產生版本指紋與配對統計；套用時在 IUnitOfWork 內取得工作區鎖、重新核對指紋、建 Link 欄，再只更新連結值。失敗由外層交易完整回復。預覽及套用端點要求 ManageSchema。
 
 **冪等重試**：`POST /api/tables/import` 與 `/api/imports/relations/apply` 可帶 `operationId`。`TransferExecution` 在同一 IUnitOfWork 內先取工作區寫入鎖，再查 `transfer_receipts`（主鍵 TenantId＋OperationId，存 Kind、請求 SHA-256 與結果 TableId）。找到相同內容即回傳原資料表，不重建、不重寫連結值；內容不同回 409 `transfer_operation_changed`，結果表已刪回 409 `transfer_result_removed`。收據與建表／套用同交易寫入，收據失敗整批回復，可用同鍵重試。未帶鍵的舊呼叫行為不變。收據沒有保留期限，按工作區隔離。
+
+### 應用範本中心（第 4 階段第一批）
+
+範本以宣告式資料寫在 `TableMint.Application/Templates`：`TemplateCatalog`（訂單管理、維修工單、活動報名）列出資料表、欄位（一般／Link／Lookup／公式／子表加總或計數）、預設檢視與虛構範例資料；不另建資料庫表或 migration。`GET /api/templates` 回傳預覽（欄位白話類型、連結、檢視、範例筆數，名稱已含衝突編號），`POST /api/templates/{key}/apply {operationId, includeSampleData}` 由 `TemplateCenter` 經 `TransferExecution.ExecuteAsync`（kind=`template`）執行：同一交易內取工作區寫入鎖 → 依目前表名決定編號（任一名稱重複時整組加同一個最小可用「 N」，忽略大小寫與前後空白）→ 依序呼叫 `TableManagement.CreateAsync／AddFieldAsync`（Lookup 在連結建好後補，第一個加總欄位起的欄位延到子表建立後補，保持欄位順序）→ `SavedViewManagement.SaveAsync` → `RecordManagement.CreateAsync` 寫範例資料（連結值以範本內參照換成新 Id）。任何一步驗證失敗或收據寫入失敗整組回復；同鍵重送回傳第一次的主表，內容不同回 409。兩支 API 都需 ManageSchema。`DemoDataSeeder`（啟動種子、新工作區勾選範例、`/api/demo/orders`）改用同一引擎建立「訂單管理」，但已有同名表時維持不建立、不加編號。
 
 `WorkbookExport` 使用 PostgreSQL repeatable-read 交易，以 RecordManagement 分頁讀取一致快照，再由 ClosedXML 輸出多工作表。端點要求 ReadData，每表均經租戶篩選。上限 20 表與合計十萬筆，超限回驗證錯誤。文字不指派 FormulaA1，Link 目前輸出 ID，其他值以文字保留，Lookup 使用顯示值。
 
@@ -215,7 +219,7 @@ PATCH  /api/tables/{tableId}/records/{recordId}     { data, expectedVersion }
 DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
 ```
 
-另有 `/api/workspaces`、`/api/workspaces/{id}/members`、`/api/workspaces/{id}/invitations`、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/demo/orders`（範例資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
+另有 `/api/workspaces`、`/api/workspaces/{id}/members`、`/api/workspaces/{id}/invitations`、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
 
 ## 9. 工作台模組
 
@@ -226,7 +230,7 @@ DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
 | 結構 | `AddFieldDialog`、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldForm`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js` | 批次建欄、關聯精靈、明細精靈、欄位設定 |
 | 公式 | `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、呼叫伺服器預覽 |
 | 單筆 | `RecordDetailPanel`、`RecordDetailEntry`、`RecordForm`、`SubtablePanel`、`LinkPicker` | 完整表單、明細區、連結選擇 |
-| 建立 | `CreatePanel`、`TableForm`、`ImportForm`、`PresetsPanel` | 共用建立入口、Excel 匯入、訂單範例、常用欄位 |
+| 建立 | `CreatePanel`、`TableForm`、`ImportForm`、`TemplateCenter`、`PresetsPanel`；純邏輯 `templatePreview.js` | 共用建立入口、Excel 匯入、應用範本、常用欄位 |
 | 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
 | 關聯圖 | `RelationGraph`；純邏輯 `relationGraph.js` | 由資料表清單推出連結、分層版面、SVG 連線、選取與詳情 |
 | 成員 | `MembersPanel` | 工作區成員與權限 |
@@ -273,7 +277,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **結構設定**：表頭與欄位列表 → SchemaPanel → AddFieldDialog／FieldSettingsDialog。App.runSchemaAction 管 busy，schemaFailure 留住錯誤；reloadSchema 更新版本但保留元件草稿。RelationWizard 的來源顯示名稱 PATCH 與本表建欄分開交易，部分成功必須明示。
 - **分析**：RecordList.reportDefinition 只用已套用搜尋／篩選，reportRevision 在寫入後更新；不因分頁重算。ReportPanel 用不可變快照、150ms debounce 與序號避免舊回應覆蓋。載入／失敗清除舊統計；圖條只依 API 結果算比例，負值共用零軸。選項不跨刷新保存。
 - **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel.refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先讀最新狀態，保留意見。
-- **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；範例 409 不重送。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
+- **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／TemplateCenter＋PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；TemplateCenter 以 transferRetry 保存 {key, includeSampleData, operationId}，結果不明時鎖住範本與選項，只提供同一操作的「重試建立」或「重新檢查資料表清單」；403、400 與一般 409 直接顯示原因。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
 
 - **關聯圖（第 3 階段第一批）**：純前端、唯讀推導，沒有新增 API 或資料結構。App.showRelations（hash `#relations`）→ RelationGraph → loadTables（`GET /api/tables` 已含欄位）→ relationGraph.buildRelations 把每個啟用中的 Link 當一條邊（來源表＝多、目標表＝一），附上同 Link 的 Lookup 與目標表上 `rollupLinkFieldId` 指向它的統計欄 → layoutRelations 依連通分組，層級＝1＋所連目標最大層級（循環截斷），同欄依目標平均位置排序，未連結的表另列。卡片是 HTML 按鈕（可 Tab／Enter），連線是 SVG 路徑（滑鼠點選輔助，鍵盤改用卡片內連結列）。圖上的寫入只是開啟既有入口：App.useSchemaTable 讀最新結構當 selectedTable（不切換畫面），再以 openField('relation'|'detail') 或 openFieldSettings 開 SchemaPanel；保存仍走 fields/batch、POST tables 與欄位 PATCH／DELETE 的既有驗證、版本與交易，成功後 loadTables 讓圖重算。按鈕依 canManageSchema 顯示，授權仍由後端 ManageSchema 決定。
 
@@ -281,7 +285,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 建議依序閱讀：先資料模型與一般讀寫，再關聯與公式，最後交易與權限。詳情、結構面板、排版、檢視、報表、簽核與自動化的呼叫路徑見第 10–15 節。
 
-1. **定位與分層**：Domain 的 Table／FieldDefinition／Record；Application 的 TableManagement／RecordManagement；Infrastructure 的 PostgreSQL repository 與 EfUnitOfWork；WebApi 的 Controllers／WorkspaceResolutionMiddleware。Vue 只經 HTTP 操作，資料內容放 records.Data JSONB，使用者建表不做 DDL；DemoDataSeeder 提供一般範例。
+1. **定位與分層**：Domain 的 Table／FieldDefinition／Record；Application 的 TableManagement／RecordManagement；Infrastructure 的 PostgreSQL repository 與 EfUnitOfWork；WebApi 的 Controllers／WorkspaceResolutionMiddleware。Vue 只經 HTTP 操作，資料內容放 records.Data JSONB，使用者建表不做 DDL；DemoDataSeeder 與 TemplateCenter 以一般 API 路徑建立範本。
 2. **讀取與查詢**：RecordList → RecordsController → RecordManagement → PostgresRecordRepository → LookupReader → DataGrid。先看 GET records 的既有契約，再看共用檢視 POST records/query 的 QueryViewAsync、ViewQueryRules、ViewQuerySql；篩選、排序、COUNT 與分頁在後端，不能以目前頁面代替全量。
 3. **格線修改**：GridEditor → grid.js 的 parseCellInput／createSaveQueue → PATCH records（data 只含改動、expectedVersion）→ RecordManagement.UpdateAsync → 合併與驗證 → WriteUpdateAsync → AutomationEngine → FormulaApplier → repository → RefreshParentsAsync。資料庫以 Version 條件更新；追 422 保留輸入、409 明確重套，以及同筆依序保存。
 4. **建表與建欄**：TableForm／AddFieldDialog → TablesController／FieldsController → TableManagement → Domain → PostgresTableRepository。fieldKey.js 產生不可變鍵，label 可改；DynamicValidator 是最終型態規則，規則收緊先驗既有資料。批次 fields/batch 在單一交易，Lookup 用 lookupSourceFieldKey 綁同批 Link。
