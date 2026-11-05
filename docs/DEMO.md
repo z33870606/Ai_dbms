@@ -69,7 +69,8 @@
 2. 兩分頁同版本審核，只一個成功，另一個保留意見並要求讀最新狀態。若 POST 成功但後續 GET 失敗，先重讀，不直接重送。
 3. 「流程」建資料新增規則，將一般文字欄設固定值。回資料新增，值應採規則結果，公式依更新值重算；流程有執行紀錄。停用後下一筆保留原輸入，刷新仍停用。
 4. 改為一般欄位修改並指定觸發欄，僅實際改值觸發；可加有限 AND 條件。讓規則造成公式除以零時，應略過該規則、保留合法使用者資料並記錯；整體交易失敗則資料和紀錄一起回復。
-5. 規則切換／清空有草稿須確認。兩分頁保存衝突後載入最新並保留草稿：未改區段採最新、已改區段留本地；檢查後另按保存。啟停衝突不自動重送。
+5. **流程圖（第 7 階段第一批）**：「流程」上方依序顯示「儲存一筆資料時」的六個處理步驟（含目前啟用的新增／修改規則條數）；下方每條規則是一張「當 → 如果 → 就」卡片，編號即執行順序。兩條規則設定同一欄位時，卡片說明後者覆蓋；條件引用其他規則會改的欄位時，提示「只看使用者輸入」；規則改的欄位剛好是另一條的觸發欄時，提示不連鎖觸發。停用或刪除規則用到的欄位後，卡片出現紅色警示。存幾筆資料後按「重新載入規則與紀錄」，卡片顯示最近 100 筆紀錄中的成功／條件不符／錯誤次數與最近錯誤。從卡片按「編輯規則」直接進入下方表單，卡片標示「編輯中」；「＋ 新增規則」清空表單。最下方簽核流程說明各狀態、誰能操作與鎖定。viewer 只看圖，沒有編輯／啟停／新增按鈕。
+6. 規則切換／清空有草稿須確認。兩分頁保存衝突後載入最新並保留草稿：未改區段採最新、已改區段留本地；檢查後另按保存。啟停衝突不自動重送。
 
 ## 權限、鍵盤與失敗回歸
 
@@ -77,4 +78,4 @@
 - 面板 Tab／Shift+Tab 圈限、Esc、返回焦點、方向鍵與 Home/End 模式切換、390px 操作都要實測；中文組字 Enter 不應誤提交。
 - 讀取失敗／無資料／403／409 分別顯示；失敗可重試且保留草稿，寫入中避免重複提交與關閉。故障注入與真實 API 驗證分別記錄，不能互相替代。
 
-瀏覽器腳本位於 `tablemint-web/e2e/`：grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、creation、transfer、transfer-retry、viewer、relations、templates。實際結果以 PROGRESS 為準。AI、多關卡、跨表自動化、報表保存與效能驗證仍待辦，不列為已完成展示。
+瀏覽器腳本位於 `tablemint-web/e2e/`：grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、creation、transfer、transfer-retry、viewer、relations、templates、flow。實際結果以 PROGRESS 為準。AI、多關卡、跨表自動化、報表保存與效能驗證仍待辦，不列為已完成展示。

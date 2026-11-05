@@ -49,7 +49,7 @@ try{
  console.log('PASS real viewer reads aggregate report and grouping without write controls');
  const deniedView=await page.request.post(base+`/api/tables/${table.id}/views`,{data:{name:'forbidden',definition:shared.definition}});assert.equal(deniedView.status(),403);
  await page.getByRole('button',{name:'流程',exact:true}).click();assert.equal(await page.getByRole('button',{name:'儲存規則',exact:true}).count(),0);
- await page.getByText('尚未建立規則。',{exact:true}).waitFor();
+ await page.getByText('尚未建立規則。',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'＋ 新增規則',exact:true}).count(),0);await page.locator('.flow-pipeline').waitFor();
  const deniedRule=await page.request.post(base+`/api/tables/${table.id}/automations`,{data:{name:'forbidden',enabled:true,definition:{trigger:'create',conditions:[],actions:[{fieldId:table.fields[0].id,value:'blocked'}]}}});assert.equal(deniedRule.status(),403);
  const denied=await page.request.patch(base+`/api/tables/${table.id}/records/${record.id}`,{data:{data:{name:'forbidden'},expectedVersion:record.version}});assert.equal(denied.status(),403);
  console.log('PASS membership-backed viewer UI: no edit/create/delete/layout/approval/rule controls; API returns 403. External Authgear login not tested.');
