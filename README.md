@@ -7,9 +7,10 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 ## 文件怎麼看
 
 - 日常開發先看 [PROGRESS.md](PROGRESS.md)：目前完成狀態、驗證摘要、限制與下一步；開發規則見 [AGENTS.md](AGENTS.md)。
-- 操作與展示：[DEMO.md](docs/DEMO.md)。理解程式：[CODE_WALKTHROUGH.md](docs/CODE_WALKTHROUGH.md)；技術規則與 API：[ARCHITECTURE.md](docs/ARCHITECTURE.md)。
-- 產品驗收：[PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md)；介面規範：[UX_GUIDELINES.md](docs/UX_GUIDELINES.md)。
-- 歷史依據：[開發與驗證紀錄](docs/archive/DEVELOPMENT_HISTORY.md)、[原 UI/UX 設計提案](docs/archive/UI_UX_DESIGN_PROPOSAL.md)。封存內容不代表最新狀態。
+- 產品需求與介面規範：[PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md)。
+- 技術規則、API 與程式追讀路徑：[ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+- 操作與展示：[DEMO.md](docs/DEMO.md)。
+- 過往開發與驗證紀錄見 Git commit 與 PR 說明。
 
 文件與提交規則見 AGENTS；私人草稿放 `local-notes/`（不納入 Git）。
 

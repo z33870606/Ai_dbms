@@ -1,6 +1,6 @@
 # TableMint 架構
 
-技術內容依 2026-11-03 文件整理，2026-11-04 濃縮；本次未重新驗證執行行為。這份文件說明「資料怎麼存、怎麼算、誰能改」。逐檔閱讀路線見 [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md)；進度與驗證紀錄見 [PROGRESS.md](../PROGRESS.md)。
+這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。進度與驗證紀錄見 [PROGRESS.md](../PROGRESS.md)。
 
 ## 1. 定位
 
@@ -274,4 +274,22 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel.refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先讀最新狀態，保留意見。
 - **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；範例 409 不重送。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
 
-逐檔追讀見 [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md)，操作見 [DEMO.md](DEMO.md)，驗證、限制及待辦統一見 [PROGRESS.md](../PROGRESS.md)。
+## 16. 程式追讀路徑
+
+建議依序閱讀：先資料模型與一般讀寫，再關聯與公式，最後交易與權限。詳情、結構面板、排版、檢視、報表、簽核與自動化的呼叫路徑見第 10–15 節。
+
+1. **定位與分層**：Domain 的 Table／FieldDefinition／Record；Application 的 TableManagement／RecordManagement；Infrastructure 的 PostgreSQL repository 與 EfUnitOfWork；WebApi 的 Controllers／WorkspaceResolutionMiddleware。Vue 只經 HTTP 操作，資料內容放 records.Data JSONB，使用者建表不做 DDL；DemoDataSeeder 提供一般範例。
+2. **讀取與查詢**：RecordList → RecordsController → RecordManagement → PostgresRecordRepository → LookupReader → DataGrid。先看 GET records 的既有契約，再看共用檢視 POST records/query 的 QueryViewAsync、ViewQueryRules、ViewQuerySql；篩選、排序、COUNT 與分頁在後端，不能以目前頁面代替全量。
+3. **格線修改**：GridEditor → grid.js 的 parseCellInput／createSaveQueue → PATCH records（data 只含改動、expectedVersion）→ RecordManagement.UpdateAsync → 合併與驗證 → WriteUpdateAsync → AutomationEngine → FormulaApplier → repository → RefreshParentsAsync。資料庫以 Version 條件更新；追 422 保留輸入、409 明確重套，以及同筆依序保存。
+4. **建表與建欄**：TableForm／AddFieldDialog → TablesController／FieldsController → TableManagement → Domain → PostgresTableRepository。fieldKey.js 產生不可變鍵，label 可改；DynamicValidator 是最終型態規則，規則收緊先驗既有資料。批次 fields/batch 在單一交易，Lookup 用 lookupSourceFieldKey 綁同批 Link。
+5. **關聯與明細**：RelationWizard → relationPayloads；LinkTargetValidator 驗證存在／工作區，LookupReader 讀時計算；SubtablePanel 走自己的 Record API。FormulaApplier.RefreshParentsAsync 重算新舊母表，RollupSourceFieldId 等於 Link 表 COUNT，其他合法數值來源表 SUM。對照 FormulaRecomputeTests。
+6. **公式與交易**：FormulaEditor／formulaText.js 把名稱轉 FieldKey；FormulaExpression 用遞迴下降解析器，ExpressionCycle／OrderExpressions 處理相依；records/preview 與正式保存共用 FormulaApplier。ChangeFormulaAsync 更新與全表／母表重算同交易。IUnitOfWork → EfUnitOfWork；批次貼上 dryRun 不執行自動化，正式提交仍重驗。對照 BatchRecordTransactionTests。
+7. **權限與隔離**：api.js 帶 X-Workspace-Id；middleware 驗會員並取角色，Controller 的 ReadData／EditRecords／ManageSchema 授權，repository 帶 TenantId。看 TablesApiTests 的 viewer 與工作區案例；免登入共用 admin 僅供本機展示。
+
+**自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
+
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，viewer 補真實會員角色。故障注入與真實 API 的證據範圍見 PROGRESS。
+
+嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
+
+操作見 [DEMO.md](DEMO.md)，驗證、限制及待辦統一見 [PROGRESS.md](../PROGRESS.md)。

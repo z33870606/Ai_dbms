@@ -1,6 +1,6 @@
 # TableMint 目前狀態與下一步
 
-最後更新：2026-11-05。本文件是現況與待辦的唯一來源，只保留目前摘要；各批詳細紀錄見 [開發歷史](docs/archive/DEVELOPMENT_HISTORY.md)。啟動見 [README](README.md)，產品方向見 [產品需求](docs/PRODUCT_REQUIREMENTS.md)。
+最後更新：2026-11-05。本文件是現況與待辦的唯一來源，只保留目前摘要；過往各批詳細紀錄見 Git commit 與 PR 說明。啟動見 [README](README.md)，產品方向見 [產品需求](docs/PRODUCT_REQUIREMENTS.md)。
 
 狀態用語：**已驗證**＝有對應測試或操作紀錄；**已實作**＝程式存在但驗證不足；**部分完成**＝仍有明確缺口；**規劃中**＝尚無實作。
 
@@ -43,9 +43,9 @@
 ## 待確認的產品決策
 
 - 是否接受管理者自審、所有表可送審、核准不重開與 Link 祖先保守鎖定；是否需要指定審核人、多關卡、跨表動作。
-- 效能與雲端部署的目標，以及未來接外部 AI 時的資料隱私要求。AI 目前未接模型，候選方向（一句話建表草稿、數值預測研究）見開發歷史第 4 節。
+- 效能與雲端部署的目標，以及未來接外部 AI 時的資料隱私要求。AI 目前未接模型，初步設計見[產品需求第 9 階段](docs/PRODUCT_REQUIREMENTS.md#九階段開發順序2026-11-04)。
 
 ## 本批：文件精簡（2026-11-05）
 
-- 完成：PROGRESS 改為只留目前摘要，原 11-03～11-05 各批紀錄原文移入開發歷史；程式導讀刪除 Q1–Q34 問答段落（可由 Git 歷史取回）；README、DEMO 去除重複敘述。
+- 完成：md 由 10 份減為 6 份。PROGRESS 只留目前摘要；刪除教授問答 Q1–Q34；程式導讀併入 ARCHITECTURE 第 16 節；UX 規範與 AI 初步設計併入 PRODUCT_REQUIREMENTS；刪除封存的開發歷史與 UI/UX 提案；AGENTS 文件分工改為六份並以 Git 為歷史依據。刪除內容可取回：教授問答用 `git show b1f31e6:docs/CODE_WALKTHROUGH.md`，其餘用 `git show 4be2eb4:<路徑>`。
 - 驗證：只改文件，檢查連結與 diff，未重跑功能測試；未 Commit／Push。
