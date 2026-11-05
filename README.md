@@ -46,7 +46,7 @@ docker compose up --build
 
 Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migration。資料存在 `tablemint-postgres` volume，一般 `docker compose down` 不會刪除資料。修改前端時用 `docker compose -f compose.yaml -f compose.ui.yaml up --build`（Vite 熱更新）。
 
-> 2026-11-01 已用獨立驗收專案確認 Compose 建置、PostgreSQL 健康檢查、全新 migration、API 與範例資料。原 compose 使用 Authgear；外部登入尚未驗證。本機免登入驗收請用 `docker compose -p tablemint-verify-20261101 -f compose.yaml -f scripts/compose.verify.yaml up --build -d`，網址 http://localhost:18080。不要加 `down -v`。
+> 2026-11-01 已用獨立驗收專案確認 Compose 建置、PostgreSQL 健康檢查、全新 migration、API 與範例資料。原 compose 使用 Authgear；2026-11-05 使用者已在 http://localhost:8080 驗收真實登入、重新整理與持續登入（見 PROGRESS）。本機免登入驗收請用 `docker compose -p tablemint-verify-20261101 -f compose.yaml -f scripts/compose.verify.yaml up --build -d`，網址 http://localhost:18080。不要加 `down -v`。
 
 ### 方式二：不用 Docker 的本機展示（本週實際使用）
 
