@@ -15,8 +15,10 @@ tablemint-web/e2e-layout.png
 # Vite 建置結果。Docker 映像與 compose.ui.yaml 會自行產生。
 TableMint.WebApi/wwwroot/
 
-# 討論筆記與架構影片留在本機，不進版本庫。
-docs/
+# 正式 docs 納入版本庫；私人筆記與臨時截圖留在本機。
+/local-notes/
+/e2e-shots/
+/e2e-layout.png
 .cursorrules
 
 # 本機密鑰
