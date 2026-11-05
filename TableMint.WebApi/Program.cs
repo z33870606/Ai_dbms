@@ -122,6 +122,7 @@ builder.Services.AddScoped<TableMint.Application.Records.AutomationManagement>()
 builder.Services.AddScoped<TableImport>();
 builder.Services.AddScoped<ImportRelations>();
 builder.Services.AddScoped<TransferExecution>();
+builder.Services.AddScoped<TableMint.Application.Templates.TemplateCenter>();
 builder.Services.AddScoped<ITransferReceiptStore, PostgresTransferReceiptStore>();
 builder.Services.AddScoped<TableMint.Infrastructure.Imports.WorkbookExport>();
 builder.Services.AddScoped<FieldPresetManagement>();

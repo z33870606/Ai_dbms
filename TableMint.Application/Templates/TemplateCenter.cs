@@ -1,0 +1,215 @@
+using System.Text.Json;
+using TableMint.Application.Abstractions;
+using TableMint.Application.Errors;
+using TableMint.Application.Imports;
+using TableMint.Application.Records;
+using TableMint.Application.Tables;
+using TableMint.Domain.Tables;
+
+namespace TableMint.Application.Templates;
+
+public sealed record ApplyTemplateRequest(Guid? OperationId, bool IncludeSampleData = true);
+
+public sealed record TemplateFieldPreview(string Label, string Kind, string? Detail);
+public sealed record TemplateTablePreview(string Key, string Name, IReadOnlyList<TemplateFieldPreview> Fields, int SampleRows);
+public sealed record TemplateViewPreview(string Table, string Name);
+public sealed record TemplateRelationPreview(string From, string To, string Label);
+public sealed record TemplatePreview(
+    string Key,
+    string Name,
+    string Description,
+    string MainTable,
+    string? NameSuffix,
+    IReadOnlyList<TemplateTablePreview> Tables,
+    IReadOnlyList<TemplateRelationPreview> Relations,
+    IReadOnlyList<TemplateViewPreview> Views);
+
+/// <summary>
+/// 範本中心：列出範本預覽，並在單一交易內建立整組資料表、欄位、檢視與範例資料。
+/// 任一步驗證失敗整組回復；同一 operationId 重送只回傳第一次的結果。
+/// </summary>
+public sealed class TemplateCenter(
+    TableManagement tables,
+    RecordManagement records,
+    SavedViewManagement views,
+    TransferExecution execution,
+    IRecordRepository repository,
+    ITenantContext tenant,
+    IUnitOfWork transaction)
+{
+    public async Task<IReadOnlyList<TemplatePreview>> ListAsync(CancellationToken token)
+    {
+        var existing = await ExistingNamesAsync(token);
+        return TemplateCatalog.All.Select(template => Preview(template, NameSuffix(template, existing))).ToArray();
+    }
+
+    /// <returns>範本主表；前端開啟它並重新載入資料表清單。</returns>
+    public Task<TableView> ApplyAsync(string key, ApplyTemplateRequest request, CancellationToken token)
+    {
+        var template = TemplateCatalog.Find(key)
+            ?? throw new NotFoundException("template_not_found", "找不到這個範本。");
+        if (request.OperationId is not Guid operationId || operationId == Guid.Empty)
+            throw new RequestValidationException("template_operation_required", "缺少操作識別碼，請重新開啟範本面板。");
+        return execution.ExecuteAsync(operationId, "template", new { key, request.IncludeSampleData },
+            cancellation => BuildAsync(template, request.IncludeSampleData, cancellation), token);
+    }
+
+    /// <summary>不使用收據的建立路徑（啟動時種子資料）；仍在單一交易與工作區鎖內完成。</summary>
+    public Task<TableView> CreateAsync(AppTemplate template, bool includeSampleData, CancellationToken token) =>
+        transaction.ExecuteAsync(cancellation => BuildAsync(template, includeSampleData, cancellation), token);
+
+    /// <summary>名稱衝突時整組加上同一個最小可用編號，例如「客戶名單 2」。比對時忽略前後空白與大小寫。</summary>
+    public static string? NameSuffix(AppTemplate template, IReadOnlySet<string> existing)
+    {
+        if (!template.Tables.Any(table => existing.Contains(table.Name))) return null;
+        for (var number = 2; ; number++)
+        {
+            var suffix = $" {number}";
+            if (!template.Tables.Any(table => existing.Contains(table.Name + suffix))) return suffix;
+        }
+    }
+
+    private async Task<IReadOnlySet<string>> ExistingNamesAsync(CancellationToken token) =>
+        (await tables.ListAsync(token)).Select(table => table.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private async Task<TableView> BuildAsync(AppTemplate template, bool includeSampleData, CancellationToken token)
+    {
+        await repository.LockWorkspaceWritesAsync(tenant.TenantId, token);
+        var suffix = NameSuffix(template, await ExistingNamesAsync(token)) ?? "";
+        var created = new Dictionary<string, TableView>(StringComparer.Ordinal);
+        var deferred = new List<(TemplateTable Table, IReadOnlyList<TemplateField> Fields)>();
+
+        foreach (var table in template.Tables)
+        {
+            // 第一個加總欄位之後的欄位都延後到子表建立後再加，保持定義中的欄位順序。
+            var rollupAt = table.Fields.ToList().FindIndex(field => field.Kind == TemplateFieldKind.Rollup);
+            var now = rollupAt < 0 ? table.Fields : table.Fields.Take(rollupAt).ToArray();
+            if (rollupAt >= 0) deferred.Add((table, table.Fields.Skip(rollupAt).ToArray()));
+
+            // 建表時只能帶不需讀取本表其他欄位設定的欄位；Lookup 必須等連結存在後再加。
+            var initial = now.TakeWhile(field => field.Kind is not TemplateFieldKind.Lookup).ToArray();
+            var view = await tables.CreateAsync(
+                new CreateTableRequest(table.Name + suffix, initial.Select(field => Request(field, null, created, 1)).ToArray()),
+                token);
+            foreach (var field in now.Skip(initial.Length))
+                view = await tables.AddFieldAsync(view.Id, Request(field, view, created, view.Version), token);
+            created[table.Key] = view;
+        }
+
+        foreach (var (table, fields) in deferred)
+        {
+            var view = (await tables.GetAsync(created[table.Key].Id, token))!;
+            foreach (var field in fields)
+                view = await tables.AddFieldAsync(view.Id, Request(field, view, created, view.Version), token);
+            created[table.Key] = view;
+        }
+
+        foreach (var key in created.Keys.ToArray())
+            created[key] = (await tables.GetAsync(created[key].Id, token))!;
+
+        foreach (var saved in template.Views)
+        {
+            var table = created[saved.Table];
+            var definition = new ViewDefinition(
+                saved.Filters?.Select(filter => new ViewFilter(Field(table, filter.Field).Id, filter.Operator,
+                    filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
+                saved.Sorts?.Select(sort => new ViewSort(Field(table, sort.Field).Id, sort.Direction)).ToArray(),
+                Formats: saved.Formats?.Select(format => new ViewFormat(Field(table, format.Field).Id, format.Operator, format.Threshold)).ToArray());
+            await views.SaveAsync(table.Id, null, new SaveViewRequest(saved.Name, definition), token);
+        }
+
+        if (includeSampleData)
+        {
+            var ids = new Dictionary<(string, string), Guid>();
+            foreach (var row in template.SampleRows)
+            {
+                var data = row.Data.ToDictionary(
+                    pair => pair.Key,
+                    pair => pair.Value is TemplateRef reference ? ids[(reference.Table, reference.Row)].ToString("D") : pair.Value,
+                    StringComparer.Ordinal);
+                var record = await records.CreateAsync(created[row.Table].Id,
+                    new CreateRecordRequest(JsonSerializer.SerializeToElement(data)), token);
+                if (row.Ref is not null) ids[(row.Table, row.Ref)] = record.Id;
+            }
+        }
+
+        return (await tables.GetAsync(created[template.MainTable].Id, token))!;
+    }
+
+    private static FieldView Field(TableView table, string key) =>
+        table.Fields.Single(field => field.FieldKey == key);
+
+    private static AddFieldRequest Request(TemplateField field, TableView? owner,
+        IReadOnlyDictionary<string, TableView> created, int version) => field.Kind switch
+    {
+        TemplateFieldKind.Plain => field.Plain!.AtVersion(version),
+        TemplateFieldKind.Link => AddFieldRequest.Link(field.Key, field.Label, field.Required, version, created[field.TargetTable!].Id),
+        TemplateFieldKind.Lookup => LookupRequest(field, owner!, created, version),
+        TemplateFieldKind.Formula => AddFieldRequest.Formula(field.Key, field.Label, version, field.Expression),
+        TemplateFieldKind.Rollup => AddFieldRequest.Formula(field.Key, field.Label, version,
+            rollupLinkFieldId: Field(created[field.ChildTable!], field.ViaLink!).Id,
+            rollupSourceFieldId: Field(created[field.ChildTable!], field.SourceField!).Id),
+        _ => throw new InvalidOperationException($"Unknown template field kind {field.Kind}."),
+    };
+
+    private static AddFieldRequest LookupRequest(TemplateField field, TableView owner,
+        IReadOnlyDictionary<string, TableView> created, int version)
+    {
+        var link = Field(owner, field.ViaLink!);
+        var target = created.Values.Single(table => table.Id == link.LinkedTableId);
+        return AddFieldRequest.Lookup(field.Key, field.Label, false, version, link.Id, Field(target, field.SourceField!).Id);
+    }
+
+    private static TemplatePreview Preview(AppTemplate template, string? suffix)
+    {
+        string NameOf(string key) => template.Tables.Single(table => table.Key == key).Name + suffix;
+        TemplateField FieldOf(string table, string key) =>
+            template.Tables.Single(candidate => candidate.Key == table).Fields.Single(field => field.Key == key);
+
+        TemplateFieldPreview Describe(TemplateTable table, TemplateField field)
+        {
+            switch (field.Kind)
+            {
+                case TemplateFieldKind.Link:
+                    return new(field.Label, "link", NameOf(field.TargetTable!));
+                case TemplateFieldKind.Lookup:
+                    var target = FieldOf(table.Key, field.ViaLink!).TargetTable!;
+                    return new(field.Label, "lookup", $"{NameOf(target)}．{FieldOf(target, field.SourceField!).Label}");
+                case TemplateFieldKind.Formula:
+                    var text = field.Expression!;
+                    foreach (var other in table.Fields) text = text.Replace("{" + other.Key + "}", other.Label);
+                    return new(field.Label, "formula", text.Replace("*", "×"));
+                case TemplateFieldKind.Rollup:
+                    var counts = field.SourceField == field.ViaLink;
+                    return new(field.Label, counts ? "count" : "sum",
+                        counts ? NameOf(field.ChildTable!) : $"{NameOf(field.ChildTable!)}．{FieldOf(field.ChildTable!, field.SourceField!).Label}");
+                default:
+                    return new(field.Label, field.Plain!.Type switch
+                    {
+                        FieldType.Number => "number",
+                        FieldType.Date => "date",
+                        FieldType.SingleSelect => "select",
+                        _ => "text",
+                    }, field.Plain.Type == FieldType.SingleSelect
+                        ? string.Join("、", field.Plain.SelectOptions.Select(option => option.Label))
+                        : null);
+            }
+        }
+
+        return new(
+            template.Key,
+            template.Name,
+            template.Description,
+            NameOf(template.MainTable),
+            suffix?.Trim(),
+            template.Tables.Select(table => new TemplateTablePreview(
+                table.Key,
+                NameOf(table.Key),
+                table.Fields.Select(field => Describe(table, field)).ToArray(),
+                template.SampleRows.Count(row => row.Table == table.Key))).ToArray(),
+            template.Tables.SelectMany(table => table.Fields
+                .Where(field => field.Kind == TemplateFieldKind.Link)
+                .Select(field => new TemplateRelationPreview(NameOf(table.Key), NameOf(field.TargetTable!), field.Label))).ToArray(),
+            template.Views.Select(view => new TemplateViewPreview(NameOf(view.Table), view.Name)).ToArray());
+    }
+}

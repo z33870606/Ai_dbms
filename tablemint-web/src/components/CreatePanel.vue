@@ -1,17 +1,18 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue';
 import { api } from '../api';
-import { canManageSchema, loadTables, store } from '../store';
+import { canManageSchema } from '../store';
 import SchemaPanel from './SchemaPanel.vue';
 import TableForm from './TableForm.vue';
 import ImportForm from './MultiImportForm.vue';
 import PresetsPanel from './PresetsPanel.vue';
+import TemplateCenter from './TemplateCenter.vue';
 const emit = defineEmits(['close', 'created']);
-const mode = ref('table'), editor = ref(null), panel = ref(null), pending = ref(''), warning = ref(null);
-const busy = ref(false), error = ref(''), demoCreated = ref(false);
-const working = computed(() => busy.value || !!editor.value?.isBusy?.());
-const dirty = computed(() => !!editor.value?.hasDraft?.());
-const modes = [['table','空白資料表'],['import','Excel／CSV 匯入'],['templates','範本與常用欄位']];
+const mode = ref('table'), editor = ref(null), templateCenter = ref(null), panel = ref(null), pending = ref(''), warning = ref(null);
+const busy = ref(false), error = ref('');
+const working = computed(() => busy.value || !!editor.value?.isBusy?.() || !!templateCenter.value?.isBusy?.());
+const dirty = computed(() => !!editor.value?.hasDraft?.() || !!templateCenter.value?.hasDraft?.());
+const modes = [['table','空白資料表'],['import','Excel／CSV 匯入'],['templates','應用範本']];
 async function switchMode(next) {
   if (next === mode.value || working.value) return;
   if (dirty.value) { pending.value=next;await nextTick();warning.value?.querySelector('button')?.focus(); }
@@ -24,19 +25,6 @@ async function create(payload) {
   try { emit('created', await api('/api/tables', {method:'POST',body:payload})); }
   catch(caught) { error.value=caught.status===403?'你目前沒有建立資料表的權限。':caught.message; }
   finally { busy.value=false; }
-}
-async function demo() {
-  if (working.value) return;
-  busy.value=true;error.value='';
-  try {
-    if (!demoCreated.value) { await api('/api/demo/orders', {method:'POST'});demoCreated.value=true; }
-    await loadTables();
-    const table=store.tables.find(t=>t.name==='訂單主檔');
-    if (table) emit('created', table);
-    else error.value='範例已建立，請重新載入資料表清單。';
-  } catch(caught) {
-    error.value=caught.body?.code==='demo_already_present'?'工作區已有訂單範例，未重複建立。':demoCreated.value?'範例已建立，但清單讀取失敗；可重試開啟。':caught.message;
-  } finally { busy.value=false; }
 }
 defineExpose({ hasDraft: () => dirty.value, isBusy: () => working.value, requestClose: () => panel.value?.requestClose() });
 </script>
@@ -54,11 +42,8 @@ defineExpose({ hasDraft: () => dirty.value, isBusy: () => working.value, request
         <TableForm v-if="mode==='table'" ref="editor" :busy="busy" @save="create" @close="panel.requestClose()" />
         <ImportForm v-else-if="mode==='import'" ref="editor" @imported="emit('created',$event)" @close="panel.requestClose()" />
         <template v-else>
-          <section class="creation-example">
-            <div><h3 class="h6">訂單範例</h3><p class="small text-secondary mb-0">建立客戶、商品、訂單與明細，包含範例資料。</p></div>
-            <button class="btn btn-outline-secondary" type="button" :disabled="working || dirty" @click="demo">{{demoCreated ? '重試開啟範例' : '匯入訂單範例'}}</button>
-          </section>
-          <h3 class="h6">常用欄位</h3>
+          <TemplateCenter ref="templateCenter" @created="emit('created',$event)" />
+          <h3 class="h6 creation-divider">常用欄位</h3>
           <PresetsPanel ref="editor" :show-title="false" />
         </template>
       </fieldset>

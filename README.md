@@ -24,11 +24,11 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **關聯圖**：側欄「關聯圖」以卡片與連線顯示整個工作區的資料表關係（被選的一方在左、連過去的一方在右），可搜尋定位、只看相關表；從圖上開啟資料表、新增連結、建立明細表或開欄位設定，沿用既有精靈與驗證。
 - **公式**：點選欄位與符號組公式，支援 `+ - * /`、括號、比較、`IF`、`ROUND`；伺服器即時試算；修改公式會在交易中重算所有資料；統計明細表的加總與筆數，新增、修改、改連結、刪除明細時都會更新。
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
-- **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、常用欄位範本、範例資料。
+- **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、應用範本中心（訂單管理、維修工單、活動報名：一鍵建立整組表、連結、公式、預設檢視與可選範例資料）、常用欄位範本。
 - **排版、檢視與分析**：表單排版、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式。
 - **流程**：單關卡簽核、有限同筆自動化。
 
-完整應用範本、儀表板及 AI 仍屬規劃。
+儀表板及 AI 仍屬規劃。
 
 ## 啟動
 
@@ -96,7 +96,7 @@ node e2e/subtable-conflict.e2e.mjs http://localhost:5080
 node e2e/relations.e2e.mjs http://localhost:5080
 ```
 
-需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：
+需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`templates.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：
 
 ```powershell
 $env:ASPNETCORE_ENVIRONMENT="Development"; $env:ASPNETCORE_URLS="http://localhost:5091"
@@ -108,7 +108,7 @@ node e2e/transfer-retry.e2e.mjs http://localhost:5091
 
 本機環境備註：專案用的 Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。電腦異常關機後，5433 叢集會留下過期的 `postmaster.pid`。只要確認該 PID 已不存在，用 `pg_ctl -D %LOCALAPPDATA%\TableMintTools\pgdata -o "-p 5433" start` 就能正常啟動並自動復原，不要手動刪鎖或重建資料。5432 是另外安裝的系統 PostgreSQL 服務，與本專案無關。
 
-完整回歸時，舊套件與 toolbar、record-panel、modes、schema-panel、analysis、workflow 都對「免登入＋範例資料」的 API 執行（即 run-local 的設定；建議另建專用資料庫）。creation、transfer、transfer-retry 對測試身分 API 執行。viewer 則對 Vite 開發伺服器執行（`TABLEMINT_API` 指向測試身分 API，port 5175）。
+完整回歸時，舊套件與 toolbar、record-panel、modes、schema-panel、analysis、workflow 都對「免登入＋範例資料」的 API 執行（即 run-local 的設定；建議另建專用資料庫）。creation、transfer、transfer-retry、templates 對測試身分 API 執行。viewer 則對 Vite 開發伺服器執行（`TABLEMINT_API` 指向測試身分 API，port 5175）。
 
 獨立 Compose 驗收可把上述網址改為 `http://localhost:18080`。測試會建立與修改驗收資料，請使用測試工作區。viewer 驗收另見 `e2e/viewer.e2e.mjs` 的本機 Development 認證與 Vite 環境設定；它不涵蓋外部 Authgear 登入。各次結果及限制見 [PROGRESS.md](PROGRESS.md)。
 

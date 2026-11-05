@@ -24,7 +24,11 @@ public sealed class TransferExecution(TableImport imports, ImportRelations relat
     public Task<TableView> ApplyAsync(ApplyRelationRequest request, CancellationToken token) =>
         ExecuteAsync(request.OperationId, "relation", request with { OperationId = null }, cancellation => relations.ApplyAsync(request, cancellation), token);
 
-    private Task<TableView> ExecuteAsync<T>(Guid? operationId, string kind, T request,
+    /// <summary>
+    /// 以 operationId 收據保證同一操作只執行一次；有 key 時整段在單一交易與工作區鎖內完成。
+    /// 範本中心也用這條路徑，kind 區分不同操作。
+    /// </summary>
+    public Task<TableView> ExecuteAsync<T>(Guid? operationId, string kind, T request,
         Func<CancellationToken, Task<TableView>> action, CancellationToken token)
     {
         // Preserve the existing API for callers without a key; only keyed requests are replayable.
