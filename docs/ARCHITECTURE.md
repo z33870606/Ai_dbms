@@ -246,7 +246,7 @@ FormLayoutDesigner → PUT /api/tables/{id}/form-layout → TablesController.Upd
 
 ## 11. 共用檢視（D2，已驗證）
 
-RecordList 透過 ViewPanel 的 search/actions slots 組成同一工具列；SidePanel 內維護檢視設定，ViewPanel 保留草稿。hasDraft 經 RecordList／TableWorkspace 傳至 App，供離表確認。409 可另存或明確放棄載入最新，不靜默換版本覆寫。設定內「預設列表的個人顯示欄位」保存在 localStorage，與伺服器共用 Definition 分開。
+RecordList 透過 ViewPanel 的 search/actions slots 組成同一工具列；SidePanel 內維護檢視設定，ViewPanel 保留草稿。hasDraft 經 RecordList／TableWorkspace 傳至 App，供離表確認。409 可另存或明確放棄載入最新，不靜默換版本覆寫。設定內「預設列表的個人顯示欄位」保存在 localStorage，與伺服器共用 Definition 分開。沒存過時由 `columns.js` 的 visibleFieldKeys 決定：前 12 個啟用欄位，加上之後所有 lookup／formula（含統計明細）欄，依原欄位順序；使用者存過的選擇優先，即使隱藏計算欄也保留。
 
 ViewPanel → /views（SavedViewManagement、PostgresViewRepository）保存工作區共用設定；表 views 保存 Definition JSONB 與 Version。POST records/query → RecordManagement.QueryViewAsync → ViewQueryRules（FieldId、型別、操作、上限）→ ViewQuerySql（參數化 key/value）→ PostgresRecordRepository 在 SQL 中 COUNT、ORDER、LIMIT/OFFSET → LookupReader → RecordPageView。排序只支援寫入型態（含 Formula），不支援 Lookup；NULLS LAST 加 Id 平手排序。維持既有 GET records 契約供子表／Link／公式使用，避免變更 A–C 路徑。
 
