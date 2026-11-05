@@ -94,6 +94,7 @@ node e2e/approval.e2e.mjs http://localhost:5080
 node e2e/automation.e2e.mjs http://localhost:5080
 node e2e/subtable-conflict.e2e.mjs http://localhost:5080
 node e2e/relations.e2e.mjs http://localhost:5080
+node e2e/flow.e2e.mjs http://localhost:5080
 ```
 
 需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`templates.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：

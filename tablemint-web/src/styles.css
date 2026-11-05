@@ -618,8 +618,55 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 @media (max-width: 560px) { .report-panel { padding: 16px; } .report-controls label { min-width: 0; flex: 1 1 100%; } .report-total { gap: 16px 24px; } }
 
 /* Workflow editing stays in the current mode, with local recovery. */
-.automation-rules { list-style: none; padding: 0; margin-block: 8px 20px; }
-.automation-rules li { padding: 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+/* Flow mode: the save pipeline, rules as when → if → then cards, and the approval lifecycle. */
+.flow-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+.flow-block { margin-bottom: 24px; }
+.flow-hint { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.flow-no {
+  flex: none; width: 22px; height: 22px; display: inline-grid; place-items: center; border-radius: 50%;
+  background: var(--mint-soft); color: var(--mint-dark); font-size: 12px; font-weight: 800;
+}
+.flow-pipeline { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px; }
+.flow-pipeline li {
+  position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 8px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
+.flow-pipeline li:not(:last-child)::after { content: '→'; position: absolute; right: -8px; top: 50%; transform: translate(50%, -50%); color: var(--muted); font-size: 12px; }
+.flow-pipeline li.current { border-color: var(--mint); background: var(--mint-soft); }
+.flow-pipeline b { display: block; font-size: 13px; }
+.flow-pipeline small { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.flow-rules { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 12px; }
+.flow-rule { padding: 12px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; }
+.flow-rule.off { background: var(--surface-soft); color: var(--muted); border-style: dashed; }
+.flow-rule.editing { border-color: var(--mint-dark); box-shadow: 0 0 0 3px var(--mint-soft); }
+.flow-rule-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.flow-rule-name { font-size: 15px; }
+.flow-state { padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); font-size: 12px; }
+.flow-state.on { border-color: var(--mint); color: var(--mint-dark); }
+.flow-rule-actions { margin-left: auto; display: flex; gap: 4px; }
+.flow-steps { list-style: none; padding: 0; margin: 12px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.flow-steps li { position: relative; display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: 8px; background: var(--surface-soft); border: 1px solid var(--line); font-size: 14px; }
+.flow-steps li:not(:last-child)::after { content: '→'; position: absolute; right: -8px; top: 50%; transform: translate(50%, -50%); color: var(--muted); }
+.flow-step-tag { flex: none; padding: 0 6px; border-radius: 4px; background: var(--mint-dark); color: white; font-size: 12px; font-weight: 800; line-height: 20px; }
+.flow-rule.off .flow-step-tag { background: var(--muted); }
+.flow-issue { margin: 8px 0 0; padding: 4px 8px; border-left: 3px solid var(--danger); color: var(--danger); font-size: 13px; }
+.flow-notes { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
+.flow-stats { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.flow-approval { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.flow-chip { padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); font-size: 13px; font-weight: 700; }
+.flow-chip.done { border-color: var(--mint); color: var(--mint-dark); background: var(--mint-soft); }
+.flow-chip.back { margin-left: 16px; border-style: dashed; color: var(--muted); }
+.flow-arrow { color: var(--muted); }
+.flow-transitions { margin: 0; padding-left: 20px; font-size: 13px; }
+@media (max-width: 900px) {
+  .flow-pipeline { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .flow-pipeline li:nth-child(3)::after { content: none; }
+}
+@media (max-width: 640px) {
+  .flow-pipeline, .flow-steps { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .flow-pipeline li:not(:last-child)::after, .flow-steps li:not(:last-child)::after { content: '↓'; right: auto; left: 50%; top: auto; bottom: -6px; transform: translate(-50%, 50%); }
+  .flow-rule-actions { margin-left: 0; width: 100%; }
+}
 .automation-panel form { padding-block: 16px; border-block: 1px solid var(--line); }
 .automation-logs { padding-left: 20px; overflow-wrap: anywhere; }
 .automation-row > .form-control, .automation-row > .form-select { min-width: 0; }
