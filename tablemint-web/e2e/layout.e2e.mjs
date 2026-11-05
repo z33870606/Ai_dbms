@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_CORE || 'playwright-core');
 const base = process.argv[2] || 'http://localhost:5080';
-const browser = await chromium.launch({ channel: 'msedge', headless: true });
+const browser = await chromium.launch({ channel: process.env.E2E_BROWSER || 'msedge', headless: true });
 const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 async function api(path, method = 'GET', body) {
   const response = await page.request.fetch(base + path, { method, data: body });
@@ -18,6 +18,7 @@ try {
   const record = await api(`/api/tables/${table.id}/records`, 'POST', { data: { name: '保留資料', qty: 7 } });
   await page.goto(base);
   await page.getByRole('link', { name: table.name, exact: true }).click();
+  await page.getByRole('button', { name: '設計', exact: true }).click();
   await page.getByRole('button', { name: '表單排版', exact: true }).click();
   const cards = page.locator('.layout-card');
   await cards.nth(1).dragTo(cards.nth(0), { sourcePosition: { x: 10, y: 10 }, targetPosition: { x: 10, y: 10 } });
@@ -33,6 +34,7 @@ try {
   await page.getByText('排版已儲存。', { exact: true }).waitFor();
   console.log('PASS drag, widths, heading, live preview, save');
   await page.reload();
+  await page.getByRole('button', { name: '設計', exact: true }).click();
   await page.getByRole('button', { name: '表單排版', exact: true }).click();
   assert.equal(await page.getByLabel('區塊標題', { exact: true }).inputValue(), '基本資訊');
   assert.equal(await page.getByLabel('數量寬度').inputValue(), '2');
@@ -52,8 +54,8 @@ try {
   console.log('PASS conflict retains draft, explicit reload restores latest');
   await page.getByRole('button', { name: '資料', exact: true }).click();
   await page.locator('.grid-table tbody tr').first().locator('.grid-rowhead button').first().click();
-  assert.equal(await page.locator('.modal .form-section-title').innerText(), '基本資訊');
-  assert.match(await page.locator('.modal .record-fields .form-field').first().innerText(), /數量/);
+  assert.equal(await page.locator('.side-panel .form-section-title').innerText(), '基本資訊');
+  assert.match(await page.locator('.side-panel .record-fields .form-field').first().innerText(), /數量/);
   await page.screenshot({ path: 'e2e-layout.png', fullPage: true });
   console.log('PASS actual record form uses saved layout');
 } finally { await browser.close(); }

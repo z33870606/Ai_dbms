@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { getTable, lookupDisplay, showToast, store } from '../store';
 import { listWorkspaceTables, subtableHeading, subtablesOf } from '../subtables';
@@ -12,10 +12,13 @@ const props = defineProps({
   table: { type: Object, required: true },
   record: { type: Object, default: null },
   readonly: { type: Boolean, default: false },
+  busy: Boolean,
   preview: { type: Boolean, default: false },
 });
 const emit = defineEmits(['save', 'close', 'open-source', 'synced']);
 const subtableRefs = ref([]);
+const approvalRef = ref(null);
+const preparing = ref(false);
 const children = computed(() => {
   if (props.preview) return [];
   const tables = listWorkspaceTables(store.tables, store.tableCache);
@@ -26,7 +29,8 @@ const fields = computed(() => props.table.fields.filter(field => field.isActive)
 const layout = computed(() => layoutItems(props.table));
 const locked = computed(() => ['pending', 'approved'].includes(props.record?.approval?.state));
 const values = reactive({});
-const dirty = computed(() => fields.value.some(f => !['lookup','formula'].includes(f.type) && String(values[f.fieldKey] ?? '') !== String(props.record?.data?.[f.fieldKey] ?? '')));
+const baseline = reactive({ ...(props.record?.data || {}) });
+const dirty = computed(() => fields.value.some(f => !['lookup','formula'].includes(f.type) && String(values[f.fieldKey] ?? '') !== String(baseline[f.fieldKey] ?? '')));
 const lookupText = reactive({});
 for (const field of fields.value) {
   if (field.type === 'lookup') {
@@ -147,7 +151,7 @@ async function onChildChanged() {
       const current = fresh.data?.[field.fieldKey];
       values[field.fieldKey] = current == null ? '' : String(current);
     }
-    emit('synced', fresh);
+    syncRecord(fresh);
   } catch (caught) {
     showToast(caught.message, 'error');
   }
@@ -158,7 +162,11 @@ function collect() {
   for (const field of fields.value) {
     if (field.type === 'lookup' || field.type === 'formula') continue;
     const raw = values[field.fieldKey];
-    if (raw === '' || raw == null) continue;
+    if (props.record && String(raw ?? '') === String(baseline[field.fieldKey] ?? '')) continue;
+    if (raw === '' || raw == null) {
+      if (props.record) data[field.fieldKey] = null;
+      continue;
+    }
     if (field.type === 'number') {
       const number = Number(raw);
       if (!Number.isFinite(number)) {
@@ -184,21 +192,24 @@ function panels() {
 }
 
 async function submit() {
-  if (props.readonly || locked.value) return;
-  const data = collect();
-  if (!data) return;
-  const openPanels = panels();
-  for (const panel of openPanels) {
-    if (panel.saveOpenEditor && !await panel.saveOpenEditor()) return;
-  }
-  const childDrafts = [];
-  for (const panel of openPanels) {
-    if (!panel.pendingDrafts) continue;
-    const drafts = await panel.pendingDrafts();
-    if (drafts == null) return;
-    childDrafts.push(...drafts);
-  }
-  emit('save', { data, childDrafts });
+  if (props.readonly || locked.value || props.busy || preparing.value) return;
+  preparing.value = true;
+  try {
+    const data = collect();
+    if (!data) return;
+    const openPanels = panels();
+    for (const panel of openPanels) {
+      if (panel.saveOpenEditor && !await panel.saveOpenEditor()) return;
+    }
+    const childDrafts = [];
+    for (const panel of openPanels) {
+      if (!panel.pendingDrafts) continue;
+      const drafts = await panel.pendingDrafts();
+      if (drafts == null) return;
+      childDrafts.push(...drafts);
+    }
+    emit('save', { data, childDrafts });
+  } finally { preparing.value = false; }
 }
 
 function openLink(field) {
@@ -207,11 +218,34 @@ function openLink(field) {
   emit('open-source', { tableId: field.linkedTableId, recordId });
 }
 
+function acceptSaved(record) {
+  for (const field of fields.value) {
+    baseline[field.fieldKey] = record.data?.[field.fieldKey];
+    values[field.fieldKey] = record.data?.[field.fieldKey] == null ? '' : String(record.data[field.fieldKey]);
+  }
+  refreshLookups();
+}
+function syncRecord(record) {
+  for (const field of fields.value) {
+    const key = field.fieldKey;
+    if (['formula', 'lookup'].includes(field.type) || String(values[key] ?? '') === String(baseline[key] ?? '')) {
+      values[key] = record.data?.[key] == null ? '' : String(record.data[key]);
+      baseline[key] = record.data?.[key];
+    }
+  }
+  emit('synced', record);
+}
+function hasDataDraft() { return dirty.value || panels().some(panel => panel.hasDraft?.()); }
+function hasDraft() { return hasDataDraft() || approvalRef.value?.hasDraft(); }
+function isBusy() { return props.busy || preparing.value || approvalRef.value?.isBusy() || panels().some(panel => panel.isBusy?.()); }
+defineExpose({ hasDraft, isBusy, acceptSaved, syncRecord });
+onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGeneration++; });
 </script>
 
 <template>
   <form class="record-fields" @submit.prevent="submit">
-    <ApprovalPanel v-if="record && !preview" :table="table" :record="record" :dirty="dirty" @changed="$emit('synced', $event)" />
+    <fieldset class="record-form-controls" :disabled="busy || preparing">
+    <ApprovalPanel ref="approvalRef" v-if="record && !preview" :table="table" :record="record" :dirty="hasDataDraft() || busy" @changed="syncRecord" />
     <template v-for="(item, index) in layout" :key="item.fieldId || `heading-${index}`">
     <h3 v-if="!item.fieldId" class="wide h5 form-section-title">{{ item.title }}</h3>
     <label v-for="field in item.field ? [item.field] : []" :key="field.id" class="form-field" :class="{ wide: item.width === 2 }">
@@ -221,7 +255,7 @@ function openLink(field) {
         v-model="values[field.fieldKey]"
         class="form-select"
         :required="field.required && !readonly"
-        :disabled="readonly || locked">
+        :disabled="readonly || locked || busy">
         <option value="">請選擇</option>
         <option
           v-for="option in field.options.filter(item => item.isActive || item.value === values[field.fieldKey])"
@@ -233,7 +267,7 @@ function openLink(field) {
         v-model="values[field.fieldKey]"
         :linked-table-id="field.linkedTableId"
         :required="field.required && !readonly"
-        :disabled="readonly || locked"
+        :disabled="readonly || locked || busy"
         @open="openLink(field)" />
       <template v-else-if="field.type === 'lookup' || field.type === 'formula'">
         <input
@@ -250,7 +284,7 @@ function openLink(field) {
         class="form-control"
         :type="inputType(field)"
         :required="field.required && !readonly"
-        :disabled="readonly || locked"
+        :disabled="readonly || locked || busy"
         :step="field.type === 'number' ? (field.numberMode === 'integer' ? '1' : 'any') : undefined"
         :min="field.min"
         :max="field.max"
@@ -268,12 +302,13 @@ function openLink(field) {
       :table="child.table"
       :link-field="child.linkField"
       :parent-record-id="record?.id || ''"
-      :readonly="readonly || locked"
+      :readonly="readonly || locked || busy"
       @open-link="emit('open-source', $event)"
       @changed="onChildChanged" />
     <div v-if="!preview" class="wide d-flex justify-content-end gap-2 mt-2">
       <button class="btn btn-link" type="button" @click="$emit('close')">{{ readonly ? '關閉' : '取消' }}</button>
-      <button v-if="!readonly && !locked" class="btn btn-mint" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
+      <button v-if="!readonly && !locked" class="btn btn-mint" :disabled="busy || preparing" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
     </div>
+    </fieldset>
   </form>
 </template>

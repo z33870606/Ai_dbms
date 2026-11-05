@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { displayFieldTypes, lookupReadableTypes, relationPayloads } from '../fieldBatch';
-import { displayFieldOf, getTable, showToast, store } from '../store';
+import { displayFieldOf, store } from '../store';
 
 const props = defineProps({
   table: { type: Object, required: true },
@@ -19,7 +19,9 @@ const required = ref(false);
 const displayId = ref('');
 const lookupIds = ref([]);
 const samples = ref([]);
-const saving = ref(false);
+const saving = ref(false), loading = ref(false), previewBusy = ref(false);
+const error = ref(''), previewError = ref(''), displaySaved = ref(false);
+defineExpose({ hasDraft: () => !!targetId.value || !!linkLabel.value || required.value, isBusy: () => saving.value });
 
 const others = computed(() => store.tables.filter(item => item.id !== props.table.id));
 const displayChoices = computed(() => (target.value?.fields || []).filter(field =>
@@ -32,19 +34,28 @@ const lookups = computed(() => lookupIds.value
   .filter(Boolean));
 const labelTaken = computed(() => props.table.fields.some(field => field.label === linkLabel.value.trim()));
 
-let loadSeq = 0;
-watch(targetId, async (id) => {
+let loadSeq = 0, previewSeq = 0;
+async function loadTarget(id = targetId.value) {
   const seq = ++loadSeq;
-  target.value = null;
-  lookupIds.value = [];
+  target.value = null; lookupIds.value = []; error.value = ''; loading.value = !!id;
   if (!id) return;
-  const table = await getTable(id);
-  if (seq !== loadSeq) return;
-  target.value = table;
-  displayId.value = displayFieldOf(table)?.id || '';
-  if (!linkLabel.value.trim() || others.value.some(item => item.name === linkLabel.value)) linkLabel.value = table.name;
-});
+  try {
+    const table = await api(`/api/tables/${id}`);
+    if (seq !== loadSeq) return;
+    store.tableCache[id] = table;
+    target.value = table; displayId.value = displayFieldOf(table)?.id || '';
+    if (!linkLabel.value.trim() || others.value.some(item => item.name === linkLabel.value)) linkLabel.value = table.name;
+  } catch (caught) { if (seq === loadSeq) error.value = caught.message; }
+  finally { if (seq === loadSeq) loading.value = false; }
+}
+watch(targetId, id => { previewSeq++; previewBusy.value = false; displaySaved.value = false; loadTarget(id); });
 
+async function reloadSource() {
+  saving.value = true;
+  try { target.value = await api(`/api/tables/${targetId.value}`); store.tableCache[targetId.value] = target.value; error.value = ''; }
+  catch (caught) { error.value = caught.message; }
+  finally { saving.value = false; }
+}
 function cellText(field, record) {
   const value = record?.data?.[field.fieldKey];
   if (value == null || value === '') return '';
@@ -53,13 +64,13 @@ function cellText(field, record) {
 }
 
 async function goPreview() {
-  step.value = 4;
+  const seq = ++previewSeq;
+  step.value = 4; previewBusy.value = true; previewError.value = ''; samples.value = [];
   try {
     const page = await api(`/api/tables/${target.value.id}/records?${buildQuery({ page: 1, pageSize: 3 })}`);
-    samples.value = page.items;
-  } catch {
-    samples.value = [];
-  }
+    if (seq === previewSeq) samples.value = page.items;
+  } catch (caught) { if (seq === previewSeq) previewError.value = caught.message; }
+  finally { if (seq === previewSeq) previewBusy.value = false; }
 }
 
 function next() {
@@ -72,8 +83,8 @@ function next() {
 }
 
 async function create() {
-  if (saving.value) return;
-  saving.value = true;
+  if (saving.value || props.busy || previewBusy.value || previewError.value) return;
+  saving.value = true; error.value = '';
   try {
     let current = target.value;
     if (displayId.value && displayId.value !== displayFieldOf(current)?.id) {
@@ -82,6 +93,7 @@ async function create() {
         body: { expectedVersion: current.version, displayFieldId: displayId.value },
       });
       store.tableCache[current.id] = current;
+      target.value = current; displaySaved.value = true;
     }
     const fields = relationPayloads({
       linkLabel: linkLabel.value,
@@ -91,8 +103,8 @@ async function create() {
       takenKeys: props.table.fields.map(field => field.fieldKey),
     });
     emit('save', { batch: true, fields });
-  } catch (error) {
-    showToast(error.message, 'error');
+  } catch (caught) {
+    error.value = caught.message;
   } finally {
     saving.value = false;
   }
@@ -101,8 +113,11 @@ async function create() {
 
 <template>
   <div class="wizard">
+    <p v-if="loading" role="status">正在讀取資料表…</p>
+    <div v-if="error" class="alert alert-danger" role="alert">{{ error }} <button v-if="!target" type="button" class="btn btn-link" @click="loadTarget()">重試讀取資料表</button><button v-else type="button" class="btn btn-link" @click="reloadSource">重新讀取來源設定</button></div>
+    <p v-if="displaySaved" class="alert alert-info" role="status">來源表的顯示名稱已更新；新增連結仍須完成保存。</p>
     <ol class="wizard-steps">
-      <li :class="{ active: step === 1, done: step > 1 }">選擇資料表</li>
+      <li :aria-current="step === 1 ? 'step' : undefined" :class="{ active: step === 1, done: step > 1 }">選擇資料表</li>
       <li :class="{ active: step === 2, done: step > 2 }">選擇顯示名稱</li>
       <li :class="{ active: step === 3, done: step > 3 }">選擇要帶入的資料</li>
       <li :class="{ active: step === 4 }">預覽並建立</li>
@@ -144,7 +159,7 @@ async function create() {
 
     <section v-else-if="step === 3">
       <p class="small text-secondary">
-        勾選後，「{{ table.name }}」會多出唯讀欄位，自動顯示選到那一筆的內容。可以不勾，之後再加。
+        選擇要自動帶入的唯讀欄位，也可以略過。
       </p>
       <div class="choice-list">
         <label v-for="field in lookupChoices" :key="field.id" class="choice">
@@ -156,14 +171,13 @@ async function create() {
     </section>
 
     <section v-else>
+      <p v-if="previewBusy" role="status">正在讀取預覽…</p>
+      <div v-if="previewError" role="alert" class="alert alert-danger">{{ previewError }} <button type="button" class="btn btn-link" @click="goPreview">重試預覽</button></div>
       <p class="small">
         會在「{{ table.name }}」新增：
         <b>{{ linkLabel }}</b>（選擇一筆「{{ target.name }}」）<template v-for="field in lookups" :key="field.id">、<b>{{ linkLabel }}的{{ field.label }}</b>（自動帶入）</template>。
       </p>
-      <div class="alert alert-info small py-2">
-        帶入的內容是<b>即時顯示</b>，不是複製一份：之後「{{ target.name }}」的資料改了，這裡看到的也會跟著變。
-        若需要保留當下的值（例如成交價），請另外建一個一般欄位自己填。
-      </div>
+      <p class="alert alert-info small py-2">帶入的內容是<b>即時顯示</b>，來源資料變更時也會更新。</p>
       <div class="table-responsive">
         <table class="table table-sm">
           <thead>
@@ -177,17 +191,17 @@ async function create() {
               <td>{{ displayField ? cellText(displayField, record) || '（空白）' : `#${record.id.slice(0, 8)}` }}</td>
               <td v-for="field in lookups" :key="field.id">{{ cellText(field, record) }}</td>
             </tr>
-            <tr v-if="!samples.length"><td :colspan="lookups.length + 1" class="text-secondary">「{{ target.name }}」目前沒有資料，建立後一樣可以使用。</td></tr>
+            <tr v-if="!samples.length && !previewBusy && !previewError"><td :colspan="lookups.length + 1" class="text-secondary">「{{ target.name }}」目前沒有資料，建立後一樣可以使用。</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="small text-secondary mb-0">上面是「{{ target.name }}」前幾筆資料選進來時的樣子。</p>
+      <p class="small text-secondary mb-0">預覽最多 3 筆資料。</p>
     </section>
 
     <div class="d-flex justify-content-between gap-2 mt-3">
       <button class="btn btn-link" type="button" @click="step > 1 ? step -= 1 : $emit('close')">{{ step > 1 ? '上一步' : '取消' }}</button>
       <button v-if="step < 4" class="btn btn-mint" type="button" :disabled="step === 1 && (!target || !linkLabel.trim() || labelTaken)" @click="next">下一步</button>
-      <button v-else class="btn btn-mint" type="button" :disabled="busy || saving" @click="create">建立連結</button>
+      <button v-else class="btn btn-mint" type="button" :disabled="busy || saving || previewBusy || !!previewError" @click="create">建立連結</button>
     </div>
   </div>
 </template>

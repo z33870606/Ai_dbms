@@ -14,16 +14,14 @@ import {
 } from './store';
 import AuthGate from './components/AuthGate.vue';
 import AddFieldDialog from './components/AddFieldDialog.vue';
+import SchemaPanel from './components/SchemaPanel.vue';
 import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
 import ModalDialog from './components/ModalDialog.vue';
-import RecordForm from './components/RecordForm.vue';
-import ImportForm from './components/ImportForm.vue';
-import PresetsPanel from './components/PresetsPanel.vue';
-import TableForm from './components/TableForm.vue';
+import RecordDetailPanel from './components/RecordDetailPanel.vue';
+import CreatePanel from './components/CreatePanel.vue';
 import TableList from './components/TableList.vue';
 import TableWorkspace from './components/TableWorkspace.vue';
-import LinkedRecordModal from './components/LinkedRecordModal.vue';
 import WelcomePanel from './components/WelcomePanel.vue';
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.vue';
 
@@ -34,13 +32,38 @@ const authBusy = ref(false);
 const authError = ref('');
 const screen = ref('loading');
 const dialog = ref(null);
-const editingRecord = ref(null);
+const detailTarget = ref(null);
+const detailPanel = ref(null);
 const editingField = ref(null);
+const schemaPanel = ref(null), schemaEditor = ref(null);
+const schemaBusy = ref(false), schemaError = ref(''), schemaConflict = ref(false), schemaLoading = ref(false), schemaUnavailable = ref(false);
+const schemaWorking = computed(() => schemaBusy.value || schemaLoading.value || !!schemaEditor.value?.isBusy?.());
+function resetSchemaFeedback() { schemaError.value = ''; schemaConflict.value = false; schemaUnavailable.value = false; }
+function schemaFailure(error) { schemaError.value = error.message; schemaConflict.value = error.body?.code === 'table_version_conflict'; }
+async function runSchemaAction(action, value) {
+  if (schemaBusy.value || schemaConflict.value || schemaUnavailable.value) return;
+  schemaBusy.value = true; schemaError.value = '';
+  try { await action(value); } finally { schemaBusy.value = false; }
+}
+async function reloadSchema() {
+  if (schemaBusy.value) return;
+  schemaBusy.value = true;
+  try {
+    const latest = await api(`/api/tables/${selectedTable.value.id}`);
+    selectedTable.value = latest; store.tableCache[latest.id] = latest;
+    if (editingField.value && dialog.value === 'field-settings' && !latest.fields.some(f => f.id === editingField.value.id)) {
+      schemaUnavailable.value = true; schemaError.value = '此欄位已移除，無法保存。草稿仍保留，可複製後關閉。';
+    } else { schemaConflict.value = false; schemaError.value = ''; }
+  } catch (error) { schemaFailure(error); }
+  finally { schemaBusy.value = false; }
+}
+
 const workspaceName = ref('');
 const workspaceSeed = ref(false);
 const hasRecords = ref(false);
 const reorderBusy = ref(false);
-const presetRevision = ref(0);
+const creationPanel = ref(null);
+function openCreation() { dialog.value='create';sidebarOpen.value=false; }
 function readInvite() {
   const fromUrl = new URLSearchParams(location.search).get('invite');
   if (fromUrl) sessionStorage.setItem(INVITE_STORAGE_KEY, fromUrl);
@@ -59,10 +82,34 @@ function tableIdFromHash() {
 }
 
 async function selectTable(tableId, updateHash = true) {
+  if (selectedTable.value?.id !== tableId && !await canLeaveView()) {
+    if (selectedTable.value) history.replaceState(null, '', `#table-${selectedTable.value.id}`);
+    return;
+  }
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
   if (updateHash) history.replaceState(null, '', `#table-${tableId}`);
   sidebarOpen.value = false;
+}
+
+async function canLeaveView() {
+  if (dialog.value === 'create') { creationPanel.value?.requestClose(); return false; }
+  if (dialog.value === 'field' || dialog.value === 'field-settings') {
+    if (schemaWorking.value || schemaEditor.value?.hasDraft?.()) { schemaPanel.value?.requestClose(); return false; }
+    dialog.value = null;
+  }
+  if (workspaceRef.value?.isBusy() || detailPanel.value?.isBusy()) { showToast('儲存中，請稍候。'); return false; }
+  if (detailPanel.value?.hasDraft() && !await confirmAction('離開資料詳情？', '未儲存內容將會放棄，已儲存的資料與明細不受影響。', '放棄草稿並離開')) return false;
+  detailTarget.value = null;
+  return !workspaceRef.value?.hasViewDraft() || await confirmAction('離開目前資料表？', '有未儲存的檢視、排版或規則草稿，離開會放棄。已儲存資料不受影響。', '放棄草稿並離開');
+}
+async function goHome() {
+  if (!await canLeaveView()) {
+    if (selectedTable.value) history.replaceState(null, '', `#table-${selectedTable.value.id}`);
+    return;
+  }
+  selectedTable.value = null;
+  history.replaceState(null, '', location.pathname);
 }
 
 async function refreshTables(selectId) {
@@ -184,25 +231,26 @@ async function login() {
 }
 
 async function logout() {
-  await authClient.logout({ redirectURI: `${location.origin}/` });
-  location.assign('/');
+  if (!await canLeaveView()) return;
+  workspaceRef.value?.allowViewUnload(true);
+  try {
+    await authClient.logout({ redirectURI: `${location.origin}/` });
+    location.assign('/');
+  } catch (error) {
+    workspaceRef.value?.allowViewUnload(false);
+    showToast(error.message, 'error');
+  }
 }
 
 async function switchWorkspace(id) {
+  if (!await canLeaveView()) {
+    const picker = document.getElementById('workspace-select');
+    if (picker) picker.value = store.currentWorkspaceId;
+    return;
+  }
+  workspaceRef.value?.allowViewUnload(true);
   localStorage.setItem(WORKSPACE_STORAGE_KEY, id);
   location.assign('/');
-}
-
-async function importDemo() {
-  try {
-    await api('/api/demo/orders', { method: 'POST' });
-    showToast('已匯入訂單範例');
-    await loadTables();
-    const orders = store.tables.find(table => table.name === '訂單主檔');
-    if (orders) await selectTable(orders.id);
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
 }
 
 async function createWorkspace() {
@@ -219,24 +267,22 @@ async function createWorkspace() {
   }
 }
 
-async function createTable(payload) {
-  try {
-    const table = await api('/api/tables', { method: 'POST', body: payload });
-    dialog.value = null;
-    showToast(`已建立「${table.name}」`);
-    await refreshTables(table.id);
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
-}
-
-async function onImported(table) {
-  dialog.value = null;
+async function onCreated(table) {
+  dialog.value=null;
+  store.tableCache[table.id]=table;
+  if (!store.tables.some(t=>t.id===table.id)) store.tables.push(table);
   showToast(`已建立「${table.name}」`);
-  await refreshTables(table.id);
+  try {
+    if (await canLeaveView()) {
+      selectedTable.value=table;
+      history.replaceState(null, '', `#table-${table.id}`);
+    }
+    await loadTables();
+  } catch(error) { showToast(`資料已建立，清單更新失敗：${error.message}`, 'error'); }
 }
 
 function openFieldSettings(field) {
+  resetSchemaFeedback();
   editingField.value = field;
   dialog.value = 'field-settings';
 }
@@ -257,7 +303,7 @@ async function renameField(label) {
     showToast('顯示名稱已更新');
     await loadTables();
   } catch (error) {
-    showToast(error.message, 'error');
+    schemaFailure(error);
   }
 }
 
@@ -276,7 +322,7 @@ async function setDisplayField() {
     await loadTables();
     workspaceRef.value?.reloadRecords();
   } catch (error) {
-    showToast(error.message, 'error');
+    schemaFailure(error);
   }
 }
 
@@ -309,7 +355,7 @@ async function changeFormula(expression) {
     await loadTables();
     workspaceRef.value?.reloadRecords();
   } catch (error) {
-    showToast(error.message, 'error');
+    schemaFailure(error);
   } finally {
     reorderBusy.value = false;
   }
@@ -341,6 +387,7 @@ async function reorderFields(fieldIds) {
     showToast('欄位順序已更新');
     await loadTables();
   } catch (error) {
+    if (dialog.value === 'field-settings') { schemaFailure(error); return; }
     showToast(error.message, 'error');
     try {
       selectedTable.value = await api(`/api/tables/${table.id}`);
@@ -430,82 +477,15 @@ async function createField(payload) {
     dialog.value = null;
     showToast(`已新增欄位「${payload.label}」`);
     await loadTables();
-  } catch (error) {
-    showToast(error.message, 'error');
-    try {
-      selectedTable.value = await api(`/api/tables/${selectedTable.value.id}`);
-      await loadTables();
-    } catch {
-      // 新增到一半失敗時，仍盡量刷新欄位，避免再重複建立選擇欄位。
-    }
-  }
+  } catch (error) { schemaFailure(error); }
 }
-
-const linkedPreview = ref(null);
 
 function openLinkedRecord(payload) {
-  if (!payload?.tableId || !payload?.recordId) return;
-  linkedPreview.value = payload;
+  if (payload?.tableId && payload?.recordId) detailTarget.value = payload;
 }
-
-function onRecordSynced(record) {
-  editingRecord.value = record;
-  workspaceRef.value?.reloadRecords();
-}
-
-function onLinkedSaved() {
-  linkedPreview.value = null;
+function onDetailChanged() {
   store.linkedRevision += 1;
   workspaceRef.value?.reloadRecords();
-}
-
-const recordDialogTitle = computed(() => {
-  if (!canEditRecords()) return '檢視資料';
-  return editingRecord.value ? '修改資料' : '新增資料';
-});
-
-async function saveRecord(payload) {
-  const data = payload?.data;
-  const childDrafts = Array.isArray(payload?.childDrafts) ? payload.childDrafts : [];
-  if (!data) return;
-  const table = selectedTable.value;
-  try {
-    if (editingRecord.value) {
-      await api(`/api/tables/${table.id}/records/${editingRecord.value.id}`, {
-        method: 'PATCH',
-        body: { data, expectedVersion: editingRecord.value.version },
-      });
-      showToast('資料已更新');
-    } else {
-      const created = await api(`/api/tables/${table.id}/records`, { method: 'POST', body: { data } });
-      const failed = [];
-      for (const draft of childDrafts) {
-        try {
-          await api(`/api/tables/${draft.tableId}/records`, {
-            method: 'POST',
-            body: { data: { ...draft.data, [draft.linkFieldKey]: created.id } },
-          });
-        } catch (error) {
-          failed.push(error.message);
-        }
-      }
-      if (failed.length) {
-        showToast(`主表已建立，但有 ${failed.length} 筆明細沒有寫入。請開啟這筆資料補上。`, 'error');
-      } else {
-        showToast(childDrafts.length ? '資料與明細已新增' : '資料已新增');
-      }
-    }
-    dialog.value = null;
-    editingRecord.value = null;
-    try {
-      selectedTable.value = await api(`/api/tables/${table.id}`);
-      workspaceRef.value?.reloadRecords();
-    } catch (error) {
-      showToast(error.message, 'error');
-    }
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
 }
 
 async function deleteTable() {
@@ -525,20 +505,22 @@ function openRecord(record = null) {
     showToast('你的帳號只有檢視權限', 'error');
     return;
   }
-  editingRecord.value = record;
-  dialog.value = 'record';
+  detailTarget.value = { tableId: selectedTable.value.id, recordId: record?.id || null };
 }
 
 async function openField() {
-  const page = await api(`/api/tables/${selectedTable.value.id}/records?page=1&pageSize=1`);
-  hasRecords.value = page.totalCount > 0;
-  dialog.value = 'field';
+  resetSchemaFeedback(); dialog.value = 'field'; schemaLoading.value = true;
+  try {
+    const page = await api(`/api/tables/${selectedTable.value.id}/records?page=1&pageSize=1`);
+    hasRecords.value = page.totalCount > 0;
+  } catch (error) { schemaError.value = error.message; schemaUnavailable.value = true; }
+  finally { schemaLoading.value = false; }
 }
 
 function onHash() {
   const id = tableIdFromHash();
   if (id && id !== selectedTable.value?.id) selectTable(id, false).catch(error => showToast(error.message, 'error'));
-  if (!id) selectedTable.value = null;
+  if (!id) goHome();
 }
 
 onMounted(() => {
@@ -563,7 +545,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
   <div v-else class="app-shell">
     <button v-if="sidebarOpen" class="sidebar-backdrop" type="button" aria-label="關閉選單" @click="sidebarOpen = false"></button>
     <aside class="sidebar" :class="{ open: sidebarOpen }">
-      <a class="brand" href="/" @click.prevent="selectedTable = null; history.replaceState(null, '', location.pathname)">
+      <a class="brand" href="/" @click.prevent="goHome">
         <span class="brand-mark">T</span>
         <span>TableMint</span>
       </a>
@@ -574,30 +556,9 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @members="dialog = 'members'" />
       <div class="sidebar-heading">
         <span>資料表</span>
-        <button v-if="canManageSchema()" class="icon-button" type="button" @click="dialog = 'table'">＋</button>
+        <button v-if="canManageSchema()" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
       </div>
       <TableList :tables="store.tables" :selected-id="selectedTable?.id" @select="selectTable" />
-      <button
-        v-if="canManageSchema() && selectedTable"
-        class="sidebar-nav"
-        type="button"
-        @click="dialog = 'presets'">常用欄位</button>
-      <button
-        v-if="canManageSchema()"
-        class="sidebar-import"
-        type="button"
-        @click="importDemo">
-        <b>匯入訂單範例</b>
-        <span>客戶、商品、訂單與明細</span>
-      </button>
-      <button
-        v-if="canManageSchema()"
-        class="sidebar-import"
-        type="button"
-        @click="dialog = 'import'">
-        <b>匯入 Excel</b>
-        <span>用試算表建立 Table</span>
-      </button>
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
@@ -606,7 +567,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
     <main class="workspace">
       <header class="topbar">
-        <button class="mobile-menu" type="button" @click="sidebarOpen = !sidebarOpen">☰</button>
+        <button class="mobile-menu" aria-label="開啟導覽選單" type="button" @click="sidebarOpen = !sidebarOpen">☰</button>
         <div>
           <p class="eyebrow">資料工作台</p>
           <h1>{{ pageTitle }}</h1>
@@ -624,14 +585,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       </header>
 
       <div class="workspace-body">
-        <WelcomePanel
-          v-if="!selectedTable"
-          :key="presetRevision"
-          @create="dialog = 'table'"
-          @import="dialog = 'import'"
-          @demo="importDemo"
-          @open="selectTable"
-          @presets="dialog = 'presets'" />
+        <WelcomePanel v-if="!selectedTable" @create="openCreation" @open="selectTable" />
         <TableWorkspace
           v-else
           ref="workspaceRef"
@@ -651,9 +605,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     </main>
   </div>
 
-  <ModalDialog v-if="dialog === 'presets'" title="常用欄位" @close="dialog = null; presetRevision += 1">
-    <PresetsPanel :show-title="false" />
-  </ModalDialog>
+  <CreatePanel v-if="dialog === 'create'" ref="creationPanel" @close="dialog=null" @created="onCreated" />
 
   <ModalDialog v-if="dialog === 'workspace'" title="建立工作區" @close="dialog = null">
     <form @submit.prevent="createWorkspace">
@@ -672,62 +624,29 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     </form>
   </ModalDialog>
 
-  <ModalDialog
-    v-if="dialog === 'table'"
-    title="建立新的 Table"
-    size="lg"
-    @close="dialog = null">
-    <TableForm @save="createTable" @close="dialog = null" />
-  </ModalDialog>
+  <SchemaPanel v-if="dialog === 'field' || dialog === 'field-settings'" ref="schemaPanel"
+    :title="dialog === 'field' ? '新增欄位' : `欄位設定：${editingField.label}`"
+    :dirty="!!schemaEditor?.hasDraft?.()" :busy="schemaWorking" @close="dialog = null">
+    <p v-if="schemaLoading" role="status">正在讀取資料表…</p>
+    <div v-if="schemaError" class="alert alert-danger" role="alert">
+      {{ schemaError }}
+      <template v-if="schemaConflict">
+        <p>草稿已保留。載入最新結構後，請檢查內容再儲存。</p>
+        <button type="button" class="btn btn-outline-danger" :disabled="schemaBusy" @click="reloadSchema">載入最新結構並保留草稿</button>
+      </template>
+      <button v-else-if="schemaUnavailable && dialog === 'field'" type="button" class="btn btn-link" @click="openField">重新讀取</button>
+    </div>
+    <fieldset v-if="!schemaLoading && !(schemaUnavailable && dialog === 'field')" :disabled="schemaWorking || schemaConflict || schemaUnavailable" class="schema-content">
+      <FieldSettingsDialog v-if="dialog === 'field-settings'" ref="schemaEditor"
+        :table="selectedTable" :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField" :busy="schemaBusy || reorderBusy"
+        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @move="runSchemaAction(moveField, $event)"
+        @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
+      <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :has-records="hasRecords" :busy="schemaBusy"
+        @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />
+    </fieldset>
+  </SchemaPanel>
 
-  <ModalDialog v-if="dialog === 'import'" title="匯入 Excel" size="xl" @close="dialog = null">
-    <ImportForm @imported="onImported" @close="dialog = null" />
-  </ModalDialog>
-
-  <ModalDialog v-if="dialog === 'field-settings' && editingField" :title="`欄位設定：${editingField.label}`" size="lg" @close="dialog = null">
-    <FieldSettingsDialog
-      :table="selectedTable"
-      :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField"
-      :busy="reorderBusy"
-      @rename="renameField"
-      @set-display="setDisplayField"
-      @move="moveField"
-      @change-formula="changeFormula"
-      @remove="deleteFieldFromSettings" />
-  </ModalDialog>
-
-  <ModalDialog v-if="dialog === 'field'" title="新增欄位" size="lg" @close="dialog = null">
-    <AddFieldDialog
-      :table="selectedTable"
-      :has-records="hasRecords"
-      @save="createField"
-      @detail-created="onDetailCreated"
-      @close="dialog = null" />
-  </ModalDialog>
-
-  <ModalDialog
-    v-if="dialog === 'record'"
-    :title="recordDialogTitle"
-    size="record"
-    @close="dialog = null">
-    <RecordForm
-      :table="selectedTable"
-      :record="editingRecord"
-      :readonly="!canEditRecords()"
-      @save="saveRecord"
-      @synced="onRecordSynced"
-      @open-source="openLinkedRecord"
-      @close="dialog = null" />
-  </ModalDialog>
-
-  <LinkedRecordModal
-    v-if="linkedPreview"
-    :table-id="linkedPreview.tableId"
-    :record-id="linkedPreview.recordId"
-    :label="linkedPreview.label || ''"
-    @open-source="openLinkedRecord"
-    @saved="onLinkedSaved"
-    @close="linkedPreview = null" />
+  <RecordDetailPanel v-if="detailTarget" ref="detailPanel" :target="detailTarget" @changed="onDetailChanged" @close="detailTarget = null" />
 
   <ModalDialog v-if="dialog === 'members'" title="成員與權限" @close="dialog = null">
     <MembersPanel />

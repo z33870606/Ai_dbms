@@ -1,84 +1,40 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
-import { api } from '../api';
-import { canManageSchema, fieldTypeNames, store } from '../store';
-
-const emit = defineEmits(['create', 'import', 'open', 'presets', 'demo']);
-
-const presets = ref([]);
-const workspaceName = computed(() => store.user?.workspace?.name || '我的工作區');
-
-onMounted(async () => {
-  if (!canManageSchema()) return;
-  try {
-    presets.value = await api('/api/field-presets');
-  } catch {
-    presets.value = [];
-  }
-});
+import { computed, ref, watch } from 'vue';
+import { canManageSchema, store } from '../store';
+import { downloadWorkbook } from '../api';
+const selected = ref([]), exporting = ref(false), exportError = ref('');
+watch(() => store.currentWorkspaceId, () => { selected.value = []; exportError.value = ''; });
+async function exportTables() {
+  exporting.value = true; exportError.value = '';
+  try { await downloadWorkbook(selected.value); }
+  catch (caught) { exportError.value = caught.message; }
+  finally { exporting.value = false; }
+}
+const emit = defineEmits(['create', 'open']);
+const search = ref('');
+const tables = computed(() => store.tables.filter(table => table.name.toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase())));
 </script>
-
 <template>
   <section class="home">
-    <article class="home-hero">
-      <p class="home-kicker">{{ workspaceName }}</p>
-      <h2>一起把資料填成表。</h2>
-      <p class="home-lead">建立新資料表或直接匯入 Excel，並一鍵套用工作區常用欄位，快速完成配置。</p>
-      <div v-if="canManageSchema()" class="d-flex flex-wrap gap-2">
-        <button class="btn btn-mint" type="button" @click="emit('create')">建立 Table</button>
-        <button class="btn btn-outline-secondary" type="button" @click="emit('demo')">匯入訂單範例</button>
-      </div>
-    </article>
-
-    <div class="home-split" :class="{ single: !canManageSchema() }">
-      <section class="home-panel">
-        <header>
-          <span>資料表</span>
-          <b class="home-count">{{ store.tables.length }}</b>
-        </header>
-        <div class="home-scroll">
-          <button
-            v-for="table in store.tables"
-            :key="table.id"
-            class="home-row"
-            type="button"
-            @click="emit('open', table.id)">
-            <span>{{ table.name }}</span>
-            <small>{{ table.fields?.length || 0 }} 個欄位</small>
-            <span class="home-chevron" aria-hidden="true">›</span>
-          </button>
-          <p v-if="!store.tables.length" class="home-empty">這個工作區還沒有 Table。</p>
-        </div>
-      </section>
-
-      <section v-if="canManageSchema()" class="home-panel">
-        <header>
-          <span>常用欄位</span>
-          <b class="home-count">{{ presets.length }}</b>
-          <button class="icon-button home-add" type="button" aria-label="新增常用欄位" @click="emit('presets')">＋</button>
-        </header>
-        <div class="home-scroll">
-          <button
-            v-for="preset in presets"
-            :key="preset.id"
-            class="home-row"
-            type="button"
-            @click="emit('presets')">
-            <span>{{ preset.label }}</span>
-            <small>{{ fieldTypeNames[preset.type] || preset.type }}</small>
-          </button>
-          <p v-if="!presets.length" class="home-empty">還沒有常用欄位。按＋可以新增。</p>
-        </div>
-      </section>
+    <header class="home-toolbar">
+      <h2 class="h4 mb-0">資料表</h2>
+      <input v-model="search" type="search" class="form-control" aria-label="尋找資料表" placeholder="尋找資料表">
+      <button v-if="canManageSchema()" type="button" class="btn btn-mint" @click="emit('create')">建立與範本</button>
+    </header>
+    <div class="d-flex align-items-center gap-2 my-2">
+      <button class="btn btn-outline-secondary" :disabled="exporting || !selected.length || selected.length > 20" @click="exportTables">{{ exporting ? '匯出中…' : `匯出 Excel（${selected.length} 張）` }}</button>
+      <span class="small text-secondary">最多 20 張、合計十萬筆完整資料；連結欄輸出記錄 ID。</span>
     </div>
-
-    <section v-if="canManageSchema()" class="home-panel home-steps">
-      <header><span>步驟</span></header>
-      <ol>
-        <li><b>01</b><span>建立 Table<small>從空白開始，或直接匯入現有檔案</small></span></li>
-        <li><b>02</b><span>配置欄位<small>自訂結構，或一鍵套用工作區常用欄位</small></span></li>
-        <li><b>03</b><span>填入資料<small>開始新增紀錄，輕鬆管理每一筆數據</small></span></li>
-      </ol>
+    <p v-if="exportError" role="alert" class="text-danger">{{ exportError }}</p>
+    <section class="home-panel" aria-label="工作區資料表">
+      <div v-for="table in tables" :key="table.id" class="d-flex align-items-center gap-2">
+      <input v-model="selected" :value="table.id" type="checkbox" :disabled="exporting" :aria-label="`選取 ${table.name} 匯出`">
+      <button class="home-row" type="button" @click="emit('open', table.id)">
+        <span>{{ table.name }}</span><small>{{ table.fields?.length || 0 }} 個欄位</small><span class="home-chevron" aria-hidden="true">›</span>
+      </button>
+      </div>
+      <p v-if="!store.tables.length" class="home-empty">這個工作區還沒有資料表。<template v-if="!canManageSchema()">請聯絡管理者建立。</template></p>
+      <p v-else-if="!tables.length" class="home-empty">沒有符合名稱的資料表。</p>
     </section>
   </section>
 </template>

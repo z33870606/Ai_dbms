@@ -119,3 +119,20 @@ export function buildQuery(params) {
   });
   return query.toString();
 }
+
+export async function downloadWorkbook(tableIds) {
+  const request = authClient ? authClient.fetch.bind(authClient) : fetch;
+  const headers = { 'Content-Type': 'application/json' };
+  if (workspaceId) headers['X-Workspace-Id'] = workspaceId;
+  const response = await request('/api/exports/xlsx', { method: 'POST', headers, body: JSON.stringify({ tableIds }) });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new ApiError(errorMessage(response.status, payload), response.status, payload);
+  }
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'TableMint.xlsx';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

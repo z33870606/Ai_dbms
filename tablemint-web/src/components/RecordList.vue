@@ -8,6 +8,7 @@ import ViewPanel from './ViewPanel.vue';
 import ReportPanel from './ReportPanel.vue';
 
 const props = defineProps({
+  analysis: Boolean,
   table: { type: Object, required: true },
 });
 const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'field-menu']);
@@ -21,12 +22,18 @@ const labels = ref({});
 const error = ref('');
 const loading = ref(false);
 const viewDefinition = ref(null);
-const reportOpen = ref(false), reportRevision = ref(0);
+const viewPanel = ref(null);
+const reportRevision = ref(0);
+const reportVisited = ref(false);
+watch(() => props.analysis, active => { if (active) reportVisited.value = true; }, { immediate: true });
 function applyView(definition) { viewDefinition.value = definition; page.value = 1; load(); }
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
-const columnsOpen = ref(false);
 const storedKeys = ref(null);
 const textField = computed(() => firstTextField(props.table));
+const reportDefinition = computed(() => ({ filters: [
+  ...(viewDefinition.value?.filters || []),
+  ...(search.value.trim() && textField.value ? [{ fieldId: textField.value.id, operator: 'contains', value: search.value.trim() }] : []),
+] }));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const shownFields = computed(() => {
   if (viewDefinition.value?.visibleFieldIds) return viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean);
@@ -67,7 +74,6 @@ function toggleColumn(field) {
 }
 
 async function load() {
-  reportRevision.value++;
   const seq = ++loadSeq;
   loading.value = true;
   error.value = '';
@@ -124,6 +130,7 @@ async function resolveLinks(records) {
 }
 
 async function onRecordSaved(saved) {
+  reportRevision.value++;
   if (viewDefinition.value) { await load(); emit('changed'); return; }
   const index = items.value.findIndex(item => item.id === saved.id);
   if (index < 0) return;
@@ -138,6 +145,7 @@ async function remove(record) {
   if (!await confirmAction('刪除這筆資料？', '這筆資料會從列表移除。')) return;
   try {
     await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
+    reportRevision.value++;
     showToast('資料已刪除');
     emit('changed');
     await load();
@@ -147,6 +155,7 @@ async function remove(record) {
 }
 
 async function onCreated() {
+  reportRevision.value++;
   await load();
   if (page.value < pageCount.value) showToast('新資料在最後一頁');
   emit('changed');
@@ -161,7 +170,6 @@ watch(() => props.table.id, () => {
   viewDefinition.value = null;
   page.value = 1;
   search.value = '';
-  columnsOpen.value = false;
   labels.value = {};
   storedKeys.value = readStored();
   load();
@@ -170,45 +178,51 @@ onMounted(() => {
   storedKeys.value = readStored();
   load();
 });
-defineExpose({ load });
+defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
 </script>
 
 <template>
-  <ViewPanel :key="table.id" :table="table" @apply="applyView" />
-  <button type="button" class="btn btn-outline-secondary mb-3" @click="reportOpen = !reportOpen">{{ reportOpen ? '隱藏報表' : '顯示報表' }}</button>
-  <ReportPanel v-if="reportOpen" :table="table" :definition="viewDefinition ? { ...viewDefinition, filters: [...(viewDefinition.filters || []), ...(search.trim() && textField ? [{ fieldId: textField.id, operator: 'contains', value: search.trim() }] : [])] } : { filters: search.trim() && textField ? [{ fieldId: textField.id, operator: 'contains', value: search.trim() }] : [] }" :revision="reportRevision" />
-  <div v-if="error" class="alert alert-danger">{{ error }}</div>
-  <div v-else-if="loading && !items.length && !search" class="panel-card empty-state">正在讀取資料…</div>
-  <div v-else class="panel-card">
-    <div class="panel-toolbar">
-      <div class="toolbar-filters">
-        <div class="search-box">
+  <div class="panel-card record-workspace">
+    <ViewPanel ref="viewPanel" :key="table.id" :table="table" @apply="applyView">
+      <template #search>
+        <label class="toolbar-search">
+          <span class="visually-hidden">{{ textField ? `搜尋 ${textField.label}` : '搜尋資料' }}</span>
           <input
             v-model="search"
+            class="form-control"
+            type="search"
             :placeholder="textField ? `搜尋 ${textField.label}` : '沒有可搜尋的文字欄'"
             :disabled="!textField">
-        </div>
-        <div v-if="!viewDefinition" class="column-picker">
-          <button class="btn btn-outline-secondary" type="button" @click="columnsOpen = !columnsOpen">顯示欄位</button>
-          <div v-if="columnsOpen" class="column-menu">
+        </label>
+      </template>
+      <template #actions>
+        <button v-if="!analysis && canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
+      </template>
+      <template #personal-columns>
+        <details v-if="!viewDefinition" class="personal-columns">
+          <summary>預設列表的個人顯示欄位</summary>
+          <p class="small text-secondary">立即套用並保存在此瀏覽器；下方檢視設定的顯示欄位則需按「套用條件」或儲存共用檢視。</p>
+          <div class="d-flex flex-wrap gap-3">
             <label v-for="field in fields" :key="field.id">
               <input type="checkbox" :checked="isShown(field)" @change="toggleColumn(field)">
               <span>{{ field.label }}</span>
             </label>
           </div>
-        </div>
-      </div>
-      <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
-    </div>
-    <div v-if="!items.length && !canEditRecords()" class="empty-state">
-      <h3>{{ search ? '沒有符合的資料' : '還沒有資料' }}</h3>
+        </details>
+      </template>
+    </ViewPanel>
+    <ReportPanel v-if="reportVisited" v-show="analysis" :active="analysis" :table="table" :definition="reportDefinition" :revision="reportRevision" @edit-filters="viewPanel?.openSettings()" />
+    <div v-show="!analysis">
+    <div v-if="error" class="alert alert-danger m-3" role="alert">{{ error }} <button type="button" class="btn btn-outline-danger btn-sm" @click="load">重試載入資料</button></div>
+    <div v-else-if="loading && !items.length" class="empty-state" role="status">正在讀取資料…</div>
+    <div v-else-if="!items.length && !canEditRecords()" class="empty-state">
+      <h3>{{ search || viewDefinition?.filters?.length ? '沒有符合的資料' : '還沒有資料' }}</h3>
       <p>目前沒有可顯示的資料。</p>
     </div>
     <template v-else>
-      <p class="grid-hint">
-        單擊選取格子，雙擊或按 Enter 編輯；Tab 存檔並移到下一格，Esc 取消。可從 Excel 複製多格後按 Ctrl+V 貼上。
-        <span v-if="search && !items.length">沒有符合的資料。</span>
-      </p>
+      <p v-if="loading" class="px-3 pt-2 mb-0 small text-secondary" role="status">正在更新資料…</p>
+      <p v-if="!items.length" class="grid-hint">{{ search || viewDefinition?.filters?.length ? '沒有符合的資料。' : '還沒有資料，可從下方新增列開始。' }}</p>
+      <details class="grid-help"><summary>操作說明</summary><p>雙擊或 Enter 編輯；Tab 儲存並移到下一格，Esc 取消。Ctrl+V 貼上多格資料。</p></details>
       <DataGrid
         :table="table"
         :fields="shownFields"
@@ -234,5 +248,6 @@ defineExpose({ load });
         </div>
       </div>
     </template>
+    </div>
   </div>
 </template>

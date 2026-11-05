@@ -2,17 +2,29 @@
 import { computed, ref } from 'vue';
 import { api, apiUpload } from '../api';
 import { fieldTypeNames, showToast } from '../store';
+import { createTransferRetry } from '../transferRetry';
 
+const props = defineProps({ preview: Object });
+const deduplicate = ref(false);
 const fieldTypes = ['text', 'number', 'date', 'singleSelect'];
 
-const emit = defineEmits(['imported', 'close']);
+const emit = defineEmits(['imported', 'close', 'failed']);
 const fileInput = ref(null);
 const fileName = ref('');
 const name = ref('');
 const fields = ref([]);
 const rows = ref([]);
-const busy = ref(false);
+const busy = ref(false), error = ref('');
+const retry = createTransferRetry(), uncertain = ref(false);
+defineExpose({ hasDraft: () => !!fileName.value, isBusy: () => busy.value, submit });
 
+if (props.preview) {
+  fileName.value = props.preview.suggestedName;
+  name.value = props.preview.suggestedName;
+  fields.value = props.preview.fields.map(field => ({ ...field, required: false, numberMode: field.numberMode || 'decimal', optionsText: '' }));
+  rows.value = props.preview.rows.map(row => [...row]);
+}
+const uniqueRows = computed(() => [...new Map(rows.value.map(row => [JSON.stringify(row), row])).values()]);
 const issues = computed(() => {
   const found = [];
   fields.value.forEach((field, index) => {
@@ -46,7 +58,8 @@ async function onFile(event) {
   const file = event.target.files?.[0];
   if (!file) return;
   const selectedName = file.name;
-  busy.value = true;
+  if (busy.value) return;
+  busy.value = true; error.value = '';
   try {
     const preview = await apiUpload('/api/imports/xlsx', file);
     fileName.value = selectedName;
@@ -59,12 +72,8 @@ async function onFile(event) {
       optionsText: '',
     }));
     rows.value = preview.rows.map(row => [...row]);
-  } catch (error) {
-    showToast(error.message, 'error');
-    fileName.value = '';
-    name.value = '';
-    fields.value = [];
-    rows.value = [];
+  } catch (caught) {
+    error.value = caught.message;
   } finally {
     busy.value = false;
     if (fileInput.value) fileInput.value.value = '';
@@ -91,9 +100,17 @@ function useDistinctOptions(field, index) {
 }
 
 async function submit() {
+  if (busy.value) return false;
+  if (retry.body) return sendImport(retry.body);
+  if (!name.value.trim() || issues.value.length) {
+    error.value = '請填寫資料表名稱並修正預覽中的格式錯誤。';
+    emit('failed', error.value);
+    return false;
+  }
   if (!fields.value.length) {
     showToast('至少要留下一個欄位。', 'error');
-    return;
+    emit('failed', '至少要留下一個欄位。');
+    return false;
   }
   const payloadFields = fields.value.map(field => {
     const item = {
@@ -109,21 +126,32 @@ async function submit() {
   });
   if (payloadFields.some(field => !field.label)) {
     showToast('每個欄位都要有顯示名稱。', 'error');
-    return;
+    emit('failed', '每個欄位都要有顯示名稱。');
+    return false;
   }
   if (payloadFields.some(field => field.type === 'singleSelect' && !field.options.length)) {
     showToast('單選欄位至少要有一個選項。', 'error');
     return;
   }
-  busy.value = true;
+  return sendImport(retry.prepare({ name: name.value.trim(), fields: payloadFields, rows: deduplicate.value ? uniqueRows.value : rows.value }));
+}
+
+async function sendImport(body) {
+  busy.value = true; error.value = '';
   try {
     const table = await api('/api/tables/import', {
       method: 'POST',
-      body: { name: name.value.trim(), fields: payloadFields, rows: rows.value },
+      body,
     });
+    if (!table?.id) throw new Error('伺服器回應不完整，請重試確認。');
+    retry.success(); uncertain.value = false;
     emit('imported', table);
-  } catch (error) {
-    showToast(error.message, 'error');
+    return true;
+  } catch (caught) {
+    uncertain.value = retry.failure(caught);
+    error.value = caught.message;
+    emit('failed', error.value);
+    return false;
   } finally {
     busy.value = false;
   }
@@ -132,7 +160,9 @@ async function submit() {
 
 <template>
   <form @submit.prevent="submit">
-    <div class="form-field">
+    <p v-if="busy" role="status">建立資料表中…</p><p v-if="error" role="alert" class="text-danger">{{error}}</p>
+    <fieldset :disabled="busy || uncertain">
+    <div v-if="!preview" class="form-field">
       <span>Excel 檔 <b>*</b></span>
       <label class="file-picker">
         <input ref="fileInput" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" :disabled="busy" @change="onFile">
@@ -142,10 +172,11 @@ async function submit() {
     </div>
     <template v-if="fields.length">
       <label class="form-field mt-3">
-        <span>Table 名稱 <b>*</b></span>
+        <span>資料表名稱 <b>*</b></span>
         <input v-model="name" class="form-control" required maxlength="200">
       </label>
 
+      <label><input v-model="deduplicate" type="checkbox"> 整列完全相同才去重（{{ rows.length - uniqueRows.length }} 筆重複）</label>
       <section class="import-block">
         <header>欄位</header>
         <div class="import-fields">
@@ -199,7 +230,12 @@ async function submit() {
     </template>
     <div class="d-flex justify-content-end gap-2 mt-3">
       <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>
-      <button class="btn btn-mint" type="submit" :disabled="busy || !fields.length || issues.length > 0">建立 Table</button>
+      <button class="btn btn-mint" type="submit" :disabled="busy || !fields.length || issues.length > 0">建立資料表</button>
     </div>
+  </fieldset>
+  <div v-if="uncertain" class="alert alert-warning" role="alert">
+    <p>尚未確認這次匯入結果。原送出內容已保留，請先重試確認，避免重複建立；關閉或重新整理會失去這份重試資料。</p>
+    <button type="button" class="btn btn-mint" :disabled="busy" @click="submit">重試確認匯入結果</button>
+  </div>
   </form>
 </template>

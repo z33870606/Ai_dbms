@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_CORE||'playwright-core');
+const browser=await chromium.launch({channel:process.env.E2E_BROWSER||'msedge',headless:true});
+const page=await browser.newPage({viewport:{width:1440,height:1000}}), base=process.argv[2]||'http://127.0.0.1:5173', shots=process.env.E2E_SHOTS;
+const errors=[];page.on('pageerror',e=>errors.push(e.message));
+async function api(path,method='GET',data){const r=await page.request.fetch(base+path,{method,data});assert.ok(r.ok(),(await r.text()).slice(0,500));return r.json();}
+const button=name=>page.getByRole('button',{name,exact:true});
+try {
+ const table=await api('/api/tables','POST',{name:`流程驗收${Date.now()}`,fields:[{fieldKey:'name',label:'名稱',type:'text'}]});
+ const path=`/api/tables/${table.id}/automations`;
+ const definition={trigger:'create',conditions:[],actions:[{fieldId:table.fields[0].id,value:'自動值'}]};
+ const rule=await api(path,'POST',{name:'原規則',enabled:true,definition});
+ await page.goto(`${base}/#table-${table.id}`);await button('流程').click();await button('編輯規則').click();
+ await page.getByLabel('規則名稱',{exact:true}).fill('我的草稿');
+ await button('清空草稿').click();await button('繼續編輯').focus();await page.keyboard.press('Escape');
+ assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'我的草稿');
+ await button('編輯規則').click();await button('繼續編輯').click();
+ await api(`${path}/${rule.id}`,'PUT',{name:'他人名稱',enabled:false,definition,expectedVersion:rule.version});
+ await button('儲存規則').click();await button('載入最新規則並保留草稿').waitFor();assert.ok(await button('儲存規則').isDisabled());
+ await button('重新載入規則與紀錄').click();await button('載入最新規則並保留草稿').waitFor();
+ await button('載入最新規則並保留草稿').click();await page.getByText(/已載入最新版本並保留修改/).waitFor();
+ assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'我的草稿');assert.equal(await page.getByLabel('啟用規則',{exact:true}).isChecked(),false);
+ await button('儲存規則').click();await page.getByText('規則已儲存',{exact:true}).waitFor();
+ let saved=(await api(path))[0];assert.equal(saved.name,'我的草稿');assert.equal(saved.enabled,false);
+ await page.reload();await button('流程').click();await button('編輯規則').click();assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'我的草稿');
+ console.log('PASS discard guards, Escape, real concurrent rule conflict, explicit merge preserves untouched enabled state, save and refresh');
+
+ saved=await api(`${path}/${rule.id}`,'PUT',{name:'另一版本',enabled:true,definition,expectedVersion:saved.version});
+ await button('啟用').click();await page.getByRole('alert').getByText(/規則已變更/).waitFor();
+ assert.equal((await api(path))[0].enabled,true);
+ await button('重新載入規則與紀錄').click();await button('停用').waitFor();await button('停用').click();await button('啟用').waitFor();
+ const url=`**${path}/logs`;await page.route(url,r=>r.fulfill({status:503,json:{detail:'紀錄暫時無法讀取'}}));
+ await button('重新載入規則與紀錄').click();await page.getByRole('alert').getByText('紀錄暫時無法讀取').waitFor();assert.equal(await page.getByText('尚無執行紀錄。',{exact:true}).count(),0);
+ await page.unroute(url);await button('重新載入規則與紀錄').click();await page.getByText('尚無執行紀錄。',{exact:true}).waitFor();
+ await page.getByLabel('規則名稱',{exact:true}).fill('保留的草稿');
+ await page.route(`**${path}/${rule.id}`,r=>r.fulfill({status:403,json:{detail:'Denied'}}));await button('儲存規則').click();await page.getByText('你目前沒有管理規則的權限。',{exact:true}).waitFor();assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'保留的草稿');await page.unroute(`**${path}/${rule.id}`);
+ await button('清空草稿').click();await button('放棄草稿').click();assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'');
+ await button('新增規則條件').click();await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>getComputedStyle(document.querySelector('.sidebar')).transform==='matrix(1, 0, 0, 1, -236, 0)');
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+ if(shots)await page.screenshot({path:`${shots}/batch6-mobile.png`,fullPage:true});
+ await button('清空草稿').click();await button('放棄草稿').click();
+ console.log('PASS real toggle conflict, explicit retry, injected read/write errors, no false empty state, mobile controls');
+
+ await page.setViewportSize({width:1440,height:1000});
+ const record=await api(`/api/tables/${table.id}/records`,'POST',{data:{name:'簽核資料'}});
+ await button('資料').click();await page.reload();await page.locator('.grid-open').first().click();
+ await page.getByLabel('簽核意見').fill('保留意見');
+ const recordPath=`/api/tables/${table.id}/records/${record.id}`;
+ await api(recordPath,'PATCH',{data:{name:'他人更新'},expectedVersion:record.version});
+ await button('提交已儲存版本').click();await button('載入最新簽核狀態').waitFor();assert.ok(await button('提交已儲存版本').isDisabled());
+ await button('載入最新簽核狀態').click();await page.getByText(/已載入最新狀態/).waitFor();assert.equal(await page.getByLabel('簽核意見').inputValue(),'保留意見');
+ assert.equal(await page.locator('.side-panel .record-fields input').first().inputValue(),'他人更新');
+ await button('提交已儲存版本').click();await page.getByRole('heading',{name:'簽核：待審',exact:true}).waitFor();
+ let latest=await api(recordPath);await api(`${recordPath}/approval`,'POST',{action:'approve',expectedVersion:latest.version,comment:'其他管理員核准'});
+ await page.getByLabel('簽核意見').fill('尚未送出的意見');await button('退回').click();await button('載入最新簽核狀態').click();await page.getByRole('heading',{name:'簽核：已核准',exact:true}).waitFor();await page.getByText(/未送出的意見：尚未送出的意見/).waitFor();
+ assert.equal((await api(recordPath)).approval.history.length,2);await button('清除意見').click();await button('關閉資料詳情').click();
+ await page.reload();await page.locator('.grid-open').first().click();await page.getByRole('heading',{name:'簽核：已核准',exact:true}).waitFor();
+ console.log('PASS real stale approval submit and concurrent review conflict, preserved comment, explicit refresh, no replay, persisted history');
+ await button('關閉資料詳情').click();
+ const second=await api(`/api/tables/${table.id}/records`,'POST',{data:{name:'讀取中斷驗收'}});
+ await page.reload();await page.locator('.grid-table tbody tr').filter({hasText:'讀取中斷驗收'}).locator('.grid-open').click();
+ const secondPath=`/api/tables/${table.id}/records/${second.id}`;
+ await page.route(`**${secondPath}`,r=>r.fulfill({status:503,json:{detail:'讀取失敗'}}));
+ await button('提交已儲存版本').click();await page.getByText('操作已送出，但無法載入結果。請先載入最新簽核狀態。',{exact:true}).waitFor();
+ assert.ok(await button('提交已儲存版本').isDisabled());await page.unroute(`**${secondPath}`);
+ await button('載入最新簽核狀態').click();await page.getByRole('heading',{name:'簽核：待審',exact:true}).waitFor();
+ assert.equal((await api(secondPath)).approval.history.length,1);
+ assert.deepEqual(errors,[]);console.log('PASS committed approval followed by injected read failure recovers without replay');
+
+} finally {await browser.close();}

@@ -9,6 +9,14 @@ namespace TableMint.Infrastructure.Persistence;
 public sealed class PostgresRecordRepository(AppDbContext dbContext)
     : IRecordRepository
 {
+    public Task LockWorkspaceWritesAsync(Guid tenantId, CancellationToken cancellationToken)
+    {
+        if (dbContext.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Workspace write locks require an active transaction.");
+
+        return ApprovalGuard.Lock(dbContext, tenantId, cancellationToken);
+    }
+
     public async Task AddAsync(
         DomainRecord record,
         CancellationToken cancellationToken)

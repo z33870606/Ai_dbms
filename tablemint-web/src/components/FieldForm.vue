@@ -21,6 +21,8 @@ const props = defineProps({
 });
 const emit = defineEmits(['save', 'close']);
 const draft = reactive(emptyFieldDraft());
+const baseline = JSON.stringify(draft);
+defineExpose({ hasDraft: () => baseline !== JSON.stringify(draft) });
 const targetFields = ref([]);
 const rollupChoices = ref([]);
 const formulaValid = ref(false);

@@ -6,12 +6,12 @@ namespace TableMint.Infrastructure.Imports;
 
 public static class XlsxGridReader
 {
-    public static (string SheetName, IReadOnlyList<IReadOnlyList<SpreadsheetCell>> Rows) Read(Stream stream)
+    public static (string SheetName, IReadOnlyList<IReadOnlyList<SpreadsheetCell>> Rows) Read(Stream stream, string? sheetName = null)
     {
         try
         {
             using var workbook = new XLWorkbook(stream);
-            var sheet = workbook.Worksheets.FirstOrDefault();
+            var sheet = sheetName is null ? workbook.Worksheets.FirstOrDefault() : workbook.Worksheets.FirstOrDefault(item => item.Name == sheetName);
             if (sheet is null)
             {
                 throw new RequestValidationException(
@@ -29,6 +29,8 @@ public static class XlsxGridReader
 
             var lastRow = used.LastRow().RowNumber();
             var lastColumn = used.LastColumn().ColumnNumber();
+            if (lastRow > SpreadsheetPreviewBuilder.MaxDataRows + 1 || lastColumn > SpreadsheetPreviewBuilder.MaxColumns)
+                throw new RequestValidationException("spreadsheet_too_large", "Each worksheet supports 500 data rows and 40 columns.");
             var rows = new List<IReadOnlyList<SpreadsheetCell>>(lastRow);
             for (var rowNumber = 1; rowNumber <= lastRow; rowNumber++)
             {
