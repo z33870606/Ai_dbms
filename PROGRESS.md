@@ -15,7 +15,7 @@
 - **第 4 階段範本中心第一批（已驗證，待使用者操作確認）**：「建立與範本 → 應用範本」三個範本（訂單管理、維修工單、活動報名），預覽表／欄位類型／預設檢視，可選範例資料；整組單一交易、名稱衝突整組加編號、operationId 重試不重複。原訂單範例改由同一引擎產生。無 migration。（已合併 main）
 - **第 6 階段儀表板第一批（已驗證，已合併 main，PR #10）**：側欄「儀表板」；工作區可有多個共用儀表板，admin 編輯、其他角色唯讀；數字卡與長條圖（筆數／加總／平均、AND 篩選、依欄位分組），後端沿用報表聚合即時計算全部資料；按鈕調整順序與小／中／大尺寸，版本衝突保留草稿。新增 `dashboards` 表與 migration。
 - **第 5 階段表單設計器第一批（已驗證，已合併 main，PR #11）**：「設計 → 表單設定」可加群組（可預設收合）、欄位或群組的條件顯示（等於／不等於／有填／沒填，只能用排在前面的欄位）、新增時預設值（日期可選今天）；預覽可試填。後端同樣判斷：隱藏欄位不檢查必填、值保留；表單、格線新增列、明細與 API 新增沒送的欄位補預設值。無 migration。
-- **第 7 階段流程設計器第一批（已驗證，分支 `feature/flow-designer`，待使用者操作確認）**：規則可在送審／核准／退回時觸發，與簽核同一交易；同筆動作可設「今天」；新動作「在另一張表新增一筆」（固定值／本筆欄位／今天／連到本筆，選表後依名稱自動建議）。新資料走預設值、驗證、連結與簽核鎖檢查，不觸發目標表規則；規則失敗整條略過並記錄，儲存與簽核照常。流程模式加「簽核流程與連動規則」，卡片列出新增內容並可開啟目標表。無 migration。
+- **第 7 階段流程設計器第一批（已驗證，分支 `feature/flow-designer`）**：規則可在送審／核准／退回時觸發，與簽核同一交易；同筆動作可設「今天」；新動作「在另一張表新增一筆」（固定值／本筆欄位／今天／連到本筆，選表後依名稱自動建議）。新資料走預設值、驗證、連結與簽核鎖檢查，不觸發目標表規則；規則失敗整條略過並記錄，儲存與簽核照常。流程模式加「簽核流程與連動規則」，卡片列出新增內容並可開啟目標表。無 migration。
 - **第 7 階段流程視覺化第一批（已驗證，待使用者操作確認）**：「流程」模式顯示儲存處理順序、每條自動化規則的「當 → 如果 → 就」卡片（執行編號、覆蓋／快照／不連鎖提示、失效欄位警示、最近紀錄統計）與簽核狀態說明；卡片可直接編輯與啟停。純前端，無新 API 或 migration。
 
 ## 最近驗證（2026-11-06，凍結版 `main` d183aae，分支 `release/team-1109`）
@@ -38,7 +38,7 @@
 
 **里程碑二：2026-11-15 教授討論版**：依序嘗試儀表板（第一批已合併）→ 表單設計器（第一批已合併）→ 流程設計器（第一批已完成，見本批）→ 歷程與復原。落後時依序延後第 8 階段、表單分享、儀表板拖拉；不穩則以里程碑一版本展示。
 
-每批：分支開發 → 測試與瀏覽器 UI/UX 驗收 → 使用者實際操作 → 授權後推送 → 下一批另開對話。
+每批：分支開發 → 測試與瀏覽器 UI/UX 驗收（2026-11-06 起作為每批驗收標準）→ 授權後推送 → 下一批另開對話。使用者於第二里程碑各階段完成後統一全面測試，尚未進行。
 
 **持續項目**
 1. **P1 代表性使用者驗收**：至少兩種領域情境，涵蓋建表、關聯、輸入、查詢／報表及流程；記錄卡點、協助次數與結果，補齊角色與跨工作區拒絕案例。情境併入範本中心與各階段驗收，不另排測試日。
@@ -74,5 +74,5 @@
 - 完成：Application `Automations.cs`（AutomationAction.Source today、AutomationCreate／AutomationMapping、ValidateCreatesAsync、Compatible／ConvertValue、AutomationEngine 回傳 AutomationOutcome 並以 CommitAsync 在本筆寫入後新增）；`Approvals.cs` 新增 ApprovalManagement（交易＋工作區鎖＋轉換＋簽核觸發規則）；RecordManagement 新增／修改後提交跨表新增並重新讀取本筆；`IRecordRepository.EnsureCanAddAsync`／`ExemptFromApprovalLock`（Postgres 由 AppDbContext.ApprovalExemptions 讓 ApprovalGuard 暫時放行本筆）；PostgresApprovalRepository 沿用外層交易；ApprovalsController 改用 ApprovalManagement。前端 `flowDiagram.js`（triggerNames、approvalFlow、compatible、mappingSources、suggestMappings、createPayload、跨表說明與錯誤翻譯）、`AutomationPanel.vue`（新觸發、今天、新增資料區塊、鎖定提醒、簽核泳道、開啟目標表）、TableWorkspace／App 轉送 open-table、styles 七步處理順序。
 - 驗證：後端 Application 96、Infrastructure 79（新增 `FlowAutomationTests` 7 項：核准設今天＋跨表新增連回本筆＋母表計數回寫＋不連鎖＋之後鎖定、送審／退回觸發與條件、新增失敗整條略過且簽核成功、待審祖先鎖與單選名稱對應失敗只記錯、新增觸發連到新本筆且批次失敗整批回復、16 種不合法設定拒絕、三個並行核准只成功一次且只新增一筆）、WebApi 61，共 236 項通過（Release，PostgreSQL 專用 `tablemint_test`）。前端純邏輯 92 項（新增 8）、Vite 建置通過。瀏覽器（Edge headless）新增 `flow-designer.e2e.mjs`：鍵盤開新規則、核准觸發與今天、沒選表就近提示、選表自動建議對應與鎖定提醒、卡片白話與簽核泳道、在資料詳情送審核准後結案日期＝今天且出貨紀錄新增一筆並跟著鎖定、條件不符與新增失敗的統計及白話錯誤、409 保留草稿並合併最新、後端拒絕新增到本表、從卡片開啟目標表、刷新保存、390px 無水平溢出。回歸：既有 23 支加新 flow-designer 共 24 支全部通過（grid～form-designer、flow-designer 對 5100；creation、transfer、transfer-retry、templates 對 5101；viewer 經 Vite 5181 轉 5101）。操作中修正：選好目標表後清掉「請選擇資料表」的舊提示；處理順序改為七格不再斷行；窄畫面隱藏對應列的「＝」。
 - 測試環境：後端輸出到暫存 artifacts 目錄，另開 5100（免登入＋範例資料，新建 `tablemint_flow_1115`）、5101（Development＋BypassAuth，`tablemint_test`）、Vite 5181（轉 5101）；未動 `TableMint.WebApi/wwwroot`、5080 與其他連接埠。
-- 仍待處理：使用者操作確認；之後候選（依優先）：修改其他表既有資料（例如核准後扣庫存）、指定審核人／多關卡、執行紀錄列出新增的資料。
-- 下一步：使用者操作確認 → 授權後 Commit／Push 與合併 → 另開對話做第 8 階段歷程與復原。
+- 仍待處理：之後候選（依優先）：修改其他表既有資料（例如核准後扣庫存）、指定審核人／多關卡、執行紀錄列出新增的資料。
+- 下一步：授權後 Push 與合併 → 另開對話做第 8 階段歷程與復原。
