@@ -21,7 +21,7 @@ internal static class ApprovalGuard
         if (recordId is Guid id)
         {
             var own = await db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == id && r.TenantId == tenant && r.TableId == tableId && r.DeletedAt == null, token);
-            if (checkOwn && own is not null && Locked(own.Approval)) throw new ConflictException("approval_locked", "Pending and approved records cannot be changed.");
+            if (checkOwn && own is not null && Locked(own.Approval) && !db.ApprovalExemptions.Contains(id)) throw new ConflictException("approval_locked", "Pending and approved records cannot be changed.");
             if (own is not null) before = own.Data;
             seen.Add(id);
         }
@@ -35,7 +35,7 @@ internal static class ApprovalGuard
                 if (!data.Value.TryGetProperty(link.FieldKey, out var value) || value.ValueKind != JsonValueKind.String || !Guid.TryParse(value.GetString(), out var parentId) || !seen.Add(parentId)) continue;
                 var parent = await db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.TenantId == tenant && r.TableId == link.LinkedTableId && r.Id == parentId && r.DeletedAt == null, token);
                 if (parent is null) continue;
-                if (Locked(parent.Approval)) throw new ConflictException("approval_parent_locked", "A linked parent is pending or approved; its details cannot change.");
+                if (Locked(parent.Approval) && !db.ApprovalExemptions.Contains(parent.Id)) throw new ConflictException("approval_parent_locked", "A linked parent is pending or approved; its details cannot change.");
                 await Parents(parent.TableId, parent.Data, depth + 1);
             }
         }

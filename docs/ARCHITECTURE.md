@@ -171,7 +171,7 @@ Lookup 指定「本表哪個 Link」與「目標表哪個欄位」。`LookupRead
 
 ### 5.6 自動化的計算順序（已實作，詳見第 14 節）
 
-使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態）→ 公式計算 → 寫入。規則觸發的更新不再觸發規則（防迴圈），並寫執行紀錄。限制見 [PROGRESS.md](../PROGRESS.md)。
+使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態；可要求在另一張表新增資料）→ 公式計算 → 寫入 → 新增其他表資料 → 更新母表。規則觸發的更新與新增的資料都不再觸發規則（防迴圈），並寫執行紀錄。送審／核准／退回觸發的規則見第 13、14 節。限制見 [PROGRESS.md](../PROGRESS.md)。
 
 ## 6. 權限與隔離
 
@@ -266,13 +266,17 @@ ViewDefinition.Formats 保存 {fieldId,operator:lt|gt,threshold}；後端只准�
 
 ## 13. 單關卡簽核（E1）
 
-ApprovalPanel → POST /api/tables/{t}/records/{r}/approval {action:submit|approve|reject,expectedVersion,comment}。ApprovalsController 以 EditRecords 驗證提交、ManageSchema 驗證審核，actor 從認證 sub 取得，本機模式 local-demo-admin；不能由 body 偽造。PostgresApprovalRepository 在交易內取工作區 advisory lock、讀最新版本、ApprovalRules 檢查合法狀態，再寫 Approval JSONB 與 Version+1，回 ApprovalInfo，前端再 GET RecordView 更新狀態。
+ApprovalPanel → POST /api/tables/{t}/records/{r}/approval {action:submit|approve|reject,expectedVersion,comment}。ApprovalsController 以 EditRecords 驗證提交、ManageSchema 驗證審核，actor 從認證 sub 取得，本機模式 local-demo-admin；不能由 body 偽造。Application `ApprovalManagement`（Records/Approvals.cs）以 IUnitOfWork 開交易並取工作區寫入鎖，呼叫 PostgresApprovalRepository（沿用外層交易）讀最新版本、ApprovalRules 檢查合法狀態，再寫 Approval JSONB 與 Version+1；接著執行同一動作的「送審／核准／退回時」規則（見第 14 節），全部同一交易，回 ApprovalInfo，前端再 GET RecordView 更新狀態（規則改值時 Version 會再 +1）。
 
 PostgresRecordRepository.Add/Update 在寫入入口呼叫 ApprovalGuard，與簽核持有相同交易鎖直到 commit；檢查本筆及新舊 Link 祖先（含停用 Link）。避免先檢查可改、核准後才寫入的競態。PostgresTableRepository 也阻擋會影響鎖定 records 的 schema 變更。草稿與退回可編輯；待審／核准不可改刪，核准不可重開。所有表皆可送審，admin 為審核者且允許自審；未指定個別審核人。
 
 ## 14. 有限自動化（E2）
 
 AutomationPanel → /automations GET/POST/PUT、/automations/logs GET → AutomationManagement → PostgresAutomationStore。管理需 ManageSchema、讀取需 ReadData；規則包含 create/update、一般欄位 triggerFieldId、有限 AND 條件、同筆動作、enabled、Version。migration 建 automation_rules／automation_logs。
+
+**觸發與動作（流程設計器第一批）**：Definition 的 trigger 為 create／update／submit／approve／reject；actions 每項可帶 `source:"today"`（台灣時間今天，只限日期欄）；`creates` 最多 3 個「在另一張表新增一筆」，每個 `{tableId, values:[{fieldId, source:value|field|today|record, value?, sourceFieldId?}]}` 最多 20 欄。存檔時 `AutomationRules.Validate` 檢查形狀，`ValidateCreatesAsync` 檢查目標表同工作區且非本表、目標欄可寫不重複、型別相容（同型；單選→文字；公式→數字；連結需指向同一表；`record` 需是指向本表的連結欄）。定義存在既有 jsonb，無 migration。
+
+**執行**：RecordManagement.WriteNewAsync／WriteUpdateAsync 以 "create"／"update"、ApprovalManagement 以簽核動作名稱呼叫 `AutomationEngine.ApplyAsync`，回傳 `AutomationOutcome(Data, Creates)`。評估跨表新增時就完整檢查：依對應組資料（單選依選項名稱轉換）→ 目標表 FormDefaults → DynamicValidator（含表單隱藏規則）→ LinkTargetValidator（略過連到本筆的鍵，因新增觸發時本筆尚未寫入）→ `IRecordRepository.EnsureCanAddAsync`（連結祖先簽核鎖）→ 公式試算；任一失敗整條規則（含同筆動作）略過並記 error，錯誤訊息前加 `[目標表名]`。本筆寫入後 `CommitAsync` 才新增（Record.Create → AddAsync → RefreshParentsAsync），不執行目標表規則；若加總回寫到本筆，RecordManagement 重新讀取本筆回傳正確版本。簽核觸發時 ApprovalManagement 以 `IRecordRepository.ExemptFromApprovalLock(recordId)`（Postgres 存在 AppDbContext.ApprovalExemptions，ApprovalGuard 檢查本筆與祖先時略過）讓規則在同一交易改寫本筆、新增連到本筆的資料與回寫加總；離開後恢復鎖定，之後連到已核准資料的新資料也跟著鎖定。
 
 RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 AutomationEngine.ApplyAsync。條件／觸發用使用者輸入快照，規則依 Id 各執行一次；動作驗證沿用 DynamicValidator、LinkTargetValidator、FormulaApplier 試算。規則失敗略過並記 error，成功候選值再走正式公式及 repository 簽核檢查。log 與資料同交易；整批失敗都回復。這是有限資料轉換，不是可執行任意程式的工作流。
 
@@ -284,6 +288,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **結構設定**：表頭與欄位列表 → SchemaPanel → AddFieldDialog／FieldSettingsDialog。App.runSchemaAction 管 busy，schemaFailure 留住錯誤；reloadSchema 更新版本但保留元件草稿。RelationWizard 的來源顯示名稱 PATCH 與本表建欄分開交易，部分成功必須明示。
 - **分析**：RecordList.reportDefinition 只用已套用搜尋／篩選，reportRevision 在寫入後更新；不因分頁重算。ReportPanel 用不可變快照、150ms debounce 與序號避免舊回應覆蓋。載入／失敗清除舊統計；圖條只依 API 結果算比例，負值共用零軸。選項不跨刷新保存。
 - **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel.refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先讀最新狀態，保留意見。
+- **流程設計器第一批**：AutomationPanel 的規則表單加送審／核准／退回觸發、動作「今天」與「在另一張表新增一筆」區塊（目標表取自 store.tables；選表後 `suggestMappings` 依名稱建議對應，`mappingSources`／`sourceFieldsFor`／`compatible` 與後端相容規則一致，`createPayload` 整理送出）。卡片列出新增內容並可 emit `open-table`（TableWorkspace → App.selectTable）；簽核區由 `approvalFlow` 列出每個簽核動作下的規則；`ruleNotes` 加「新增的資料不連鎖」與「連到本筆會跟著鎖定」；`friendlyError` 翻譯跨表新增的常見錯誤。
 - **流程圖（第 7 階段第一批）**：純前端、唯讀推導，沒有新 API 或 migration。AutomationPanel 沿用 `GET /automations` 與 `/automations/logs`，由 flowDiagram.js 計算：sortRules 依 Id（不分大小寫，等同 AutomationEngine 的 `OrderBy(r => r.Id)` 與資料庫 uuid 排序）給執行編號；describeRule 把觸發、AND 條件與動作寫成白話（選項顯示名稱、Link 顯示 Id 前 8 碼），並標出已刪除、停用或計算欄位（引擎會記錯誤）；ruleNotes 只比對啟用中、同觸發類型的規則，說明後者覆蓋前者同欄位、條件只看使用者輸入快照、規則改值不連鎖觸發；logStats 依最近 100 筆紀錄統計。卡片上的「編輯規則」與啟停沿用原 requestEdit／toggle 及 409／草稿保護；friendlyError 只翻譯常見的引擎英文訊息。處理順序與簽核說明是依第 5.2、13、14 節寫成的靜態內容，與程式行為改變時須同步更新。
 - **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／TemplateCenter＋PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；TemplateCenter 以 transferRetry 保存 {key, includeSampleData, operationId}，結果不明時鎖住範本與選項，只提供同一操作的「重試建立」或「重新檢查資料表清單」；403、400 與一般 409 直接顯示原因。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
 
@@ -308,7 +313,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），viewer 補真實會員角色（含儀表板唯讀）。故障注入與真實 API 的證據範圍見 PROGRESS。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），viewer 補真實會員角色（含儀表板唯讀）。故障注入與真實 API 的證據範圍見 PROGRESS。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 

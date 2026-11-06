@@ -121,6 +121,7 @@ builder.Services.AddScoped<TableMint.Application.Records.IApprovalRepository, Po
 builder.Services.AddScoped<TableMint.Application.Records.IAutomationStore, PostgresAutomationStore>();
 builder.Services.AddScoped<TableMint.Application.Records.IAutomationEngine, TableMint.Application.Records.AutomationEngine>();
 builder.Services.AddScoped<TableMint.Application.Records.AutomationManagement>();
+builder.Services.AddScoped<TableMint.Application.Records.ApprovalManagement>();
 builder.Services.AddScoped<TableImport>();
 builder.Services.AddScoped<ImportRelations>();
 builder.Services.AddScoped<TransferExecution>();
