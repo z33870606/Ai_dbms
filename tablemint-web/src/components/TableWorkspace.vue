@@ -11,7 +11,7 @@ const props = defineProps({
   recordCount: { type: Number, default: 0 },
   reorderBusy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations']);
+const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations', 'open-table']);
 const tab = ref('records');
 const designTab = ref('fields');
 const records = ref(null);
@@ -73,6 +73,6 @@ defineExpose({
         @rename="$emit('rename-field', $event)" @remove="$emit('delete-field', $event)" @reorder="$emit('reorder-fields', $event)" />
       <FormLayoutDesigner v-if="canManageSchema()" v-show="designTab === 'layout'" ref="layout" :table="table" @saved="$emit('table-updated', $event)" />
     </section>
-    <AutomationPanel v-if="visited.has('automations')" v-show="tab === 'automations'" ref="automation" :active="tab === 'automations'" :table="table" />
+    <AutomationPanel v-if="visited.has('automations')" v-show="tab === 'automations'" ref="automation" :active="tab === 'automations'" :table="table" @open-table="$emit('open-table', $event)" />
   </section>
 </template>

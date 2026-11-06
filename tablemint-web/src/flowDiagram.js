@@ -1,10 +1,13 @@
 // Pure helpers for the flow-mode diagram. They describe the rules exactly as
 // AutomationEngine runs them: enabled rules in Id order, conditions read only the
-// user's input, later actions overwrite earlier ones, and rule changes never
-// trigger other rules.
+// user's input, later actions overwrite earlier ones, rule changes never trigger
+// other rules, and records created in another table never run that table's rules.
 import { operatorNames } from './viewQuery.js';
 
 const computed = new Set(['formula', 'lookup']);
+
+export const triggerNames = { create: '新增資料時', update: '欄位被修改時', submit: '送審時', approve: '核准時', reject: '退回時' };
+export const approvalTriggers = ['submit', 'approve', 'reject'];
 
 export function sortRules(rules) {
   return [...rules].sort((a, b) => (a.id.toLowerCase() < b.id.toLowerCase() ? -1 : a.id.toLowerCase() > b.id.toLowerCase() ? 1 : 0));
@@ -26,11 +29,34 @@ function fieldInfo(fields, id) {
   return { field, name: field.label, problem: null };
 }
 
-export function describeRule(rule, fields) {
+const sourceNames = { today: '今天', record: '連到本筆' };
+
+function describeCreate(create, fields, tables, issues) {
+  const target = tables.find(t => t.id === create.tableId);
+  const add = problem => { if (!issues.includes(problem)) issues.push(problem); };
+  if (!target) add('新增的目標資料表已刪除');
+  const tableName = target?.name || '已刪除的資料表';
+  const values = (create.values || []).map(m => {
+    const field = target?.fields.find(f => f.id === m.fieldId);
+    if (target && (!field || !field.isActive || computed.has(field.type))) add(`「${tableName}」的欄位${field ? `「${field.label}」已停用或不能寫入` : '已刪除'}`);
+    const name = field?.label || '已刪除的欄位';
+    if (m.source === 'field') {
+      const source = fields.find(f => f.id === m.sourceFieldId);
+      if (!source || !source.isActive || source.type === 'lookup') add(source ? `欄位「${source.label}」已停用或不能當來源` : '引用的欄位已刪除');
+      return `${name}＝本筆「${source?.label || '已刪除的欄位'}」`;
+    }
+    if (m.source in sourceNames) return `${name}＝${sourceNames[m.source]}`;
+    return `${name}＝「${formatValue(field, m.value)}」`;
+  });
+  return { tableId: create.tableId, tableName, exists: !!target, values, linksBack: (create.values || []).some(m => m.source === 'record') };
+}
+
+// tables：工作區所有表（含欄位），用來描述跨表新增。
+export function describeRule(rule, fields, tables = []) {
   const definition = rule.definition || {};
   const issues = [];
   const use = id => { const info = fieldInfo(fields, id); if (info.problem && !issues.includes(info.problem)) issues.push(info.problem); return info; };
-  let trigger = '新增資料時';
+  let trigger = triggerNames[definition.trigger] || definition.trigger;
   if (definition.trigger === 'update') trigger = `「${use(definition.triggerFieldId).name}」被修改時`;
   const conditions = (definition.conditions || []).map(c => {
     const info = use(c.fieldId);
@@ -39,16 +65,69 @@ export function describeRule(rule, fields) {
   });
   const actions = (definition.actions || []).map(a => {
     const info = use(a.fieldId);
+    if (a.source === 'today') return `把「${info.name}」設為今天`;
     return a.value === null ? `清空「${info.name}」` : `把「${info.name}」設為「${formatValue(info.field, a.value)}」`;
   });
-  return { trigger, conditions, actions, issues };
+  const creates = (definition.creates || []).map(create => describeCreate(create, fields, tables, issues));
+  return { trigger, conditions, actions, creates, issues };
+}
+
+// 規則在簽核流程上的位置：每個簽核動作底下掛哪些啟用中的規則（依執行順序）。
+export function approvalFlow(rules) {
+  const ordered = sortRules(rules);
+  const position = new Map(ordered.map((r, i) => [r.id, i + 1]));
+  return Object.fromEntries(approvalTriggers.map(trigger => [trigger,
+    ordered.filter(r => r.enabled && r.definition?.trigger === trigger).map(r => ({ id: r.id, name: r.name, order: position.get(r.id) }))]));
+}
+
+// 與後端 AutomationRules.Compatible 一致的型別相容規則。
+export function compatible(source, target) {
+  if (!source || !target) return false;
+  if (source.type === 'link' && target.type === 'link') return source.linkedTableId === target.linkedTableId;
+  if (source.type === 'formula') return target.type === 'number';
+  if (source.type === 'singleSelect' && target.type === 'text') return true;
+  return source.type === target.type && !['link', 'lookup', 'formula'].includes(source.type);
+}
+
+export const writableTarget = field => field.isActive && !computed.has(field.type);
+
+export function sourceFieldsFor(sourceTable, targetField) {
+  return sourceTable.fields.filter(f => f.isActive && f.type !== 'lookup' && compatible(f, targetField));
+}
+
+// 目標欄位可用的值來源。
+export function mappingSources(sourceTable, targetField) {
+  const sources = [{ value: 'value', label: '固定值' }];
+  if (sourceFieldsFor(sourceTable, targetField).length) sources.push({ value: 'field', label: '本筆欄位' });
+  if (targetField.type === 'date') sources.push({ value: 'today', label: '今天' });
+  if (targetField.type === 'link' && targetField.linkedTableId === sourceTable.id) sources.push({ value: 'record', label: '連到本筆' });
+  return sources;
+}
+
+// 選好目標表後的建議對應：連到本表的連結欄→連到本筆；同名且型別相容→本筆欄位；其餘必填→固定值（日期用今天）。
+export function suggestMappings(sourceTable, targetTable) {
+  const result = [];
+  for (const field of targetTable.fields.filter(writableTarget)) {
+    if (field.type === 'link' && field.linkedTableId === sourceTable.id) { result.push({ fieldId: field.id, source: 'record' }); continue; }
+    const same = sourceTable.fields.find(f => f.isActive && f.label === field.label && f.type !== 'lookup' && compatible(f, field));
+    if (same) result.push({ fieldId: field.id, source: 'field', sourceFieldId: same.id });
+    else if (field.required) result.push(field.type === 'date' ? { fieldId: field.id, source: 'today' } : { fieldId: field.id, source: 'value', value: '' });
+  }
+  return result.slice(0, 20);
+}
+
+// 存檔前整理：只有固定值送 value，只有本筆欄位送 sourceFieldId。
+export function createPayload(create) {
+  return { tableId: create.tableId, values: create.values.map(m => m.source === 'value' ? { fieldId: m.fieldId, source: 'value', value: m.value }
+    : m.source === 'field' ? { fieldId: m.fieldId, source: 'field', sourceFieldId: m.sourceFieldId } : { fieldId: m.fieldId, source: m.source }) };
 }
 
 // Notes about how enabled rules affect each other within one save.
-export function ruleNotes(rules, fields) {
+export function ruleNotes(rules, fields, tables = []) {
   const ordered = sortRules(rules);
   const notes = new Map(ordered.map(r => [r.id, []]));
   const label = id => fields.find(f => f.id === id)?.label || '已刪除的欄位';
+  const tableName = id => tables.find(t => t.id === id)?.name || '已刪除的資料表';
   const position = new Map(ordered.map((r, i) => [r.id, i + 1]));
   const live = ordered.filter(r => r.enabled);
   const actionIds = rule => (rule.definition?.actions || []).map(a => a.fieldId);
@@ -70,6 +149,15 @@ export function ruleNotes(rules, fields) {
       }
     }
   }
+  for (const rule of live) {
+    const definition = rule.definition || {};
+    for (const create of definition.creates || []) {
+      const name = tableName(create.tableId);
+      notes.get(rule.id).push(`在「${name}」新增的資料不會再觸發「${name}」的規則。`);
+      if (approvalTriggers.includes(definition.trigger) && (create.values || []).some(m => m.source === 'record'))
+        notes.get(rule.id).push('新增的資料連到本筆；本筆待審或已核准期間，它也會跟著鎖定、不能修改。');
+    }
+  }
   return notes;
 }
 
@@ -88,8 +176,18 @@ export function enabledCount(rules, trigger) {
   return rules.filter(r => r.enabled && r.definition?.trigger === trigger).length;
 }
 
-// The engine logs server messages in English; show the common one in plain Chinese.
+// The engine logs server messages in English; show the common ones in plain Chinese.
 export function friendlyError(message) {
-  if (/Automation fields must be ordinary active writable fields/.test(message || '')) return '規則用到的欄位已停用、刪除，或是不能寫入的計算欄位。';
+  const text = message || '';
+  if (/Automation fields must be ordinary active writable fields/.test(text)) return '規則用到的欄位已停用、刪除，或是不能寫入的計算欄位。';
+  if (/Target table was not found/.test(text)) return '要新增資料的目標資料表已刪除。';
+  if (/Target fields must be ordinary/.test(text)) return '目標資料表的欄位已停用、刪除，或是計算欄位。';
+  if (/Source fields must be active/.test(text)) return '當來源的欄位已停用或刪除。';
+  if (/Source and target field types do not match/.test(text)) return '來源欄位與目標欄位的型別不相符。';
+  const option = text.match(/Target field "(.+)" has no option "(.+)"\./);
+  if (option) return `目標欄位「${option[1]}」沒有「${option[2]}」這個選項。`;
+  if (/linked parent is pending or approved/.test(text)) return '新資料要連到的資料正在待審或已核准，不能新增。';
+  const required = [...text.matchAll(/(?:\[([^\]]+)\] )?([^;\]]+?) is required\./g)];
+  if (required.length) return required.map(([, table, name]) => table ? `「${table}」的「${name}」必填，但新增時沒有值。` : `「${name}」必填。`).join(' ');
   return message;
 }

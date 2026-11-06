@@ -22,4 +22,19 @@ public interface IRecordRepository
         CancellationToken cancellationToken);
 
     Task UpdateAsync(Record record, CancellationToken cancellationToken);
+
+    /// <summary>新增前先檢查連結祖先是否被簽核鎖定（規則評估用，失敗丟 ConflictException）。記憶體儲存不檢查。</summary>
+    Task EnsureCanAddAsync(Guid tenantId, Guid tableId, System.Text.Json.JsonElement data, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>
+    /// 簽核觸發的規則屬於簽核動作的一部分：在同一交易內允許改寫這一筆、以及新增連到它的資料，即使它已待審或核准。
+    /// 釋放後恢復鎖定。只能在持有工作區寫入鎖的交易內使用。
+    /// </summary>
+    IDisposable ExemptFromApprovalLock(Guid recordId) => NoExemption.Instance;
+}
+
+internal sealed class NoExemption : IDisposable
+{
+    public static readonly NoExemption Instance = new();
+    public void Dispose() { }
 }

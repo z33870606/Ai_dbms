@@ -267,7 +267,9 @@ public sealed class RecordManagement(
         CancellationToken cancellationToken)
     {
         var recordId = Guid.NewGuid();
-        if (automations is not null) submitted = await automations.ApplyAsync(table, recordId, null, submitted, cancellationToken);
+        IReadOnlyList<PendingCreate> creates = [];
+        if (automations is not null)
+            (submitted, creates) = await automations.ApplyAsync(table, recordId, "create", null, submitted, cancellationToken);
         var data = await FormulaApplier.ApplyAsync(
             tables,
             records,
@@ -296,7 +298,15 @@ public sealed class RecordManagement(
             data,
             clock.UtcNow,
             cancellationToken);
-        return record;
+        return await CommitCreatesAsync(table, record, creates, cancellationToken);
+    }
+
+    /// <summary>新增規則產生的另一張表資料；若它們的加總回寫到本筆，重新讀取本筆讓回傳的版本正確。</summary>
+    private async Task<Record> CommitCreatesAsync(Table table, Record record, IReadOnlyList<PendingCreate> creates, CancellationToken cancellationToken)
+    {
+        if (creates.Count == 0 || automations is null) return record;
+        await automations.CommitAsync(creates, cancellationToken);
+        return await records.GetAsync(tenantContext.TenantId, table.Id, record.Id, cancellationToken) ?? record;
     }
 
     /// <summary>在交易內重新讀取並檢查版本，避免驗證到寫入之間被別人改過。</summary>
@@ -319,7 +329,9 @@ public sealed class RecordManagement(
         var before = record.Data.Clone();
         var candidate = Merge(record.Data, patch);
         await EnsureLinkTargetsAsync(table, candidate, before, cancellationToken);
-        if (automations is not null) candidate = await automations.ApplyAsync(table, recordId, before, candidate, cancellationToken);
+        IReadOnlyList<PendingCreate> creates = [];
+        if (automations is not null)
+            (candidate, creates) = await automations.ApplyAsync(table, recordId, "update", before, candidate, cancellationToken);
         var computed = await FormulaApplier.ApplyAsync(
             tables,
             records,
@@ -340,7 +352,7 @@ public sealed class RecordManagement(
             computed,
             clock.UtcNow,
             cancellationToken);
-        return record;
+        return await CommitCreatesAsync(table, record, creates, cancellationToken);
     }
 
     public async Task<RecordView?> GetAsync(

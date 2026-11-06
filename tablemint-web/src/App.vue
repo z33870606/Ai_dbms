@@ -671,6 +671,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           @reorder-fields="reorderFields"
           @delete-table="deleteTable"
           @open-relations="openRelations(selectedTable.id)"
+          @open-table="selectTable($event).catch(error => showToast(error.message, 'error'))"
           @records-changed="hasRecords = true" />
       </div>
     </main>

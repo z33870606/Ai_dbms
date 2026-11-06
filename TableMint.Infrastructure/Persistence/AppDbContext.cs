@@ -6,6 +6,9 @@ namespace TableMint.Infrastructure.Persistence;
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     : DbContext(options)
 {
+    /// <summary>簽核觸發規則執行期間暫時不受簽核鎖限制的資料（見 IRecordRepository.ExemptFromApprovalLock）。</summary>
+    internal HashSet<Guid> ApprovalExemptions { get; } = [];
+
     internal DbSet<WorkspaceRow> Workspaces => Set<WorkspaceRow>();
 
     internal DbSet<WorkspaceMemberRow> WorkspaceMembers => Set<WorkspaceMemberRow>();

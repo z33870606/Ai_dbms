@@ -28,6 +28,25 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         if (writeTransaction is not null) await writeTransaction.CommitAsync(cancellationToken);
     }
 
+    public async Task EnsureCanAddAsync(Guid tenantId, Guid tableId, JsonElement data, CancellationToken cancellationToken)
+    {
+        await using var checkTransaction = dbContext.Database.CurrentTransaction is null ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
+        await ApprovalGuard.EnsureWritable(dbContext, tenantId, tableId, null, null, data, cancellationToken);
+    }
+
+    public IDisposable ExemptFromApprovalLock(Guid recordId)
+    {
+        if (dbContext.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Approval lock exemptions require an active transaction.");
+        dbContext.ApprovalExemptions.Add(recordId);
+        return new Exemption(dbContext, recordId);
+    }
+
+    private sealed class Exemption(AppDbContext db, Guid id) : IDisposable
+    {
+        public void Dispose() => db.ApprovalExemptions.Remove(id);
+    }
+
     public async Task<DomainRecord?> GetAsync(
         Guid tenantId,
         Guid tableId,
