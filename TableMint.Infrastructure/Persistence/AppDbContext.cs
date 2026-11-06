@@ -21,6 +21,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     internal DbSet<RecordRow> Records => Set<RecordRow>();
 
+    internal DbSet<RecordChangeRow> RecordChanges => Set<RecordChangeRow>();
+
     internal DbSet<FieldPresetRow> FieldPresets => Set<FieldPresetRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -43,6 +45,14 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             b.ToTable("automation_rules"); b.HasKey(r => r.Id);
             b.Property(r => r.Name).HasMaxLength(200); b.Property(r => r.Definition).HasColumnType("jsonb");
             b.Property(r => r.Version).IsConcurrencyToken(); b.HasIndex(r => new { r.TenantId, r.TableId });
+        });
+        modelBuilder.Entity<RecordChangeRow>(b =>
+        {
+            b.ToTable("record_changes"); b.HasKey(r => r.Id);
+            b.Property(r => r.Kind).HasMaxLength(20); b.Property(r => r.Source).HasMaxLength(20);
+            b.Property(r => r.ActorId).HasMaxLength(200); b.Property(r => r.ActorName).HasMaxLength(200);
+            b.Property(r => r.Changes).HasColumnType("jsonb");
+            b.HasIndex(r => new { r.TenantId, r.TableId, r.RecordId, r.At });
         });
         modelBuilder.Entity<AutomationLogRow>(b =>
         {

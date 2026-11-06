@@ -824,3 +824,22 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .dash-editor-footer { display: flex; justify-content: flex-end; gap: 8px; }
 @media (max-width: 1100px) { .dash-small { grid-column: span 6; } .dash-medium { grid-column: span 12; } }
 @media (max-width: 600px) { .dash-small { grid-column: span 12; } .dash-name .form-control { width: 100%; } .dash-toolbar-actions { margin-left: 0; } }
+
+/* 第 8 階段：修改紀錄與回收區 */
+.record-history summary { cursor: pointer; }
+.history-list { list-style: none; padding: 0; display: grid; gap: 12px; }
+.history-item { border-left: 3px solid var(--line); padding-left: 12px; }
+.history-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 14px; }
+.history-kind { font-size: 12px; padding: 0 8px; border-radius: 999px; background: var(--mint-soft); color: var(--mint-dark); }
+.history-kind.kind-deleted { background: #fdecec; color: var(--danger); }
+.history-kind.kind-approval { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+.history-changes { margin: 4px 0 0; padding-left: 16px; font-size: 14px; overflow-wrap: anywhere; }
+.history-field { font-weight: 600; }
+.history-before { color: var(--muted); }
+.history-after { text-decoration: none; background: var(--mint-soft); padding: 0 4px; border-radius: 4px; }
+.recycle-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.recycle-item { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--paper); }
+.recycle-main { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; margin-bottom: 8px; }
+.recycle-values { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin-bottom: 8px; }
+.recycle-values dt { font-weight: normal; color: var(--muted); }
+.recycle-values dd { margin: 0; overflow-wrap: anywhere; }

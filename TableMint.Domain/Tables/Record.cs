@@ -96,6 +96,16 @@ public sealed class Record
         UpdatedAt = updatedAt;
     }
 
+    /// <summary>從回收區還原：放回（已依目前欄位整理並重算的）資料並清除刪除時間。</summary>
+    public void Restore(JsonElement data, int schemaVersion, DateTimeOffset restoredAt)
+    {
+        Data = data.Clone();
+        SchemaVersion = schemaVersion;
+        DeletedAt = null;
+        Version++;
+        UpdatedAt = restoredAt;
+    }
+
     public void Delete(DateTimeOffset deletedAt)
     {
         DeletedAt = deletedAt;

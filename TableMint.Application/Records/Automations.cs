@@ -2,6 +2,7 @@ using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
 using TableMint.Application.Formulas;
+using TableMint.Application.History;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
 
@@ -274,6 +275,7 @@ public sealed class AutomationEngine(IAutomationStore store, ITableRepository ta
 
     public async Task CommitAsync(IReadOnlyList<PendingCreate> creates, CancellationToken token)
     {
+        using var source = ChangeAmbient.Use(ChangeSources.Automation);
         foreach (var create in creates)
         {
             var data = await FormulaApplier.ApplyAsync(tables, records, create.Table.TenantId, create.Table, create.RecordId, create.Data, token);

@@ -6,6 +6,7 @@ import { canEditRecords, canManageSchema, confirmAction, firstTextField, getTabl
 import DataGrid from './DataGrid.vue';
 import ViewPanel from './ViewPanel.vue';
 import ReportPanel from './ReportPanel.vue';
+import RecycleBin from './RecycleBin.vue';
 
 const props = defineProps({
   analysis: Boolean,
@@ -25,6 +26,7 @@ const viewDefinition = ref(null);
 const viewPanel = ref(null);
 const reportRevision = ref(0);
 const reportVisited = ref(false);
+const recycleOpen = ref(false);
 watch(() => props.analysis, active => { if (active) reportVisited.value = true; }, { immediate: true });
 function applyView(definition) { viewDefinition.value = definition; page.value = 1; load(); }
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
@@ -142,11 +144,11 @@ async function onRecordSaved(saved) {
 }
 
 async function remove(record) {
-  if (!await confirmAction('刪除這筆資料？', '這筆資料會從列表移除。')) return;
+  if (!await confirmAction('刪除這筆資料？', '這筆資料會移到「回收區」，之後可以還原。')) return;
   try {
     await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
     reportRevision.value++;
-    showToast('資料已刪除');
+    showToast('資料已移到回收區');
     emit('changed');
     await load();
   } catch (caught) {
@@ -167,6 +169,7 @@ watch(search, () => {
   searchTimer = window.setTimeout(() => { page.value = 1; load(); }, 300);
 });
 watch(() => props.table.id, () => {
+  recycleOpen.value = false;
   viewDefinition.value = null;
   page.value = 1;
   search.value = '';
@@ -196,6 +199,7 @@ defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDr
         </label>
       </template>
       <template #actions>
+        <button v-if="!analysis && canEditRecords()" class="btn btn-outline-secondary" type="button" @click="recycleOpen = true">回收區</button>
         <button v-if="!analysis && canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
       </template>
       <template #personal-columns>
@@ -211,6 +215,7 @@ defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDr
         </details>
       </template>
     </ViewPanel>
+    <RecycleBin v-if="recycleOpen" :table="table" @close="recycleOpen = false" @restored="reportRevision++; load(); emit('changed')" />
     <ReportPanel v-if="reportVisited" v-show="analysis" :active="analysis" :table="table" :definition="reportDefinition" :revision="reportRevision" @edit-filters="viewPanel?.openSettings()" />
     <div v-show="!analysis">
     <div v-if="error" class="alert alert-danger m-3" role="alert">{{ error }} <button type="button" class="btn btn-outline-danger btn-sm" @click="load">重試載入資料</button></div>

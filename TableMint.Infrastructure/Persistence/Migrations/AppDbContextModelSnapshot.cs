@@ -464,6 +464,18 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                 b.Property<string>("Error").HasMaxLength(2000).HasColumnType("character varying(2000)"); b.Property<DateTimeOffset>("At").HasColumnType("timestamp with time zone");
                 b.HasKey("Id"); b.HasIndex("TenantId", "TableId", "At"); b.ToTable("automation_logs");
             });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.RecordChangeRow", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid"); b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<Guid>("TableId").HasColumnType("uuid"); b.Property<Guid>("RecordId").HasColumnType("uuid");
+                b.Property<string>("Kind").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                b.Property<string>("Source").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                b.Property<string>("ActorId").HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<string>("ActorName").HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<DateTimeOffset>("At").HasColumnType("timestamp with time zone"); b.Property<int>("Version").HasColumnType("integer");
+                b.Property<System.Text.Json.JsonElement>("Changes").HasColumnType("jsonb");
+                b.HasKey("Id"); b.HasIndex("TenantId", "TableId", "RecordId", "At"); b.ToTable("record_changes");
+            });
 #pragma warning restore 612, 618
         }
     }

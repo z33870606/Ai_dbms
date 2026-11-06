@@ -193,13 +193,13 @@ async function commit(reapply = false) {
 
 async function remove(row, index) {
   if (live.value) {
-    if (!await confirmAction('刪除這筆明細？', '這筆明細會從子表格移除。')) return;
+    if (!await confirmAction('刪除這筆明細？', `這筆明細會移到「${props.table.name}」的回收區，之後可以還原。`)) return;
     try {
       await api(
         `/api/tables/${props.table.id}/records/${row.id}?expectedVersion=${row.version}`,
         { method: 'DELETE' },
       );
-      showToast('明細已刪除');
+      showToast('明細已移到回收區');
       if (editing.value?.kind === 'server' && editing.value.record.id === row.id) closeEditor();
       await load();
       emit('changed');

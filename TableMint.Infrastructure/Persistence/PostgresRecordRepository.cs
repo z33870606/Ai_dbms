@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.History;
 using DomainRecord = TableMint.Domain.Tables.Record;
 
 namespace TableMint.Infrastructure.Persistence;
@@ -24,6 +25,7 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         await using var writeTransaction = dbContext.Database.CurrentTransaction is null ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
         await ApprovalGuard.EnsureWritable(dbContext, record.TenantId, record.TableId, null, null, record.Data, cancellationToken);
         dbContext.Records.Add(ToRow(record));
+        Track(record, ChangeKinds.Created, RecordDiff.Compute(null, record.Data));
         await dbContext.SaveChangesAsync(cancellationToken);
         if (writeTransaction is not null) await writeTransaction.CommitAsync(cancellationToken);
     }
@@ -46,6 +48,36 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
     {
         public void Dispose() => db.ApprovalExemptions.Remove(id);
     }
+
+    public async Task<DomainRecord?> GetDeletedAsync(Guid tenantId, Guid tableId, Guid recordId, CancellationToken cancellationToken)
+    {
+        var row = await dbContext.Records.AsNoTracking().SingleOrDefaultAsync(
+            record => record.TenantId == tenantId && record.TableId == tableId && record.Id == recordId && record.DeletedAt != null,
+            cancellationToken);
+        return row is null ? null : ToDomain(row);
+    }
+
+    /// <summary>與資料寫入同一交易記錄這次修改；來源與操作者取自目前請求（見 ChangeAmbient）。</summary>
+    private void Track(DomainRecord record, string kind, IReadOnlyList<FieldChange> changes)
+    {
+        var actor = ChangeAmbient.Actor;
+        dbContext.RecordChanges.Add(new RecordChangeRow
+        {
+            Id = Guid.NewGuid(),
+            TenantId = record.TenantId,
+            TableId = record.TableId,
+            RecordId = record.Id,
+            Kind = kind,
+            Source = ChangeAmbient.Source,
+            ActorId = Truncate(actor?.Id),
+            ActorName = Truncate(actor?.Name),
+            At = record.UpdatedAt,
+            Version = record.Version,
+            Changes = JsonSerializer.SerializeToElement(changes, HistoryJson.Options),
+        });
+    }
+
+    private static string? Truncate(string? value) => value is { Length: > 200 } ? value[..200] : value;
 
     public async Task<DomainRecord?> GetAsync(
         Guid tenantId,
@@ -149,6 +181,10 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         await using var writeTransaction = dbContext.Database.CurrentTransaction is null ? await dbContext.Database.BeginTransactionAsync(cancellationToken) : null;
         await ApprovalGuard.EnsureWritable(dbContext, record.TenantId, record.TableId, record.Id, null, data, cancellationToken);
         var expectedVersion = record.Version - 1;
+        var stored = await dbContext.Records.AsNoTracking()
+            .Where(row => row.Id == record.Id && row.TenantId == record.TenantId)
+            .Select(row => new { row.Data, row.DeletedAt })
+            .SingleOrDefaultAsync(cancellationToken);
         var affected = await dbContext.Records
             .Where(stored =>
                 stored.Id == record.Id &&
@@ -168,6 +204,22 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
             throw new ConflictException(
                 "record_version_conflict",
                 "The record was modified by another request.");
+        }
+
+        if (stored is not null)
+        {
+            var kind = (stored.DeletedAt, record.DeletedAt) switch
+            {
+                (null, not null) => ChangeKinds.Deleted,
+                (not null, null) => ChangeKinds.Restored,
+                _ => ChangeKinds.Updated,
+            };
+            var changes = RecordDiff.Compute(stored.Data, data);
+            if (kind != ChangeKinds.Updated || changes.Count > 0)
+            {
+                Track(record, kind, kind == ChangeKinds.Deleted ? [] : changes);
+                await dbContext.SaveChangesAsync(cancellationToken);
+            }
         }
         if (writeTransaction is not null) await writeTransaction.CommitAsync(cancellationToken);
     }

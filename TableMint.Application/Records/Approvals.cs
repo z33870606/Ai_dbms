@@ -2,6 +2,7 @@ using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
 using TableMint.Application.Formulas;
+using TableMint.Application.History;
 using TableMint.Domain.Tables;
 
 namespace TableMint.Application.Records;
@@ -55,6 +56,7 @@ public sealed class ApprovalManagement(
             var table = await tables.GetAsync(tenant.TenantId, tableId, token) ?? throw new NotFoundException("table_not_found", "Table was not found.");
             var record = await records.GetAsync(tenant.TenantId, tableId, recordId, token) ?? throw new NotFoundException("record_not_found", "Record was not found.");
             using var exemption = records.ExemptFromApprovalLock(recordId);
+            using var source = ChangeAmbient.Use(ChangeSources.Automation);
             var before = record.Data.Clone();
             var (data, creates) = await automations.ApplyAsync(table, recordId, request.Action, before, before, token);
             if (!JsonElement.DeepEquals(data, before))

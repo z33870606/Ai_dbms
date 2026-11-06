@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import { api } from '../api';
 import { canEditRecords, getTable } from '../store';
 import RecordForm from './RecordForm.vue';
+import RecordHistory from './RecordHistory.vue';
 
 const props = defineProps({ target: { type: Object, required: true } });
 const emit = defineEmits(['close', 'open-source', 'changed']);
@@ -97,6 +98,7 @@ onMounted(load);
       </section>
       <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy"
         @save="save" @synced="synced" @open-source="emit('open-source', $event)" @close="emit('close')" />
+      <RecordHistory v-if="table && record" :table="table" :record="record" />
     </template>
   </div>
 </template>

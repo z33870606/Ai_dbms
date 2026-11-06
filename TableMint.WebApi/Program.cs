@@ -111,6 +111,8 @@ builder.Services.AddScoped<IWorkspaceProvisioner, PostgresWorkspaceProvisioner>(
 builder.Services.AddScoped<IWorkspaceMembership, PostgresWorkspaceMembership>();
 builder.Services.AddScoped<TableManagement>();
 builder.Services.AddScoped<RecordManagement>();
+builder.Services.AddScoped<TableMint.Application.History.IRecordHistoryStore, PostgresRecordHistoryStore>();
+builder.Services.AddScoped<TableMint.Application.History.RecordHistoryManagement>();
 builder.Services.AddScoped<TableMint.Application.Records.IViewRepository, PostgresViewRepository>();
 builder.Services.AddScoped<TableMint.Application.Records.SavedViewManagement>();
 builder.Services.AddScoped<TableMint.Application.Records.IReportRepository, PostgresReportRepository>();
@@ -259,6 +261,14 @@ app.MapGet("/swagger", () => Results.Content(
 app.UseHttpsRedirection();
 
 app.UseAuthentication();
+// 修改紀錄的操作者：與簽核相同取登入者 sub，顯示名稱取 name 或 email；未登入（本機免登入）時留空。
+app.Use(async (context, next) =>
+{
+    using var actor = TableMint.Application.History.ChangeAmbient.As(
+        context.User.FindFirstValue("sub"),
+        context.User.FindFirstValue("name") ?? context.User.FindFirstValue("email"));
+    await next(context);
+});
 if (authgearEnabled)
 {
     app.UseMiddleware<WorkspaceResolutionMiddleware>();

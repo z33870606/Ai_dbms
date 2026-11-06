@@ -99,6 +99,7 @@ node e2e/flow.e2e.mjs http://localhost:5080
 node e2e/dashboard.e2e.mjs http://localhost:5080
 node e2e/form-designer.e2e.mjs http://localhost:5080
 node e2e/flow-designer.e2e.mjs http://localhost:5080
+node e2e/history.e2e.mjs http://localhost:5080
 ```
 
 需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`templates.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：
