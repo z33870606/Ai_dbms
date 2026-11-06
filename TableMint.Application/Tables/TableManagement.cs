@@ -1,7 +1,9 @@
+using System.Globalization;
 using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
 using TableMint.Application.Formulas;
+using TableMint.Application.Records;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
 
@@ -151,26 +153,100 @@ public sealed class TableManagement
     {
         var table = await GetTableOrThrowAsync(tableId, cancellationToken);
         EnsureCurrentVersion(table, request.ExpectedVersion);
-        var ids = new HashSet<Guid>();
         if (request.Items is null || request.Items.Count > table.Fields.Count + 50)
             throw new RequestValidationException("invalid_form_layout", "Provide layout items with at most 50 headings.");
-        var headings = 0;
-        foreach (var item in request.Items)
-        {
-            if (item is null || item.Width is not (1 or 2))
-                throw new RequestValidationException("invalid_form_layout", "Width must be 1 or 2.");
-            if (item.FieldId is Guid id)
-            {
-                if (item.Title is not null || !ids.Add(id) || !table.Fields.Any(f => f.Id == id && f.IsActive))
-                    throw new RequestValidationException("invalid_form_layout", "Fields must be distinct active fields of this table.");
-            }
-            else if (item.Width != 2 || string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || ++headings > 50)
-                throw new RequestValidationException("invalid_form_layout", "Headings require a title of at most 200 characters and width 2.");
-        }
-        table.SetFormLayout(request.Items, clock.UtcNow);
+        var items = request.Items.Select(NormalizeLayoutItem).ToArray();
+        ValidateFormLayout(table, items);
+        table.SetFormLayout(items, clock.UtcNow);
         await tables.UpdateAsync(table, cancellationToken);
         return ToView(table);
     }
+
+    private static FormLayoutItem NormalizeLayoutItem(FormLayoutItem? item) =>
+        item is null ? throw new RequestValidationException("invalid_form_layout", "Layout items cannot be empty.")
+        : item.DefaultValue is { ValueKind: JsonValueKind.Null or JsonValueKind.Undefined } ? item with { DefaultValue = null } : item;
+
+    /// <summary>
+    /// 表單設定只在這裡驗證：欄位唯一且啟用、群組標題、顯示條件（來源須排在前面、型別與值合法）及預設值。
+    /// 條件與預設值不改變權限；必填只在欄位被條件隱藏時略過，其他驗證照常由 DynamicValidator 執行。
+    /// </summary>
+    private static void ValidateFormLayout(Table table, IReadOnlyList<FormLayoutItem> items)
+    {
+        var earlier = new HashSet<Guid>();
+        var headings = 0;
+        foreach (var item in items)
+        {
+            if (item.Width is not (1 or 2))
+                throw LayoutError("Width must be 1 or 2.");
+            if (item.FieldId is Guid id)
+            {
+                var field = table.Fields.FirstOrDefault(f => f.Id == id && f.IsActive);
+                if (item.Title is not null || item.Collapsed || field is null || earlier.Contains(id))
+                    throw LayoutError("Fields must be distinct active fields of this table.");
+                ValidateCondition(table, item.VisibleWhen, earlier);
+                ValidateDefault(field, item);
+                earlier.Add(id);
+            }
+            else
+            {
+                if (item.Width != 2 || string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 200 || ++headings > 50)
+                    throw LayoutError("Headings require a title of at most 200 characters and width 2.");
+                if (item.DefaultValue is not null || item.DefaultToday)
+                    throw LayoutError("Headings cannot have default values.");
+                ValidateCondition(table, item.VisibleWhen, earlier);
+            }
+        }
+    }
+
+    private static void ValidateCondition(Table table, FormCondition? condition, IReadOnlySet<Guid> earlier)
+    {
+        if (condition is null) return;
+        if (!FormCondition.IsKnown(condition.Operator))
+            throw LayoutError("Condition operator must be equals, notEquals, filled or empty.");
+        var source = table.Fields.FirstOrDefault(f => f.Id == condition.FieldId && f.IsActive);
+        if (source is null || !earlier.Contains(source.Id))
+            throw LayoutError("A condition must use an active field placed before it.");
+        if (source.Type is FieldType.Lookup or FieldType.Formula)
+            throw LayoutError("Conditions cannot use lookup or formula fields.");
+        if (!condition.NeedsValue)
+        {
+            if (condition.Value is not null) throw LayoutError("Filled and empty conditions take no value.");
+            return;
+        }
+
+        var value = condition.Value?.Trim();
+        if (string.IsNullOrEmpty(value) || value.Length > 200)
+            throw LayoutError("Equals conditions need a value of at most 200 characters.");
+        var valid = source.Type switch
+        {
+            FieldType.Number => decimal.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out _),
+            FieldType.Date => DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
+            FieldType.SingleSelect => source.SelectOptions.Any(option => option.Value == value),
+            FieldType.Link => false,
+            _ => true,
+        };
+        if (!valid)
+            throw LayoutError($"The condition value does not match field {source.Label}.");
+    }
+
+    private static void ValidateDefault(FieldDefinition field, FormLayoutItem item)
+    {
+        if (item.DefaultValue is null && !item.DefaultToday) return;
+        if (!FormDefaults.Supports(field))
+            throw LayoutError("Defaults are only available for text, number, date and single select fields.");
+        if (item.DefaultToday)
+        {
+            if (field.Type is not FieldType.Date || item.DefaultValue is not null)
+                throw LayoutError("Only date fields can default to today, without a fixed value.");
+            return;
+        }
+
+        if (!FormDefaults.IsValid(field, item.DefaultValue!.Value) ||
+            item.DefaultValue.Value.ValueKind is JsonValueKind.String && string.IsNullOrWhiteSpace(item.DefaultValue.Value.GetString()))
+            throw LayoutError($"The default value does not satisfy the rules of field {field.Label}.");
+    }
+
+    private static RequestValidationException LayoutError(string message) => new("invalid_form_layout", message);
 
     public async Task DeleteAsync(
         Guid tableId,
@@ -928,7 +1004,8 @@ public sealed class TableManagement
                 table.SchemaVersion + 1,
                 table.Fields
                     .Select(candidate => candidate.Id == fieldId ? proposedField : candidate)
-                    .ToArray());
+                    .ToArray(),
+                table.FormLayout);
             var validator = new DynamicValidator();
             var affectedCount = 0;
             await foreach (var record in EnumerateRecordsAsync(tableId, cancellationToken))

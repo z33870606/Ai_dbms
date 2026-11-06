@@ -15,6 +15,7 @@ import { showToast } from '../store';
 import GridEditor from './GridEditor.vue';
 import PastePreview from './PastePreview.vue';
 import { matchesFormat } from '../viewQuery';
+import { defaultValues, hiddenFieldIds, layoutItems } from '../formLayout';
 
 // 試算表式格線：單擊選取、雙擊／Enter 編輯、方向鍵移動、貼上預覽、底部草稿列。
 // 寫入沿用單筆 PATCH（同一筆依序送出）與批次 API（貼上），不在前端假裝原子性。
@@ -48,7 +49,14 @@ const queue = createSaveQueue(async (recordId, patch, version) => api(
 
 const rowCount = computed(() => props.records.length + (props.canEdit ? 1 : 0));
 const draftIndex = computed(() => props.records.length);
-const draftMissing = computed(() => missingRequired(props.table.fields, draft));
+// 新增列沿用表單設定：沒填的欄位由後端補預設值；被條件隱藏的必填欄位不算缺漏（與後端規則相同）。
+const formItems = computed(() => layoutItems(props.table));
+const formDefaults = computed(() => defaultValues(props.table, formItems.value));
+const draftMissing = computed(() => {
+  const effective = { ...formDefaults.value, ...draft };
+  const hidden = hiddenFieldIds(props.table, formItems.value, effective);
+  return missingRequired(props.table.fields, effective).filter(field => !hidden.has(field.id));
+});
 const draftTouched = computed(() => Object.keys(draft).length > 0);
 const issues = computed(() => Object.entries(cells)
   .filter(([, state]) => state.status === 'error' || state.status === 'conflict')

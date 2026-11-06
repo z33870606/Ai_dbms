@@ -44,6 +44,9 @@ public sealed class DynamicValidator
             }
         }
 
+        // 被表單條件隱藏的欄位不檢查必填；其他驗證照常（值保留，不清空）。
+        var hidden = FormRules.HiddenFieldIds(schema.Fields, schema.FormLayout, recordData);
+
         foreach (var field in schema.Fields)
         {
             if (field.Type is FieldType.Lookup)
@@ -95,7 +98,7 @@ public sealed class DynamicValidator
                  value.ValueKind is JsonValueKind.String &&
                  string.IsNullOrWhiteSpace(value.GetString()));
 
-            if (field.Required && (isMissing || isBlank))
+            if (field.Required && (isMissing || isBlank) && !hidden.Contains(field.Id))
             {
                 errors.Add(new ValidationError(
                     field.Id,

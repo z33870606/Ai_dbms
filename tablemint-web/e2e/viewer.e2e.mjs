@@ -26,7 +26,7 @@ try{
  const deniedTable=await page.request.post(base+'/api/tables',{data:{name:'forbidden',fields:[{fieldKey:'name',label:'名稱',type:'text'}]}});assert.equal(deniedTable.status(),403);
  await page.getByRole('button',{name:'設計',exact:true}).click();
  await page.locator('.field-list').waitFor();
- assert.equal(await page.getByRole('button',{name:'表單排版',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'表單設定',exact:true}).count(),0);
  assert.equal(await page.getByRole('button',{name:'＋ 新增欄位',exact:true}).count(),0);
  await page.getByRole('button',{name:'資料',exact:true}).click();
  assert.equal(await page.getByRole('button',{name:'＋ 用表單新增',exact:true}).count(),0);
@@ -82,6 +82,6 @@ try{
  await page.getByRole('button',{name:'儲存共用檢視',exact:true}).click();
  await page.getByRole('dialog',{name:'檢視設定'}).getByText('共用檢視已儲存',{exact:true}).waitFor();
  await page.getByRole('button',{name:'關閉檢視設定'}).click();
- assert.equal(await page.getByRole('button',{name:'表單排版',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'表單設定',exact:true}).count(),0);
  console.log('PASS real viewer shared-view read/apply and write 403; editor shared-view save without schema permission');
 }finally{await browser.close();}

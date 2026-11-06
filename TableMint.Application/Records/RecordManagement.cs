@@ -50,8 +50,8 @@ public sealed class RecordManagement(
         var (table, record) = await WriteInWorkspaceAsync(
             async token =>
             {
-                var current = await LoadValidTableAsync(tableId, request.Data, token);
-                return (current, await WriteNewAsync(current, request.Data, token));
+                var (current, data) = await LoadValidTableAsync(tableId, request.Data, token);
+                return (current, await WriteNewAsync(current, data, token));
             },
             cancellationToken);
         return await ToViewAsync(table, record, cancellationToken);
@@ -92,7 +92,7 @@ public sealed class RecordManagement(
             }
 
             JsonElement? existing = null;
-            var candidate = operation.Data;
+            var candidate = operation.RecordId is null ? FormDefaults.Apply(table, operation.Data, clock.UtcNow) : operation.Data;
             if (operation.RecordId is Guid recordId)
             {
                 if (!seen.Add(recordId))
@@ -186,7 +186,7 @@ public sealed class RecordManagement(
 
                         results.Add(operation.RecordId is Guid recordId
                             ? await WriteUpdateAsync(current, recordId, operation.ExpectedVersion!.Value, operation.Data, token)
-                            : await WriteNewAsync(current, operation.Data, token));
+                            : await WriteNewAsync(current, FormDefaults.Apply(current, operation.Data, clock.UtcNow), token));
                     }
                     catch (RecordValidationException error)
                     {
@@ -237,7 +237,7 @@ public sealed class RecordManagement(
         }
 
         errors.AddRange(validator.Validate(
-            new TableSchema(table.SchemaVersion, table.Fields),
+            new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout),
             candidate,
             existing).Errors);
         errors.AddRange(await LinkTargetValidator.FindMissingTargetsAsync(
@@ -803,7 +803,7 @@ public sealed class RecordManagement(
         if (request.Data.ValueKind is not JsonValueKind.Object)
         {
             var shapeResult = validator.Validate(
-                new TableSchema(table.SchemaVersion, table.Fields),
+                new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout),
                 request.Data,
                 record.Data);
             throw new RecordValidationException(shapeResult.Errors);
@@ -813,7 +813,7 @@ public sealed class RecordManagement(
         var mergedData = Merge(record.Data, request.Data);
         EnsureWithinSizeLimit(mergedData);
         var result = validator.Validate(
-            new TableSchema(table.SchemaVersion, table.Fields),
+            new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout),
             mergedData,
             record.Data);
         var linkErrors = await LinkTargetValidator.FindMissingTargetsAsync(
@@ -842,12 +842,13 @@ public sealed class RecordManagement(
         return await ToViewAsync(table, updated, cancellationToken);
     }
 
-    private async Task<Table> LoadValidTableAsync(
+    /// <summary>載入資料表並驗證新資料；回傳的資料已補上表單預設值。</summary>
+    private async Task<(Table Table, JsonElement Data)> LoadValidTableAsync(
         Guid tableId,
-        JsonElement data,
+        JsonElement submitted,
         CancellationToken cancellationToken)
     {
-        EnsureWithinSizeLimit(data);
+        EnsureWithinSizeLimit(submitted);
 
         var table = await tables.GetAsync(
             tenantContext.TenantId,
@@ -861,9 +862,11 @@ public sealed class RecordManagement(
                 "Table was not found.");
         }
 
-        FormulaApplier.RejectClientValues(table, data);
+        FormulaApplier.RejectClientValues(table, submitted);
+        var data = FormDefaults.Apply(table, submitted, clock.UtcNow);
+        EnsureWithinSizeLimit(data);
         var result = validator.Validate(
-            new TableSchema(table.SchemaVersion, table.Fields),
+            new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout),
             data);
         var linkErrors = await LinkTargetValidator.FindMissingTargetsAsync(
             records,
@@ -878,7 +881,7 @@ public sealed class RecordManagement(
             throw new RecordValidationException([.. result.Errors, .. linkErrors]);
         }
 
-        return table;
+        return (table, data);
     }
 
     private static bool IsWithinSizeLimit(JsonElement data)

@@ -12,6 +12,7 @@ import {
   store,
 } from '../store';
 import { subtableColumns } from '../subtables';
+import { defaultValues, hiddenFieldIds, layoutItems } from '../formLayout';
 import InlineCell from './InlineCell.vue';
 import LinkPicker from './LinkPicker.vue';
 
@@ -52,13 +53,15 @@ const countLabel = computed(() => (live.value ? total.value : drafts.value.lengt
 
 function blankValues(source) {
   if (props.parentRecordId) values[props.linkField.fieldKey] = props.parentRecordId;
+  // 新增明細時帶入明細表的表單預設值，與後端補值一致。
+  const defaults = source ? {} : defaultValues(props.table, layoutItems(props.table));
   for (const field of columns.value) {
     if (field.type === 'lookup') {
       const current = source?.lookups?.[field.fieldKey];
       lookupText[field.fieldKey] = current == null ? '' : String(current);
       continue;
     }
-    const current = source?.data?.[field.fieldKey];
+    const current = source ? source.data?.[field.fieldKey] : defaults[field.fieldKey];
     values[field.fieldKey] = current == null ? '' : String(current);
   }
 }
@@ -94,11 +97,13 @@ function editorHasInput() {
 
 function collect(clearEmpty) {
   const data = {};
+  // 被明細表表單條件隱藏的必填欄位不檢查（後端同規則）。
+  const hidden = hiddenFieldIds(props.table, layoutItems(props.table), { ...values, [props.linkField.fieldKey]: props.parentRecordId || values[props.linkField.fieldKey] });
   for (const field of columns.value) {
     if (field.type === 'lookup' || field.type === 'formula') continue;
     const raw = values[field.fieldKey];
     if (raw === '' || raw == null) {
-      if (field.required) {
+      if (field.required && !hidden.has(field.id)) {
         showToast(`請填寫${field.label}`, 'error');
         return null;
       }

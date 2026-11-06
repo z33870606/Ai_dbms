@@ -65,7 +65,7 @@ defineExpose({
     <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="資料表設計">
       <nav class="workspace-subnav" aria-label="設計工具">
         <button class="btn" :class="designTab === 'fields' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'fields'" type="button" @click="designTab = 'fields'">欄位</button>
-        <button v-if="canManageSchema()" class="btn" :class="designTab === 'layout' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'layout'" type="button" @click="designTab = 'layout'">表單排版</button>
+        <button v-if="canManageSchema()" class="btn" :class="designTab === 'layout' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'layout'" type="button" @click="designTab = 'layout'">表單設定</button>
         <button class="btn btn-outline-secondary" :class="{ 'ms-auto': !(designTab === 'fields' && canManageSchema()) }" type="button" @click="$emit('open-relations')">在關聯圖查看</button>
         <button v-if="designTab === 'fields' && canManageSchema()" class="btn btn-mint ms-auto" type="button" @click="$emit('create-field')">＋ 新增欄位</button>
       </nav>

@@ -23,11 +23,11 @@ try {
  await mode('分析').click();await page.getByLabel('報表加總欄位').selectOption(table.fields[1].id);
  await page.waitForFunction(()=>document.querySelector('.report-total')?.textContent.includes('1485'));
  assert.equal(await page.locator('.grid-table').isVisible(),false);
- await mode('設計').click();await page.getByRole('button',{name:'表單排版',exact:true}).click();
- await page.getByRole('button',{name:'新增區塊標題'}).click();await page.getByLabel('區塊標題',{exact:true}).fill('保留排版');
+ await mode('設計').click();await page.getByRole('button',{name:'表單設定',exact:true}).click();
+ await page.getByRole('button',{name:'新增群組'}).click();await page.getByLabel('群組名稱',{exact:true}).fill('保留排版');
  await mode('流程').click();await page.getByLabel('規則名稱',{exact:true}).fill('保留規則');
  await mode('資料').click();assert.match(await page.locator('.grid-table tbody').innerText(),/項目50/);
- await mode('設計').click();assert.equal(await page.getByLabel('區塊標題',{exact:true}).inputValue(),'保留排版');
+ await mode('設計').click();assert.equal(await page.getByLabel('群組名稱',{exact:true}).inputValue(),'保留排版');
  await mode('流程').click();assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'保留規則');
  await mode('分析').click();assert.equal(await page.getByLabel('報表加總欄位').inputValue(),table.fields[1].id);
  console.log('PASS four modes, progressive help, full-result report and retained page/report/layout/rule drafts');
@@ -44,9 +44,9 @@ try {
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${name} overflows mobile`);
    if(shots)await page.screenshot({path:`${shots}/batch3-${name}-390.png`});
  }
- await page.setViewportSize({width:1440,height:1000});await mode('設計').click();await page.getByRole('button',{name:'儲存排版',exact:true}).click();await page.getByText('排版已儲存。',{exact:true}).waitFor();
+ await page.setViewportSize({width:1440,height:1000});await mode('設計').click();await page.getByRole('button',{name:'儲存表單設定',exact:true}).click();await page.getByText('表單設定已儲存。',{exact:true}).waitFor();
  await mode('流程').click();await page.getByRole('button',{name:'清空草稿',exact:true}).click();
- await page.reload();await mode('設計').click();await page.getByRole('button',{name:'表單排版',exact:true}).click();assert.equal(await page.getByLabel('區塊標題',{exact:true}).inputValue(),'保留排版');
+ await page.reload();await mode('設計').click();await page.getByRole('button',{name:'表單設定',exact:true}).click();assert.equal(await page.getByLabel('群組名稱',{exact:true}).inputValue(),'保留排版');
  await page.getByLabel('資料表選單').click();await page.getByRole('button',{name:'刪除資料表',exact:true}).click();await page.locator('.modal .btn-link').click();
  assert.ok(await api(`/api/tables/${table.id}`));assert.deepEqual(errors,[]);
  console.log('PASS mobile modes, persisted layout after refresh, delete cancellation, no runtime errors');
