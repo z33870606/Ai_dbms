@@ -23,6 +23,10 @@ public interface IRecordRepository
 
     Task UpdateAsync(Record record, CancellationToken cancellationToken);
 
+    /// <summary>回收區還原用：讀取已刪除的資料（未刪除或不存在回傳 null）。不支援的儲存回傳 null。</summary>
+    Task<Record?> GetDeletedAsync(Guid tenantId, Guid tableId, Guid recordId, CancellationToken cancellationToken) =>
+        Task.FromResult<Record?>(null);
+
     /// <summary>新增前先檢查連結祖先是否被簽核鎖定（規則評估用，失敗丟 ConflictException）。記憶體儲存不檢查。</summary>
     Task EnsureCanAddAsync(Guid tenantId, Guid tableId, System.Text.Json.JsonElement data, CancellationToken cancellationToken) => Task.CompletedTask;
 

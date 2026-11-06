@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using TableMint.Application.History;
 using TableMint.Application.Records;
 using TableMint.WebApi.Runtime;
 
@@ -7,8 +8,29 @@ namespace TableMint.WebApi.Controllers;
 
 [ApiController]
 [Route("api/tables/{tableId:guid}/records")]
-public sealed class RecordsController(RecordManagement records) : ControllerBase
+public sealed class RecordsController(RecordManagement records, RecordHistoryManagement history) : ControllerBase
 {
+    /// <summary>一筆資料的修改紀錄（新到舊，最多 200 筆）；已刪除的資料也可查。</summary>
+    [HttpGet("{recordId:guid}/history")]
+    [Authorize(Policy = AuthorizationPolicies.ReadData)]
+    public async Task<ActionResult<IReadOnlyList<RecordChangeView>>> History(Guid tableId, Guid recordId, CancellationToken cancellationToken) =>
+        Ok(await history.ListAsync(tableId, recordId, cancellationToken));
+
+    /// <summary>回收區：已刪除的資料，最近刪除的在前。能刪除的角色才能查看與還原。</summary>
+    [HttpGet("deleted")]
+    [Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    public async Task<ActionResult<DeletedRecordPage>> Deleted(Guid tableId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken cancellationToken = default) =>
+        Ok(await history.ListDeletedAsync(tableId, page, pageSize, cancellationToken));
+
+    /// <summary>從回收區還原。目前規則不合格回 422（例如連到的資料已刪除），已被還原或版本不符回 409。</summary>
+    [HttpPost("{recordId:guid}/restore")]
+    [Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    [ProducesResponseType<RecordView>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
+    public async Task<ActionResult<RecordView>> Restore(Guid tableId, Guid recordId, RestoreRecordRequest request, CancellationToken cancellationToken) =>
+        Ok(await records.RestoreAsync(tableId, recordId, request.ExpectedVersion, cancellationToken));
+
     [HttpGet]
     [Authorize(Policy = AuthorizationPolicies.ReadData)]
     [ProducesResponseType<RecordPageView>(StatusCodes.Status200OK)]

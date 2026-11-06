@@ -5,6 +5,7 @@ using System.Globalization;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
 using TableMint.Application.Formulas;
+using TableMint.Application.History;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
 
@@ -66,6 +67,7 @@ public sealed class RecordManagement(
         BatchRecordsRequest request,
         CancellationToken cancellationToken = default)
     {
+        using var source = ChangeAmbient.UseIfUnset(ChangeSources.Batch);
         var operations = request.Operations ?? [];
         if (operations.Count is 0 or > MaxBatchSize)
         {
@@ -675,6 +677,82 @@ public sealed class RecordManagement(
                 return true;
             },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// 從回收區還原一筆資料。和新增一樣檢查：目前的必填、選項、連結對象仍存在（連結舊值也重查）與簽核鎖；
+    /// 已刪除的欄位值丟掉、公式重算，母表加總／計數跟著更新。還原不觸發自動化規則。
+    /// 任何不合格都整筆拒絕並留在回收區。
+    /// </summary>
+    public async Task<RecordView> RestoreAsync(
+        Guid tableId,
+        Guid recordId,
+        int expectedVersion,
+        CancellationToken cancellationToken = default)
+    {
+        using var source = ChangeAmbient.Use(ChangeSources.Restore);
+        var (table, restored) = await WriteInWorkspaceAsync(
+            async token =>
+            {
+                var table = await RequireTableAsync(tableId, token);
+                var record = await records.GetDeletedAsync(tenantContext.TenantId, tableId, recordId, token);
+                if (record is null)
+                {
+                    if (await records.GetAsync(tenantContext.TenantId, tableId, recordId, token) is not null)
+                        throw new ConflictException("record_not_deleted", "The record has already been restored.");
+                    throw new NotFoundException("record_not_found", "Record was not found.");
+                }
+
+                if (record.Version != expectedVersion)
+                {
+                    throw new ConflictException(
+                        "record_version_conflict",
+                        "The record was modified by another request.");
+                }
+
+                var known = table.Fields
+                    .Where(field => field.Type is not (FieldType.Formula or FieldType.Lookup))
+                    .Select(field => field.FieldKey)
+                    .ToHashSet(StringComparer.Ordinal);
+                var data = JsonSerializer.SerializeToElement(record.Data.EnumerateObject()
+                    .Where(property => known.Contains(property.Name))
+                    .ToDictionary(property => property.Name, property => property.Value.Clone()));
+                var schema = new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout);
+                var errors = new List<ValidationError>(validator.Validate(schema, data, data).Errors);
+                errors.AddRange(await LinkTargetValidator.FindMissingTargetsAsync(
+                    records,
+                    tenantContext.TenantId,
+                    table.Fields,
+                    data,
+                    existingData: null,
+                    token));
+                if (errors.Count > 0)
+                    throw new RecordValidationException(errors);
+
+                var computed = await FormulaApplier.ApplyAsync(
+                    tables,
+                    records,
+                    tenantContext.TenantId,
+                    table,
+                    record.Id,
+                    data,
+                    token);
+                EnsureWithinSizeLimit(computed);
+                record.Restore(computed, table.SchemaVersion, clock.UtcNow);
+                await records.UpdateAsync(record, token);
+                await FormulaApplier.RefreshParentsAsync(
+                    tables,
+                    records,
+                    tenantContext.TenantId,
+                    table,
+                    before: null,
+                    computed,
+                    clock.UtcNow,
+                    token);
+                return (table, record);
+            },
+            cancellationToken);
+        return await ToViewAsync(table, restored, cancellationToken);
     }
 
     /// <summary>

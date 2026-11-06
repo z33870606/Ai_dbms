@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.History;
 using TableMint.Application.Records;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
@@ -137,6 +138,7 @@ public static class FormulaApplier
         CancellationToken cancellationToken,
         int depth = 0)
     {
+        using var source = ChangeAmbient.Use(ChangeSources.Formula);
         if (depth >= MaxRefreshDepth)
         {
             return;

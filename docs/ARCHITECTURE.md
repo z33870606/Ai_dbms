@@ -216,7 +216,10 @@ POST   /api/tables/{tableId}/records/batch          批次新增／修改（交�
 POST   /api/tables/{tableId}/records/preview        表單公式預覽
 GET    /api/tables/{tableId}/records/{recordId}
 PATCH  /api/tables/{tableId}/records/{recordId}     { data, expectedVersion }
-DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
+DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=   移到回收區（軟刪除）
+GET    /api/tables/{tableId}/records/{recordId}/history     修改紀錄（新到舊，最多 200 筆；ReadData）
+GET    /api/tables/{tableId}/records/deleted?page=&pageSize= 回收區（最近刪除在前，每頁最多 100；EditRecords）
+POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 從回收區還原（EditRecords）
 ```
 
 另有 `/api/workspaces`、`/api/workspaces/{id}/members`、`/api/workspaces/{id}/invitations`、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
@@ -235,6 +238,7 @@ DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
 | 關聯圖 | `RelationGraph`；純邏輯 `relationGraph.js` | 由資料表清單推出連結、分層版面、SVG 連線、選取與詳情 |
 | 流程 | `AutomationPanel`、`ApprovalPanel`；純邏輯 `flowDiagram.js` | 儲存處理順序、規則「當→如果→就」卡片與交互提示、簽核狀態說明、規則編輯與紀錄 |
 | 成員 | `MembersPanel` | 工作區成員與權限 |
+| 歷程與復原 | `RecordHistory`、`RecycleBin`；純邏輯 `history.js`、`historyLabels.js` | 單筆修改紀錄（含簽核事件）、回收區列表與還原、白話失敗原因 |
 
 `SubtablePanel` 保留既有 `InlineCell` 互動；衝突／驗證失敗保留 raw 輸入，重套用只 PATCH 該格。完整明細表單也只重送修改欄位。`formula.js`（舊的前端計算）已不再被引用。
 
@@ -299,6 +303,12 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
   - 計算不另寫 SQL：`data` 端點對每個元件重用 IReportRepository.AggregateAsync（同一條 COUNT／SUM／GROUP BY，最多 200 組），所以跨表統計就是一頁裡多個元件各算各的表，不做跨表 join。平均＝加總÷有值筆數：後端替該元件多加一個 `notEmpty` 條件，空白不當 0；沒有資料回 null。單一元件的 400／404（表被刪、欄位停用、分組過多）只寫進該元件的 errorCode，不讓整頁失敗；前端也先用 widgetProblem 擋下指向已刪表／欄位的元件不送出。
   - 前端：檢視模式一次送出整頁元件計算，序號排除舊回應；「重新整理」同時重讀清單與資料表結構。編輯模式只改本地草稿（useDraftGuard 處理離開與 beforeunload，App.canLeaveView 先問儀表板），元件面板即時預覽同一個 `data` 端點；按「儲存儀表板」才 POST／PUT。409 或已刪除時保留草稿，提供另存副本或確認後載入最新。上次選的儀表板只存 localStorage（依工作區），失敗不影響使用。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併）。
 
+- **歷程與復原（第 8 階段第一批）**：
+  - **記錄**：migration 20261108090000_AddRecordChanges 新增 `record_changes`（TenantId、TableId、RecordId、Kind created／updated／deleted／restored、Source、ActorId、ActorName、At、Version、Changes jsonb `[{field,before,after}]`），另加 records 已刪除資料的部分索引。寫入點只有 `PostgresRecordRepository.AddAsync／UpdateAsync`：與資料同一交易寫一列，UpdateAsync 先讀出舊 Data／DeletedAt，以 `RecordDiff.Compute` 逐欄比較（null 與缺少同義；公式欄變動也記），沒有實際變動且不是刪除／還原時不記。因為所有寫入都經 repository，格線、批次、匯入、範本、規則、母表重算、欄位設定變更與還原都會留下紀錄；簽核狀態不在這裡記（ApprovalInfo 已有歷史，前端合併顯示）。直接 SQL 的欄位刪除清鍵（PostgresTableRepository）不另記，Application 層先逐筆移除的那次會記為「欄位設定變更」。
+  - **來源與操作者**：`Application/History/RecordHistory.cs` 的 `ChangeAmbient` 以 AsyncLocal 保存。Program.cs 在 UseAuthentication 之後以中介程式設定操作者（sub、name 或 email；免登入為空）。來源由各服務以 `using var source = ChangeAmbient.Use(...)` 標示，內層優先：FormulaApplier.RefreshParentsAsync＝formula、AutomationEngine.CommitAsync 與簽核觸發規則＝automation、TransferExecution 匯入／關聯＝import、TemplateCenter.BuildAsync＝template、TableManagement 改公式重算與刪欄位＝schema、RecordManagement.BatchAsync＝batch（`UseIfUnset`，被匯入呼叫時保持 import）、RestoreAsync＝restore，其餘為 manual。
+  - **回收區與還原**：`RecordHistoryManagement` 檢查表屬於本工作區後呼叫 `PostgresRecordHistoryStore`（ListAsync、ListDeletedAsync；刪除者以「刪除後版本」對到這一次的 deleted 紀錄）。`RecordManagement.RestoreAsync` 在交易與工作區鎖內：`IRecordRepository.GetDeletedAsync` 取已刪除資料（未刪除回 409 `record_not_deleted`，版本不符 409 `record_version_conflict`）→ 只留目前存在的非計算欄位 → DynamicValidator（以自身為 existing，停用選項等舊值保留；新的必填仍檢查）＋ LinkTargetValidator（existing＝null，連結舊值也重查目標是否存在）→ FormulaApplier → `Record.Restore` → UpdateAsync（ApprovalGuard 檢查祖先簽核鎖）→ RefreshParentsAsync。不執行自動化規則。任何錯誤整筆拒絕，資料留在回收區。
+  - **前端**：RecordDetailEntry 底部 `RecordHistory`（`<details>` 展開才讀取；record.version 變動時若已展開就重讀；`timeline` 合併 approval.history；連結值以 `historyLabels.loadLinkLabels` 查名稱）。RecordList 工具列「回收區」（canEditRecords）開 `RecycleBin` 側邊面板：後端分頁、還原後 emit restored 讓 RecordList 重新載入並更新報表；422／403 就近顯示 `restoreFailure` 白話原因，409／404 重新整理清單並以提示說明。刪除確認文字改為「移到回收區，之後可以還原」。
+
 ## 16. 程式追讀路徑
 
 建議依序閱讀：先資料模型與一般讀寫，再關聯與公式，最後交易與權限。詳情、結構面板、排版、檢視、報表、簽核與自動化的呼叫路徑見第 10–15 節。
@@ -313,7 +323,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），viewer 補真實會員角色（含儀表板唯讀）。故障注入與真實 API 的證據範圍見 PROGRESS。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），history 覆蓋修改紀錄與回收區還原，viewer 補真實會員角色（含儀表板唯讀、可看修改紀錄但無回收區）。故障注入與真實 API 的證據範圍見 PROGRESS。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 

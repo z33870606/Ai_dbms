@@ -3,6 +3,7 @@ using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
 using TableMint.Application.Formulas;
+using TableMint.Application.History;
 using TableMint.Application.Records;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
@@ -466,6 +467,7 @@ public sealed class TableManagement
         var expression = request.Expression?.Trim() ?? string.Empty;
         return await transaction.ExecuteAsync(async token =>
         {
+            using var source = ChangeAmbient.Use(ChangeSources.Schema);
             var table = await GetTableOrThrowAsync(tableId, token);
             EnsureCurrentVersion(table, request.ExpectedVersion);
             var field = table.Fields.SingleOrDefault(candidate => candidate.Id == fieldId)
@@ -1227,6 +1229,7 @@ public sealed class TableManagement
         await EnsureNotUsedByFormulaAsync(table, field, cancellationToken);
 
         var fieldKey = field.FieldKey;
+        using var source = ChangeAmbient.Use(ChangeSources.Schema);
         // 先從每筆資料拿掉這個鍵，再刪欄位定義。若順序相反，驗證器會把留下的舊鍵當成 unknown_field。
         if (records is not null)
         {

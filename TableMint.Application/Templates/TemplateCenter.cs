@@ -1,6 +1,7 @@
 using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.History;
 using TableMint.Application.Imports;
 using TableMint.Application.Records;
 using TableMint.Application.Tables;
@@ -74,6 +75,7 @@ public sealed class TemplateCenter(
 
     private async Task<TableView> BuildAsync(AppTemplate template, bool includeSampleData, CancellationToken token)
     {
+        using var source = ChangeAmbient.Use(ChangeSources.Template);
         await repository.LockWorkspaceWritesAsync(tenant.TenantId, token);
         var suffix = NameSuffix(template, await ExistingNamesAsync(token)) ?? "";
         var created = new Dictionary<string, TableView>(StringComparer.Ordinal);

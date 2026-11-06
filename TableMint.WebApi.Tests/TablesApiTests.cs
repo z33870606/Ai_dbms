@@ -927,6 +927,46 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Viewers_can_read_history_but_only_editors_can_open_the_recycle_bin_or_restore()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-hana");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        await FirstWorkspaceIdAsync(viewer);
+        var customer = await CreateCustomerAsync(alice, "王小明", "台北市中山路");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var history = $"/api/tables/{customer.TableId}/records/{customer.RecordId}/history";
+        var deleted = $"/api/tables/{customer.TableId}/records/deleted";
+        var restore = $"/api/tables/{customer.TableId}/records/{customer.RecordId}/restore";
+
+        Assert.Equal(HttpStatusCode.OK, (await alice.GetAsync(history)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await alice.GetAsync(deleted)).StatusCode);
+        var badPage = await alice.GetAsync(deleted + "?page=1&pageSize=500");
+        Assert.Equal(HttpStatusCode.BadRequest, badPage.StatusCode);
+        // 這筆沒被刪除：還原回 409 而不是重複寫入。
+        var notDeleted = await alice.PostAsJsonAsync(restore, new { expectedVersion = 1 });
+        Assert.Equal(HttpStatusCode.Conflict, notDeleted.StatusCode);
+        Assert.Equal("record_not_deleted", await ProblemCodeAsync(notDeleted));
+
+        var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "viewer" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await viewer.PostAsJsonAsync("/api/invitations/accept", new { token })).StatusCode);
+        viewer.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync(history)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync(deleted)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync(restore, new { expectedVersion = 1 })).StatusCode);
+
+        // 其他工作區看不到這張表的紀錄與回收區。
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync(history)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.GetAsync(deleted)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.PostAsJsonAsync(restore, new { expectedVersion = 1 })).StatusCode);
+    }
+
+    [Fact]
     public async Task Viewer_can_list_orders_but_cannot_create_one()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -2009,6 +2049,8 @@ public sealed class TablesApiTests
                 services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
                 services.RemoveAll<IViewRepository>();
                 services.AddSingleton<IViewRepository, InMemoryViewRepository>();
+                services.RemoveAll<TableMint.Application.History.IRecordHistoryStore>();
+                services.AddSingleton<TableMint.Application.History.IRecordHistoryStore, InMemoryRecordHistoryStore>();
                 services.RemoveAll<TableMint.Application.Dashboards.IDashboardRepository>();
                 services.AddSingleton<TableMint.Application.Dashboards.IDashboardRepository, InMemoryDashboardRepository>();
                 services.RemoveAll<IReportRepository>();

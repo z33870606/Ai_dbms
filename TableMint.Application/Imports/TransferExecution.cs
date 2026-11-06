@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.History;
 using TableMint.Application.Tables;
 
 namespace TableMint.Application.Imports;
@@ -19,10 +20,18 @@ public sealed class TransferExecution(TableImport imports, ImportRelations relat
     ITransferReceiptStore receipts, IRecordRepository records, ITenantContext tenant, IUnitOfWork transaction)
 {
     public Task<TableView> ImportAsync(ImportTableRequest request, Guid? operationId, CancellationToken token) =>
-        ExecuteAsync(operationId, "import", request, cancellation => imports.ImportAsync(request, cancellation), token);
+        ExecuteAsync(operationId, "import", request, async cancellation =>
+        {
+            using var source = ChangeAmbient.Use(ChangeSources.Import);
+            return await imports.ImportAsync(request, cancellation);
+        }, token);
 
     public Task<TableView> ApplyAsync(ApplyRelationRequest request, CancellationToken token) =>
-        ExecuteAsync(request.OperationId, "relation", request with { OperationId = null }, cancellation => relations.ApplyAsync(request, cancellation), token);
+        ExecuteAsync(request.OperationId, "relation", request with { OperationId = null }, async cancellation =>
+        {
+            using var source = ChangeAmbient.Use(ChangeSources.Import);
+            return await relations.ApplyAsync(request, cancellation);
+        }, token);
 
     /// <summary>
     /// 以 operationId 收據保證同一操作只執行一次；有 key 時整段在單一交易與工作區鎖內完成。
