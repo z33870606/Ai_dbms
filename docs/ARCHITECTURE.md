@@ -238,11 +238,17 @@ DELETE /api/tables/{tableId}/records/{recordId}?expectedVersion=
 
 `SubtablePanel` 保留既有 `InlineCell` 互動；衝突／驗證失敗保留 raw 輸入，重套用只 PATCH 該格。完整明細表單也只重送修改欄位。`formula.js`（舊的前端計算）已不再被引用。
 
-## 10. 表單排版（D1，已實作並驗證）
+## 10. 表單設定（D1 排版＋第 5 階段第一批：群組、條件顯示、預設值）
 
-FormLayoutDesigner → PUT /api/tables/{id}/form-layout → TablesController.UpdateFormLayout（ManageSchema）→ TableManagement.UpdateFormLayoutAsync → Table.SetFormLayout → PostgresTableRepository.UpdateAsync。沿用 TenantId 與 Table.Version 樂觀鎖；設定存在 tables.FormLayout jsonb（migration 20261031090000_AddFormLayout）。
+FormLayoutDesigner → PUT /api/tables/{id}/form-layout → TablesController.UpdateFormLayout（ManageSchema）→ TableManagement.UpdateFormLayoutAsync（ValidateFormLayout）→ Table.SetFormLayout → PostgresTableRepository.UpdateAsync。沿用 TenantId 與 Table.Version 樂觀鎖；設定存在 tables.FormLayout jsonb（migration 20261031090000_AddFormLayout）。第 5 階段只在 `FormLayoutItem` 加選填屬性（`VisibleWhen`、`DefaultValue`、`DefaultToday`、`Collapsed`），舊資料直接相容，沒有新 migration。
 
-採最小擴充而不重寫表單：FieldId／width 及 title 項目不帶資料值；Field.Position 仍控制列表。RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。設計器保存時驗證同表啟用欄位、重複、寬度、標題大小。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；狀態見 [PROGRESS.md](../PROGRESS.md)，展示見 [DEMO.md](DEMO.md)。
+- **保存驗證**（`ValidateFormLayout`）：欄位為本表啟用且不重複；群組標題寬 2、1–200 字、最多 50 個，不可有預設值；欄位不可收合。條件來源須是排在前面的啟用欄位、不可為 Lookup／公式，運算為 equals／notEquals／filled／empty，值依來源型別檢查（數字、日期、單選選項；Link 只能有填／沒填）。預設值限文字／數字／日期／單選，以 DynamicValidator 單欄驗證；「今天」只限日期。錯誤碼 `invalid_form_layout`。
+- **條件判斷**：`TableMint.Domain/Tables/FormRules.HiddenFieldIds` 依順序計算：群組條件不成立整組隱藏；來源被隱藏則依賴者也隱藏；來源停用或不存在時條件不生效（顯示，比較嚴格）。前端 `formLayout.js` 的 `hiddenFieldIds` 與它語意相同，兩邊各有對應測試（FormRulesTests／formLayout.test.js）。
+- **寫入**：`TableSchema` 帶 FormLayout，`DynamicValidator` 對隱藏欄位只略過必填，其他型別／長度／選項驗證照常，值不清空。RecordManagement 的單筆驗證、批次逐列驗證、修改合併驗證，以及自動化結果與欄位規則收緊的既有資料檢查，都用同一個 schema。
+- **預設值**：`Application/Records/FormDefaults.Apply` 在新增時只補「沒有送」的鍵（送 null 視為清空）；CreateAsync（LoadValidTableAsync）與 BatchAsync 新增列在驗證前、寫入交易內各套一次，之後才跑自動化與公式。日期「今天」用 `FormRules.Today`（UTC+8）。已失效的預設值（例如選項停用）略過不阻擋新增，設計器以紅字提示。匯入與範本建立的是沒有表單設定的新表，不受影響。
+- **前端**：RecordForm 新增時以 `defaultValues` 預填（未改的預設值不算草稿）、以 `hiddenFieldIds` 決定顯示、群組標題是 `aria-expanded` 按鈕；收合群組內有未填必填欄位時先展開並提示，因為瀏覽器無法檢查未渲染的欄位。設計器以 `layoutProblems` 在保存前就近顯示中文問題，預覽是可試填但不保存的 RecordForm。
+
+Field.Position 仍控制列表；RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；狀態見 [PROGRESS.md](../PROGRESS.md)，展示見 [DEMO.md](DEMO.md)。
 
 ## 11. 共用檢視（D2，已驗證）
 
@@ -302,7 +308,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，dashboard 覆蓋儀表板，viewer 補真實會員角色（含儀表板唯讀）。故障注入與真實 API 的證據範圍見 PROGRESS。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis／workflow／creation 覆蓋整合，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），viewer 補真實會員角色（含儀表板唯讀）。故障注入與真實 API 的證據範圍見 PROGRESS。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 

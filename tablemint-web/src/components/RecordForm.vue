@@ -5,7 +5,7 @@ import { getTable, lookupDisplay, showToast, store } from '../store';
 import { listWorkspaceTables, subtableHeading, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
-import { layoutItems } from '../formLayout';
+import { defaultValues, groupIndexes, hiddenFieldIds, layoutItems } from '../formLayout';
 import ApprovalPanel from './ApprovalPanel.vue';
 
 const props = defineProps({
@@ -29,7 +29,9 @@ const fields = computed(() => props.table.fields.filter(field => field.isActive)
 const layout = computed(() => layoutItems(props.table));
 const locked = computed(() => ['pending', 'approved'].includes(props.record?.approval?.state));
 const values = reactive({});
-const baseline = reactive({ ...(props.record?.data || {}) });
+// 新增時先填入表單預設值（後端也會對沒送的欄位補上同樣的值）；未修改的預設值不算草稿。
+const defaults = props.record ? {} : defaultValues(props.table, layout.value);
+const baseline = reactive({ ...(props.record?.data || defaults) });
 const dirty = computed(() => fields.value.some(f => !['lookup','formula'].includes(f.type) && String(values[f.fieldKey] ?? '') !== String(baseline[f.fieldKey] ?? '')));
 const lookupText = reactive({});
 for (const field of fields.value) {
@@ -38,8 +40,40 @@ for (const field of fields.value) {
     lookupText[field.fieldKey] = current == null ? '' : String(current);
     continue;
   }
-  const current = props.record?.data?.[field.fieldKey];
+  const current = props.record ? props.record.data?.[field.fieldKey] : defaults[field.fieldKey];
   values[field.fieldKey] = current == null ? '' : String(current);
+}
+
+// 條件顯示：隱藏的欄位不顯示、不檢查必填，但值保留（與後端規則相同）。
+const hidden = computed(() => hiddenFieldIds(props.table, layout.value, values));
+const groups = computed(() => groupIndexes(layout.value));
+const collapsed = reactive({});
+layout.value.forEach((item, index) => { if (!item.fieldId && item.collapsed) collapsed[index] = true; });
+function fieldsOfGroup(index) {
+  return layout.value.filter((item, i) => item.fieldId && groups.value[i] === index);
+}
+function headingVisible(index) {
+  const members = fieldsOfGroup(index);
+  return members.length === 0 ? !layout.value[index].visibleWhen : members.some(item => !hidden.value.has(item.fieldId));
+}
+function fieldVisible(item, index) {
+  return !hidden.value.has(item.fieldId) && !collapsed[groups.value[index]];
+}
+function toggleGroup(index) { collapsed[index] = !collapsed[index]; }
+/** 收合的群組裡有沒填的必填欄位時先展開並提示，否則瀏覽器無法檢查看不到的欄位。 */
+function expandMissingRequired() {
+  const missing = [];
+  layout.value.forEach((item, index) => {
+    const group = groups.value[index];
+    if (!item.fieldId || group < 0 || !collapsed[group] || hidden.value.has(item.fieldId)) return;
+    const field = item.field;
+    if (field.required && !['lookup', 'formula'].includes(field.type) && String(values[field.fieldKey] ?? '').trim() === '') {
+      collapsed[group] = false;
+      missing.push(field.label);
+    }
+  });
+  if (missing.length) showToast(`請填寫：${missing.join('、')}`, 'error');
+  return missing.length > 0;
 }
 
 function inputType(field) {
@@ -110,7 +144,7 @@ function previewData() {
 }
 
 async function applyFormulaPreview() {
-  if (!hasExpressions.value || props.readonly) return;
+  if (!hasExpressions.value || props.readonly || props.preview) return;
   const seq = ++previewSeq;
   try {
     const result = await api(`/api/tables/${props.table.id}/records/preview`, {
@@ -193,6 +227,7 @@ function panels() {
 
 async function submit() {
   if (props.readonly || locked.value || props.busy || preparing.value) return;
+  if (expandMissingRequired()) return;
   preparing.value = true;
   try {
     const data = collect();
@@ -247,8 +282,10 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
     <fieldset class="record-form-controls" :disabled="busy || preparing">
     <ApprovalPanel ref="approvalRef" v-if="record && !preview" :table="table" :record="record" :dirty="hasDataDraft() || busy" @changed="syncRecord" />
     <template v-for="(item, index) in layout" :key="item.fieldId || `heading-${index}`">
-    <h3 v-if="!item.fieldId" class="wide h5 form-section-title">{{ item.title }}</h3>
-    <label v-for="field in item.field ? [item.field] : []" :key="field.id" class="form-field" :class="{ wide: item.width === 2 }">
+    <h3 v-if="!item.fieldId && headingVisible(index)" class="wide h5 form-section-title">
+      <button type="button" class="section-toggle" :class="{ closed: collapsed[index] }" :aria-expanded="String(!collapsed[index])" @click="toggleGroup(index)">{{ item.title }}</button>
+    </h3>
+    <label v-for="field in item.field && fieldVisible(item, index) ? [item.field] : []" :key="field.id" class="form-field" :class="{ wide: item.width === 2 }">
       <span>{{ field.label }} <b v-if="field.required">*</b></span>
       <select
         v-if="field.type === 'singleSelect'"
@@ -312,3 +349,10 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
     </fieldset>
   </form>
 </template>
+
+<style scoped>
+.section-toggle { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.section-toggle::before { content: '▾'; font-size: .8em; color: var(--muted); }
+.section-toggle.closed::before { content: '▸'; }
+.section-toggle:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: 2px; border-radius: 4px; }
+</style>

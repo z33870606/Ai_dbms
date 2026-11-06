@@ -26,7 +26,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **公式**：點選欄位與符號組公式，支援 `+ - * /`、括號、比較、`IF`、`ROUND`；伺服器即時試算；修改公式會在交易中重算所有資料；統計明細表的加總與筆數，新增、修改、改連結、刪除明細時都會更新。
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
 - **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、應用範本中心（訂單管理、維修工單、活動報名：一鍵建立整組表、連結、公式、預設檢視與可選範例資料）、常用欄位範本。
-- **排版、檢視與分析**：表單排版、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式。
+- **排版、檢視與分析**：表單設定（排版、群組、條件顯示、預設值）、共用檢視（後端 AND 篩選／型別排序／分頁）、全資料報表與條件格式。
 - **流程**：單關卡簽核、有限同筆自動化。
 
 AI、回收區與操作歷程仍屬規劃。
@@ -97,6 +97,7 @@ node e2e/subtable-conflict.e2e.mjs http://localhost:5080
 node e2e/relations.e2e.mjs http://localhost:5080
 node e2e/flow.e2e.mjs http://localhost:5080
 node e2e/dashboard.e2e.mjs http://localhost:5080
+node e2e/form-designer.e2e.mjs http://localhost:5080
 ```
 
 需要測試身分（`X-Test-User`）的腳本，例如 `transfer.e2e.mjs`、`transfer-retry.e2e.mjs`、`creation.e2e.mjs`、`templates.e2e.mjs`、`viewer.e2e.mjs`，要用 Development + BypassAuth 啟動 API，並連到專用測試庫：

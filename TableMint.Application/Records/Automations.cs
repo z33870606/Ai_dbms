@@ -108,7 +108,7 @@ public sealed class AutomationEngine(IAutomationStore store, ITableRepository ta
                     var values = candidate.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
                     foreach (var action in rule.Definition.Actions!) values[AutomationRules.Writable(table, action.FieldId).FieldKey] = action.Value;
                     var proposed = JsonSerializer.SerializeToElement(values);
-                    var errors = new DynamicValidator().Validate(new TableSchema(table.SchemaVersion, table.Fields), proposed, before).Errors.ToList();
+                    var errors = new DynamicValidator().Validate(new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout), proposed, before).Errors.ToList();
                     errors.AddRange(await LinkTargetValidator.FindMissingTargetsAsync(records, table.TenantId, table.Fields, proposed, before, token));
                     if (errors.Count > 0) throw new RecordValidationException(errors);
                     if (System.Text.Encoding.UTF8.GetByteCount(proposed.GetRawText()) > RecordManagement.RecordDataMaxBytes) throw new RequestValidationException("record_too_large", "Rule result is too large.");
