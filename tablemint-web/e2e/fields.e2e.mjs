@@ -110,7 +110,6 @@ try {
     await modal().getByRole('button', { name: '下一步' }).click();
     await modal().locator('.choice', { hasText: '城市' }).locator('input').check();
     await modal().getByRole('button', { name: '下一步' }).click();
-    await modal().getByText('即時顯示').waitFor();
     await modal().locator('tbody td', { hasText: '02-1234' }).waitFor();
     await page.screenshot({ path: `${shots}/b-02-relation-preview.png` });
     await modal().getByRole('button', { name: '建立連結' }).click();
@@ -158,6 +157,7 @@ try {
     await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
     await page.locator('.grid-addcol button').click();
     await modal().getByRole('button', { name: '明細表' }).click();
+    await modal().getByLabel('第 1 個欄位名稱').fill('項目'); // 明細表精靈不再預設訂單欄位
     await modal().getByRole('button', { name: '建立明細表' }).click();
     await page.locator('.side-panel').waitFor({ state: 'detached' });
     const tables = (await api('/api/tables')).body;
@@ -166,7 +166,7 @@ try {
     assert.equal(child.fields[0].type, 'link');
     assert.equal(child.fields[0].linkedTableId, main.id);
     await page.locator('.grid-table tbody tr:not(.grid-draft)').first().locator('.grid-open').click();
-    await modal().getByText(/子表格 \/ 明細列/).waitFor();
+    await modal().getByRole('heading', { name: new RegExp(`^${mainName}明細`) }).waitFor();
     await modal().locator('.link-badge', { hasText: '02-1234' }).waitFor({ timeout: 8000 });
     await page.screenshot({ path: `${shots}/b-04-detail.png` });
   });

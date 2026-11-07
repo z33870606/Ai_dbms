@@ -42,7 +42,7 @@ try {
   await panel().getByRole('button', { name: '下一步' }).click();
   await panel().getByRole('button', { name: '建立連結', exact: true }).click();
   await panel().waitFor({ state: 'detached' });
-  await page.getByText(`已建立「${customer.name}」，並同步顯示${customer.name}的電話`).waitFor();
+  await page.getByText(`已建立「${customer.name}」`, { exact: true }).waitFor();
   assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), '關聯圖');
   await card(order.name).waitFor(); await card(customer.name).waitFor();
   const [cx, ox] = await Promise.all([card(customer.name).boundingBox(), card(order.name).boundingBox()]);
@@ -83,6 +83,7 @@ try {
   await card(customer.name).getByRole('button', { name: new RegExp(`^${customer.name}，`) }).click();
   await detail().getByRole('button', { name: '＋ 建立明細表', exact: true }).click();
   assert.equal(await panel().getByRole('button', { name: '明細表', exact: true }).getAttribute('aria-pressed'), 'true');
+  await panel().getByLabel('第 1 個欄位名稱').fill('項目'); // 精靈不再預設訂單欄位
   await panel().getByRole('button', { name: '建立明細表', exact: true }).click(); await panel().waitFor({ state: 'detached' });
   await card(`${customer.name}明細`).waitFor();
   assert.match(await detail().innerText(), new RegExp(`${customer.name}明細 的「所屬${customer.name}」`));

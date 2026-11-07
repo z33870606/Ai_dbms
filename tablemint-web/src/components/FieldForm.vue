@@ -139,7 +139,7 @@ function submit() {
         <input v-model="draft.label" class="form-control" required maxlength="200">
       </label>
       <label class="form-field wide">
-        <span>欄位型態</span>
+        <span>類型</span>
         <select v-model="draft.type" class="form-select">
           <option v-for="type in fieldTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
           <option v-if="linkFields.length" value="lookup">{{ fieldTypeNames.lookup }}</option>

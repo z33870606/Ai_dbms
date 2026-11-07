@@ -1,6 +1,6 @@
 <script setup>
 import { ref, watch } from 'vue';
-import { canManageSchema, fieldTypeNames } from '../store';
+import { canManageSchema, fieldTypeLabel } from '../store';
 
 const props = defineProps({
   table: { type: Object, required: true },
@@ -18,7 +18,7 @@ watch(
 );
 
 function typeLabel(field) {
-  return fieldTypeNames[field.type] || field.type;
+  return fieldTypeLabel(field);
 }
 
 function canReorder() {
@@ -85,8 +85,8 @@ function onDragEnd() {
     <template v-else>
       <div class="field-head" aria-hidden="true">
         <span></span>
-        <span>顯示名稱</span>
-        <span>型態</span>
+        <span>欄位名稱</span>
+        <span>類型</span>
         <span>必填</span>
         <span v-if="canManageSchema()"></span>
       </div>

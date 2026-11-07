@@ -108,10 +108,10 @@ function submit() {
     </div>
     <div class="field-builder">
       <div v-for="(draft, index) in drafts" :key="index" class="field-builder-row">
-        <label class="compact-field">顯示名稱
+        <label class="compact-field">欄位名稱
           <input v-model="draft.label" class="form-control form-control-sm" maxlength="200" placeholder="例如：專案名稱">
         </label>
-        <label class="compact-field">型態
+        <label class="compact-field">類型
           <select v-model="draft.type" class="form-select form-select-sm">
             <option v-for="type in fieldTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
           </select>

@@ -182,7 +182,7 @@ async function sendImport(body) {
         <div class="import-fields">
           <div v-for="(field, index) in fields" :key="index" class="import-field">
             <input v-model="field.label" class="form-control form-control-sm" required maxlength="200" aria-label="顯示名稱">
-            <select v-model="field.type" class="form-select form-select-sm" aria-label="型態" @change="useDistinctOptions(field, index)">
+            <select v-model="field.type" class="form-select form-select-sm" aria-label="類型" @change="useDistinctOptions(field, index)">
               <option v-for="type in fieldTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
             </select>
             <label class="required-check"><input v-model="field.required" type="checkbox"> 必填</label>

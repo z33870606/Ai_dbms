@@ -38,6 +38,34 @@ public sealed class TemplateCenterTests
     private static TableView Named(IReadOnlyList<TableView> tables, string name) => tables.Single(table => table.Name == name);
 
     [Fact]
+    public async Task Templates_mark_only_ownership_links_as_details_and_the_flag_round_trips()
+    {
+        await using var db = Db();
+        var tenant = await Seed(db);
+        var center = Center(db, tenant);
+        foreach (var template in TemplateCatalog.All)
+            await center.ApplyAsync(template.Key, new(Guid.NewGuid()), default);
+        var management = Tables(db, tenant);
+        var tables = await management.ListAsync();
+        var details = tables
+            .SelectMany(table => table.Fields
+                .Where(field => field.Type is Domain.Tables.FieldType.Link && field.IsDetail)
+                .Select(field => $"{table.Name}.{field.FieldKey}"))
+            .ToHashSet();
+        Assert.Equal(new HashSet<string> { "報名紀錄.event_id", "維修項目.ticket_id", "訂單明細.order_id" }, details);
+        Assert.All(tables.SelectMany(table => table.Fields).Where(field => field.Type is not Domain.Tables.FieldType.Link),
+            field => Assert.False(field.IsDetail));
+
+        // 關掉其中一個再重新讀取：存進 PostgreSQL 後仍是新的值。
+        var items = Named(tables, "維修項目");
+        var link = items.Fields.Single(field => field.FieldKey == "ticket_id");
+        await management.UpdateFieldAsync(items.Id, link.Id, new UpdateFieldRequest(null, items.Version, IsDetail: false));
+        db.ChangeTracker.Clear();
+        var reloaded = await Tables(db, tenant).GetAsync(items.Id);
+        Assert.False(reloaded!.Fields.Single(field => field.Id == link.Id).IsDetail);
+    }
+
+    [Fact]
     public async Task Each_template_builds_tables_formulas_views_and_samples_in_one_go()
     {
         await using var db = Db();

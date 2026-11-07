@@ -6,6 +6,7 @@ import {
   canEditRecords,
   canManageSchema,
   confirmAction,
+  dismissToast,
   INVITE_STORAGE_KEY,
   loadTables,
   roleNames,
@@ -155,7 +156,7 @@ async function canLeaveView() {
     dialog.value = null;
   }
   if (workspaceRef.value?.isBusy() || detailPanel.value?.isBusy()) { showToast('儲存中，請稍候。'); return false; }
-  if (detailPanel.value?.hasDraft() && !await confirmAction('離開資料詳情？', '未儲存內容將會放棄，已儲存的資料與明細不受影響。', '放棄草稿並離開')) return false;
+  if (detailPanel.value?.hasDraft() && !await confirmAction('還沒儲存，確定離開？', '', '不儲存，離開')) return false;
   detailTarget.value = null;
   return !workspaceRef.value?.hasViewDraft() || await confirmAction('離開目前資料表？', '有未儲存的檢視、排版或規則草稿，離開會放棄。已儲存資料不受影響。', '放棄草稿並離開');
 }
@@ -367,6 +368,25 @@ async function renameField(label) {
   }
 }
 
+async function setDetailLink(isDetail) {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  try {
+    selectedTable.value = await api(`/api/tables/${table.id}/fields/${field.id}`, {
+      method: 'PATCH',
+      body: { isDetail, expectedVersion: table.version },
+    });
+    store.tableCache[table.id] = selectedTable.value;
+    dialog.value = null;
+    editingField.value = null;
+    showToast(isDetail ? '已改為明細' : '已改為關聯');
+    await loadTables();
+  } catch (error) {
+    schemaFailure(error);
+  }
+}
+
 async function setDisplayField() {
   const table = selectedTable.value;
   const field = editingField.value;
@@ -429,7 +449,7 @@ async function deleteFieldFromSettings() {
 
 async function onDetailCreated(child) {
   dialog.value = null;
-  showToast(`已建立「${child.name}」，打開任一筆「${selectedTable.value.name}」即可在下方編輯明細`);
+  showToast(`已建立「${child.name}」`);
   store.tableCache[child.id] = child;
   await loadTables();
 }
@@ -526,7 +546,7 @@ async function createField(payload) {
       dialog.value = null;
       const link = payload.fields.find(field => field.type === 'link');
       const synced = payload.fields.filter(field => field.type === 'lookup').map(field => field.label);
-      if (link && synced.length) showToast(`已建立「${link.label}」，並同步顯示${synced.join('、')}`);
+      if (link && synced.length) showToast(`已建立「${link.label}」`);
       else if (synced.length) showToast(`已同步顯示${synced.join('、')}`);
       else if (link) showToast(`已新增欄位「${link.label}」`);
       else showToast(`已新增 ${payload.fields.length} 個欄位：${payload.fields.map(field => field.label).join('、')}`);
@@ -711,7 +731,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     <fieldset v-if="!schemaLoading && !(schemaUnavailable && dialog === 'field')" :disabled="schemaWorking || schemaConflict || schemaUnavailable" class="schema-content">
       <FieldSettingsDialog v-if="dialog === 'field-settings'" ref="schemaEditor"
         :table="selectedTable" :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField" :busy="schemaBusy || reorderBusy"
-        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @move="runSchemaAction(moveField, $event)"
+        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @set-detail="runSchemaAction(setDetailLink, $event)" @move="runSchemaAction(moveField, $event)"
         @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
       <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :has-records="hasRecords" :busy="schemaBusy"
         @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />
@@ -728,7 +748,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     <div class="modal-dialog">
       <div class="modal-content p-4">
         <h2 class="h5">{{ store.confirm.title }}</h2>
-        <p class="text-secondary">{{ store.confirm.message }}</p>
+        <p v-if="store.confirm.message" class="text-secondary">{{ store.confirm.message }}</p>
         <div class="d-flex justify-content-end gap-2">
           <button class="btn btn-link" type="button" @click="store.confirm.resolve(false); store.confirm = null">取消</button>
           <button class="btn btn-danger" type="button" @click="store.confirm.resolve(true); store.confirm = null">{{ store.confirm.confirmLabel || '確認' }}</button>
@@ -738,5 +758,10 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
   </div>
   <div v-if="store.confirm" class="modal-backdrop show"></div>
 
-  <div v-if="store.toast" class="toast show" :class="{ error: store.toast.tone === 'error' }">{{ store.toast.message }}</div>
+  <div v-if="store.toast" class="toast show" :class="{ error: store.toast.tone === 'error' }"
+    :role="store.toast.tone === 'error' ? 'alert' : 'status'">
+    <span>{{ store.toast.message }}</span>
+    <button v-if="store.toast.action" class="toast-action" type="button" @click="store.toast.action.run(); dismissToast()">{{ store.toast.action.label }}</button>
+    <button v-if="store.toast.tone === 'error'" class="toast-close" type="button" aria-label="關閉提示" @click="dismissToast">×</button>
+  </div>
 </template>

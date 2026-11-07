@@ -32,13 +32,15 @@ public sealed record TemplateField(
     string? ViaLink = null,
     string? SourceField = null,
     string? Expression = null,
-    string? ChildTable = null)
+    string? ChildTable = null,
+    bool IsDetail = false)
 {
     public static TemplateField Of(AddFieldRequest request) =>
         new(request.FieldKey, request.Label, TemplateFieldKind.Plain, request, request.Required);
 
-    public static TemplateField Link(string key, string label, string targetTable, bool required = true) =>
-        new(key, label, TemplateFieldKind.Link, Required: required, TargetTable: targetTable);
+    /// <param name="detail">true 表示這張表是 <paramref name="targetTable"/> 的明細（例如訂單明細屬於訂單）。</param>
+    public static TemplateField Link(string key, string label, string targetTable, bool required = true, bool detail = false) =>
+        new(key, label, TemplateFieldKind.Link, Required: required, TargetTable: targetTable, IsDetail: detail);
 
     /// <summary>經由本表連結 <paramref name="viaLink"/> 讀取目標表的 <paramref name="sourceField"/>。</summary>
     public static TemplateField Lookup(string key, string label, string viaLink, string sourceField) =>

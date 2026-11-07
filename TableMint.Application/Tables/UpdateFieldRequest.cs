@@ -12,4 +12,5 @@ public sealed record UpdateFieldRequest(
     decimal? Max = null,
     IReadOnlyList<SelectOption>? Options = null,
     bool? Required = null,
-    TextFormat? Format = null);
+    TextFormat? Format = null,
+    bool? IsDetail = null);

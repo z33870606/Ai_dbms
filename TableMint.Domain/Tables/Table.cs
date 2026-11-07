@@ -124,7 +124,8 @@ public sealed class Table
         decimal? min,
         decimal? max,
         IReadOnlyList<SelectOption>? options,
-        DateTimeOffset updatedAt)
+        DateTimeOffset updatedAt,
+        bool? isDetail = null)
     {
         var field = _fields.SingleOrDefault(candidate => candidate.Id == fieldId);
         if (field is null)
@@ -176,6 +177,12 @@ public sealed class Table
         {
             field.UpdateSelectOptions(options);
             schemaChanged = true;
+        }
+
+        // 明細／關聯只影響介面呈現，不改資料規則，因此不增加 SchemaVersion。
+        if (isDetail is not null)
+        {
+            field.SetDetail(isDetail.Value);
         }
 
         if (schemaChanged)

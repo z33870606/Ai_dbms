@@ -5,15 +5,7 @@ import { allocateFieldKey } from './fieldKey';
 
 export { allocateFieldKey, defaultValueForPayload };
 
-export const fieldTypeNames = {
-  text: '文字 (Text)',
-  number: '數字 (Number)',
-  date: '日期 (Date)',
-  singleSelect: '單選 (SingleSelect)',
-  link: '連結其他 Table (Link)',
-  lookup: '自動載入欄位 (Lookup)',
-  formula: '公式 (Formula)',
-};
+export { fieldTypeLabel, fieldTypeNames } from './fieldTypes';
 export const roleNames = { admin: '管理者', editor: '可編輯', viewer: '可檢視' };
 export const INVITE_STORAGE_KEY = 'tablemint_invite';
 
@@ -35,10 +27,17 @@ export function canManageSchema() { return !store.authEnabled || store.role === 
 export function canEditRecords() { return !store.authEnabled || ['admin', 'editor'].includes(store.role); }
 
 let toastTimer = 0;
-export function showToast(message, tone = 'normal') {
-  store.toast = { message, tone };
+// 錯誤要讓人讀得完：停留較久且可手動關閉；一般成功提示維持短暫。
+export const TOAST_DURATION = { normal: 3500, error: 9000 };
+/** action：可選的按鈕 { label, run }，例如刪除被擋時「查看」。 */
+export function showToast(message, tone = 'normal', action = null) {
+  store.toast = { message, tone, action };
   window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => { store.toast = null; }, 3500);
+  toastTimer = window.setTimeout(() => { store.toast = null; }, TOAST_DURATION[tone] ?? TOAST_DURATION.normal);
+}
+export function dismissToast() {
+  window.clearTimeout(toastTimer);
+  store.toast = null;
 }
 
 export function confirmAction(title, message, confirmLabel = '確認') {

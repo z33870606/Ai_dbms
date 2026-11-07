@@ -67,16 +67,16 @@ defineExpose({ hasDraft: allDirty, isBusy: anyBusy });
 <template>
   <SidePanel title="資料詳情" wide :suspended="!!store.confirm" @close="request('close')">
     <div ref="navigation" class="record-detail-navigation" tabindex="-1">
-      <button v-if="entries.length > 1" type="button" class="btn btn-outline-secondary mb-3" @click="request('back')">← 返回上一筆（{{ entries.length - 1 }}）</button>
+      <button v-if="entries.length > 1" type="button" class="btn btn-sm btn-outline-secondary mb-3" @click="request('back')">← 返回 {{ entries.at(-2).title || '上一筆' }}</button>
       <p v-if="message" role="status">{{ message }}</p>
       <section v-if="pending" class="alert alert-warning" role="alert" aria-label="放棄未儲存內容">
-        <p>有未儲存內容。{{ pending === 'close' ? '關閉會放棄所有已開啟資料的草稿。' : '返回會放棄這一筆的草稿。' }}已儲存的資料與明細不受影響。</p>
+        <p>還沒儲存，確定{{ pending === 'close' ? '關閉' : '返回' }}？</p>
         <button type="button" class="btn btn-outline-secondary me-2" @click="pending = ''">繼續編輯</button>
-        <button type="button" class="btn btn-danger" @click="finish(pending)">放棄草稿並{{ pending === 'close' ? '關閉' : '返回' }}</button>
+        <button type="button" class="btn btn-danger" @click="finish(pending)">不儲存，{{ pending === 'close' ? '關閉' : '返回' }}</button>
       </section>
     </div>
     <RecordDetailEntry v-for="(entry, index) in entries" v-show="index === entries.length - 1" :key="entry.key"
-      :ref="element => element ? refs.set(entry.key, element) : refs.delete(entry.key)" :target="entry"
+      :ref="element => element ? refs.set(entry.key, element) : refs.delete(entry.key)" :target="entry" @titled="entry.title = $event"
       @open-source="openSource" @close="request(entries.length > 1 ? 'back' : 'close')" @changed="emit('changed')" />
   </SidePanel>
 </template>

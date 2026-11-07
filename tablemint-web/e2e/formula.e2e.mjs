@@ -92,7 +92,7 @@ try {
     await page.waitForFunction(el => el.value === '54', await total.elementHandle());
     await page.screenshot({ path: `${shots}/c-02-form-preview.png` });
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: '放棄草稿並關閉' }).click();
+    await page.getByRole('button', { name: '不儲存，關閉' }).click();
     assert.deepEqual((await totals()).map(Number), [6, 108], 'preview must not save');
   });
 

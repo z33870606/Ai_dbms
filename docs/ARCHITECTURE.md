@@ -112,7 +112,7 @@ FieldKey 是欄位在 jsonb 裡的鍵，建立後不可改；畫面名稱（labe
 
 Link 欄位在 `fields.LinkedTableId` 綁定目標表（建立後不能改），每筆資料存目標資料的 Id。寫入時 `LinkTargetValidator` 確認目標存在、未刪除、屬於同一工作區。
 
-不用資料庫外鍵的原因：外鍵只能建在固定的欄位上，而這個值在 jsonb 裡、欄位又是使用者動態建立的。資料庫本身沒有 JSONB 外鍵；目前 RecordManagement.EnsureNotReferencedAsync 會阻擋被 Link 引用的資料刪除（record_referenced）。這是應用層保護，不是資料庫 FK。
+不用資料庫外鍵的原因：外鍵只能建在固定的欄位上，而這個值在 jsonb 裡、欄位又是使用者動態建立的。資料庫本身沒有 JSONB 外鍵；目前 RecordManagement.EnsureNotReferencedAsync 會阻擋被 Link 引用的資料刪除（record_referenced，Problem Details 另帶 referencingTableId／referencingTableName／referencingFieldLabel／referencingCount，由 `ConflictException` 的 Details 放入，前端 `api.js` 據此組白話訊息）。這是應用層保護，不是資料庫 FK。
 
 ### 4.2 顯示名稱
 
@@ -125,6 +125,8 @@ Lookup 指定「本表哪個 Link」與「目標表哪個欄位」。`LookupRead
 ### 4.4 明細表與統計
 
 明細表只是另一張一般資料表，有一個 Link 指向母表。工作台在母表單筆畫面下方嵌入明細區（`SubtablePanel`），讀寫仍走明細表自己的 Record API（以 Link 欄位篩選母表 Id）。
+
+Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「明細」（這筆屬於被連到的那一筆，例如訂單明細屬於訂單），false 表示「關聯」（只是參考，例如訂單選客戶）。它不影響驗證或計算，只決定介面呈現（明細在母表內可編輯，關聯的反向清單只讀）。建立欄位、建立資料表與批次建欄都可帶 `isDetail`，非 Link 欄位帶 true 回 400 `detail_requires_link`；既有欄位用 `PATCH /api/tables/{tableId}/fields/{fieldId}` `{ isDetail, expectedVersion }` 切換（Version +1、SchemaVersion 不變，版本不符 409）。範本中訂單明細→所屬訂單、維修項目→所屬工單、報名紀錄→活動 標為明細。migration `20261109090000_AddFieldIsDetail` 對既有資料補標記：被任何統計明細欄位當作 `RollupLinkFieldId` 的 Link 設為明細，其餘維持關聯。
 
 母表的「統計明細表」是一種 Formula：`RollupLinkFieldId` 指向明細表上的 Link，`RollupSourceFieldId` 指要加總的數字或公式欄；**來源就是 Link 本身時代表 COUNT（筆數）**。這樣不需要新增資料欄位就能區分 SUM 與 COUNT。
 
@@ -228,7 +230,7 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 
 | 區域 | 主要檔案 | 職責 |
 |---|---|---|
-| 殼層 | `App.vue`、`store.js`、`api.js` | 登入、工作區、對話框、帶 token 的 HTTP |
+| 殼層 | `App.vue`、`store.js`、`api.js`、`fieldTypes.js` | 登入、工作區、對話框與提示（錯誤提示較久且可關閉）、帶 token 的 HTTP、欄位類型白話名稱 |
 | 格線 | `RecordList`、`DataGrid`、`GridEditor`、`PastePreview`；純邏輯 `grid.js` | 選取、鍵盤、格子編輯、同筆依序儲存、衝突處理、貼上預覽、欄寬 |
 | 結構 | `AddFieldDialog`、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldForm`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js` | 批次建欄、關聯精靈、明細精靈、欄位設定 |
 | 公式 | `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、呼叫伺服器預覽 |

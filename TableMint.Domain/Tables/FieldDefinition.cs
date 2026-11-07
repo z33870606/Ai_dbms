@@ -22,7 +22,8 @@ public sealed class FieldDefinition
         Guid? lookupTargetFieldId = null,
         string? expression = null,
         Guid? rollupLinkFieldId = null,
-        Guid? rollupSourceFieldId = null)
+        Guid? rollupSourceFieldId = null,
+        bool isDetail = false)
     {
         Id = id;
         FieldKey = fieldKey;
@@ -44,6 +45,7 @@ public sealed class FieldDefinition
         Expression = expression;
         RollupLinkFieldId = rollupLinkFieldId;
         RollupSourceFieldId = rollupSourceFieldId;
+        IsDetail = type is FieldType.Link && isDetail;
     }
 
     public Guid Id { get; }
@@ -102,6 +104,22 @@ public sealed class FieldDefinition
 
     /// <summary>彙總要加總的子表欄位，可以是 Number 或 Formula。</summary>
     public Guid? RollupSourceFieldId { get; }
+
+    /// <summary>
+    /// 只對 Link 有意義：true 表示「明細」（這筆屬於被連到的那一筆，例如訂單明細屬於訂單），
+    /// false 表示「關聯」（只是參考，例如訂單選客戶）。不影響資料驗證，只決定介面呈現。
+    /// </summary>
+    public bool IsDetail { get; private set; }
+
+    public void SetDetail(bool isDetail)
+    {
+        if (Type is not FieldType.Link && isDetail)
+        {
+            throw new InvalidOperationException("Only link fields can be detail links.");
+        }
+
+        IsDetail = isDetail;
+    }
 
     public static FieldDefinition CreateText(
         Guid id,
@@ -210,7 +228,8 @@ public sealed class FieldDefinition
         bool required,
         Guid linkedTableId,
         int position = 0,
-        bool isActive = true) =>
+        bool isActive = true,
+        bool isDetail = false) =>
         new(
             id,
             fieldKey,
@@ -226,7 +245,8 @@ public sealed class FieldDefinition
             selectOptions: [],
             position,
             isActive,
-            linkedTableId);
+            linkedTableId,
+            isDetail: isDetail);
 
     /// <summary>
     /// 從本表某個 Link 所指的 Record 讀出一個欄位。值不寫進 Record，也不能設成必填。

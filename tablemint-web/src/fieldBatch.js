@@ -129,6 +129,7 @@ export function detailTablePayload({ name, parentTable, rows, createId }) {
     type: 'link',
     required: true,
     linkedTableId: parentTable.id,
+    isDetail: true,
     expectedVersion: 1,
   };
   const fields = rowsToPayloads(rows, taken, createId).map(field => ({ ...field, expectedVersion: 1 }));

@@ -12,6 +12,55 @@ namespace TableMint.Application.Tests.Tables;
 public sealed class TableManagementTests
 {
     [Fact]
+    public async Task Link_fields_remember_whether_they_are_details_and_can_switch_later()
+    {
+        var management = new TableManagement(
+            new InMemoryTableRepository(),
+            new FixedTenantContext(Guid.NewGuid()),
+            new FixedClock(DateTimeOffset.UtcNow));
+        var orders = await management.CreateAsync(new CreateTableRequest("訂單"));
+        var lines = await management.CreateAsync(new CreateTableRequest(
+            "訂單明細",
+            [
+                AddFieldRequest.Link("order", "所屬訂單", false, 1, orders.Id, isDetail: true),
+                AddFieldRequest.Text("item", "品項", false, 1),
+            ]));
+        var link = lines.Fields.Single(field => field.FieldKey == "order");
+        Assert.True(link.IsDetail);
+        Assert.False(lines.Fields.Single(field => field.FieldKey == "item").IsDetail);
+
+        var switched = await management.UpdateFieldAsync(
+            lines.Id, link.Id, new UpdateFieldRequest(null, lines.Version, IsDetail: false));
+        Assert.False(switched.Fields.Single(field => field.Id == link.Id).IsDetail);
+        Assert.Equal(lines.Version + 1, switched.Version);
+        Assert.Equal(lines.SchemaVersion, switched.SchemaVersion);
+
+        var stale = await Assert.ThrowsAsync<ConflictException>(() => management.UpdateFieldAsync(
+            lines.Id, link.Id, new UpdateFieldRequest(null, lines.Version, IsDetail: true)));
+        Assert.Equal("table_version_conflict", stale.Code);
+    }
+
+    [Fact]
+    public async Task Only_link_fields_can_be_marked_as_details()
+    {
+        var management = new TableManagement(
+            new InMemoryTableRepository(),
+            new FixedTenantContext(Guid.NewGuid()),
+            new FixedClock(DateTimeOffset.UtcNow));
+        var table = await management.CreateAsync(new CreateTableRequest(
+            "客戶", [AddFieldRequest.Text("name", "姓名", false, 1)]));
+
+        var onCreate = await Assert.ThrowsAsync<RequestValidationException>(() => management.AddFieldAsync(
+            table.Id, AddFieldRequest.Text("phone", "電話", false, table.Version).WithDetail(true)));
+        Assert.Equal("detail_requires_link", onCreate.Code);
+
+        var name = table.Fields.Single();
+        var onUpdate = await Assert.ThrowsAsync<RequestValidationException>(() => management.UpdateFieldAsync(
+            table.Id, name.Id, new UpdateFieldRequest(null, table.Version, IsDetail: true)));
+        Assert.Equal("detail_requires_link", onUpdate.Code);
+    }
+
+    [Fact]
     public async Task Created_table_can_be_retrieved_for_the_current_tenant()
     {
         var tenantId = Guid.NewGuid();

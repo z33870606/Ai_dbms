@@ -35,3 +35,28 @@ export function toggleVisibleField(fields, visible, fieldKey) {
   }
   return { keys: active.filter(key => current.has(key)), rejected: false };
 }
+
+/**
+ * 可收放的連結欄：目前顯示的欄位中，有自動帶入欄以它為來源的連結欄 Id。
+ * 沒有帶入欄的連結欄不給收放按鈕。
+ */
+export function collapsibleLinkIds(fields) {
+  const shown = fields || [];
+  const linkIds = new Set(shown.filter(field => field.type === 'link').map(field => field.id));
+  return [...new Set(shown
+    .filter(field => field.type === 'lookup' && linkIds.has(field.lookupSourceFieldId))
+    .map(field => field.lookupSourceFieldId))];
+}
+
+/** 收起的連結欄，其自動帶入欄從格線隱藏；其他欄位與順序不變。 */
+export function hideCollapsedLookups(fields, collapsedIds) {
+  const collapsed = new Set(collapsedIds || []);
+  return (fields || []).filter(field => !(field.type === 'lookup' && collapsed.has(field.lookupSourceFieldId)));
+}
+
+/** 切換一個連結欄的收放；回傳新的收起清單。 */
+export function toggleCollapsedLink(collapsedIds, linkId) {
+  const current = new Set(collapsedIds || []);
+  if (current.has(linkId)) current.delete(linkId); else current.add(linkId);
+  return [...current];
+}

@@ -1,8 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { getTable, lookupDisplay, showToast, store } from '../store';
-import { listWorkspaceTables, subtableHeading, subtablesOf } from '../subtables';
+import { listWorkspaceTables, subtableTitle, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
 import { defaultValues, groupIndexes, hiddenFieldIds, layoutItems } from '../formLayout';
@@ -19,10 +19,12 @@ const emit = defineEmits(['save', 'close', 'open-source', 'synced']);
 const subtableRefs = ref([]);
 const approvalRef = ref(null);
 const preparing = ref(false);
+const formRef = ref(null);
 const children = computed(() => {
   if (props.preview) return [];
   const tables = listWorkspaceTables(store.tables, store.tableCache);
-  return subtablesOf(props.table, tables);
+  // 新資料還沒存時，只顯示明細（可先填草稿）；「連到這筆的資料」存檔後才可能有。
+  return subtablesOf(props.table, tables).filter(child => child.linkField.isDetail || props.record?.id);
 });
 
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
@@ -69,11 +71,22 @@ function expandMissingRequired() {
     const field = item.field;
     if (field.required && !['lookup', 'formula'].includes(field.type) && String(values[field.fieldKey] ?? '').trim() === '') {
       collapsed[group] = false;
-      missing.push(field.label);
+      missing.push(field);
     }
   });
-  if (missing.length) showToast(`請填寫：${missing.join('、')}`, 'error');
+  if (missing.length) {
+    showToast(`請填寫：${missing.map(item => item.label).join('、')}`, 'error');
+    focusField(missing[0].fieldKey);
+  }
   return missing.length > 0;
+}
+/** 展開後把焦點移到第一個沒填的欄位，並讓瀏覽器在欄位旁顯示必填提示。 */
+async function focusField(fieldKey) {
+  await nextTick();
+  const control = formRef.value?.querySelector(`[data-field-key="${CSS.escape(fieldKey)}"] :is(input, select, textarea):not([disabled])`);
+  if (!control) return;
+  control.focus();
+  control.reportValidity?.();
 }
 
 function inputType(field) {
@@ -278,14 +291,14 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
 </script>
 
 <template>
-  <form class="record-fields" @submit.prevent="submit">
+  <form ref="formRef" class="record-fields" @submit.prevent="submit">
     <fieldset class="record-form-controls" :disabled="busy || preparing">
     <ApprovalPanel ref="approvalRef" v-if="record && !preview" :table="table" :record="record" :dirty="hasDataDraft() || busy" @changed="syncRecord" />
     <template v-for="(item, index) in layout" :key="item.fieldId || `heading-${index}`">
     <h3 v-if="!item.fieldId && headingVisible(index)" class="wide h5 form-section-title">
       <button type="button" class="section-toggle" :class="{ closed: collapsed[index] }" :aria-expanded="String(!collapsed[index])" @click="toggleGroup(index)">{{ item.title }}</button>
     </h3>
-    <label v-for="field in item.field && fieldVisible(item, index) ? [item.field] : []" :key="field.id" class="form-field" :class="{ wide: item.width === 2 }">
+    <label v-for="field in item.field && fieldVisible(item, index) ? [item.field] : []" :key="field.id" class="form-field" :class="{ wide: item.width === 2 }" :data-field-key="field.fieldKey">
       <span>{{ field.label }} <b v-if="field.required">*</b></span>
       <select
         v-if="field.type === 'singleSelect'"
@@ -335,16 +348,17 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
       :key="`${child.table.id}:${child.linkField.id}`"
       ref="subtableRefs"
       class="wide"
-      :title="subtableHeading(child, children)"
+      :title="subtableTitle(child, children)"
       :table="child.table"
       :link-field="child.linkField"
       :parent-record-id="record?.id || ''"
-      :readonly="readonly || locked || busy"
+      :readonly="readonly || locked || busy || !child.linkField.isDetail"
+      :reference="!child.linkField.isDetail"
       @open-link="emit('open-source', $event)"
       @changed="onChildChanged" />
     <div v-if="!preview" class="wide d-flex justify-content-end gap-2 mt-2">
       <button class="btn btn-link" type="button" @click="$emit('close')">{{ readonly ? '關閉' : '取消' }}</button>
-      <button v-if="!readonly && !locked" class="btn btn-mint" :disabled="busy || preparing" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
+      <button v-if="!readonly && !locked" class="btn btn-mint" :disabled="busy || preparing || (record && !hasDataDraft())" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>
     </div>
     </fieldset>
   </form>

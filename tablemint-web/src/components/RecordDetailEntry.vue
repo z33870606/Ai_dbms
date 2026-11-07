@@ -1,12 +1,12 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
-import { canEditRecords, getTable } from '../store';
+import { canEditRecords, getTable, recordLabel } from '../store';
 import RecordForm from './RecordForm.vue';
 import RecordHistory from './RecordHistory.vue';
 
 const props = defineProps({ target: { type: Object, required: true } });
-const emit = defineEmits(['close', 'open-source', 'changed']);
+const emit = defineEmits(['close', 'open-source', 'changed', 'titled']);
 const table = ref(null), record = ref(null), form = ref(null);
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
 const conflict = ref(false), failures = ref([]);
@@ -17,6 +17,7 @@ async function load() {
   try {
     const [schema, row] = await Promise.all([getTable(props.target.tableId), props.target.recordId ? api(`${path()}/${props.target.recordId}`) : null]);
     table.value = schema; record.value = row;
+    emit('titled', row ? recordLabel(schema, row) : '新增');
   } catch (caught) { error.value = caught.message; }
   finally { loading.value = false; }
 }
@@ -82,7 +83,7 @@ onMounted(load);
   <div class="record-detail-entry" :aria-busy="loading || busy">
     <p v-if="loading" role="status">正在讀取資料…</p>
     <template v-else>
-      <p v-if="table" class="text-secondary">{{ table.name }} · {{ record ? '單筆詳情' : '新增資料' }}<span v-if="!canEditRecords()"> · 唯讀</span></p>
+      <p v-if="table" class="text-secondary">{{ table.name }} › {{ record ? recordLabel(table, record) : '新增' }}<span v-if="!canEditRecords()"> · 唯讀</span></p>
       <div v-if="error" class="alert alert-danger" role="alert">
         {{ error }}
         <button v-if="!table" class="btn btn-sm btn-outline-danger" type="button" @click="load">重新讀取</button>

@@ -22,6 +22,8 @@ const props = defineProps({
   linkField: { type: Object, required: true },
   parentRecordId: { type: String, default: '' },
   readonly: { type: Boolean, default: false },
+  // 一般連結的反向清單：只顯示、可開啟，不在這裡新增／修改／刪除。
+  reference: { type: Boolean, default: false },
 });
 const emit = defineEmits(['open-link', 'changed']);
 const editingKey = ref('');
@@ -470,19 +472,20 @@ watch(() => store.linkedRevision, () => {
     </div>
     <header class="subtable-head">
       <div>
-        <h3>{{ title }}</h3>
-        <p v-if="!live" class="subtable-note">主表尚未儲存。明細會先留在這裡，儲存主表後依序建立。</p>
+        <h3>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span></h3>
+        <p v-if="!live" class="subtable-note">儲存後一起建立</p>
       </div>
-      <button v-if="editable" class="btn btn-sm btn-mint" type="button" @click="openCreate">＋ 新增明細</button>
+      <button v-if="editable" class="btn btn-sm btn-mint" type="button" @click="openCreate">＋ 新增</button>
     </header>
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
     <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取明細…</p>
-    <p v-else-if="!rows.length && !editorOpen" class="subtable-note">還沒有明細。</p>
+    <p v-else-if="!rows.length && !editorOpen" class="subtable-note">還沒有資料</p>
     <div v-if="rows.length" class="table-responsive">
       <table class="table data-table mb-0">
         <thead>
           <tr>
             <th v-for="field in columns" :key="field.id">{{ field.type === 'link' ? '🔗 ' : '' }}{{ field.label }}</th>
+            <th v-if="reference" class="cell-actions"></th>
             <th v-if="editable" class="cell-actions"></th>
           </tr>
         </thead>
@@ -513,6 +516,9 @@ watch(() => store.linkedRevision, () => {
               <span v-else-if="field.type === 'lookup' || field.type === 'formula'" class="lookup-inline">{{ display(row, field) }}</span>
               <span v-else>{{ display(row, field) }}</span>
             </td>
+            <td v-if="reference" class="cell-actions">
+              <button class="btn btn-sm btn-outline-secondary" type="button" :aria-label="`開啟第 ${index + 1} 筆`" @click="emit('open-link', { tableId: table.id, recordId: row.id })">開啟</button>
+            </td>
             <td v-if="editable" class="cell-actions">
               <div class="d-flex justify-content-end gap-1 flex-nowrap">
                 <button class="btn btn-sm btn-outline-secondary" type="button" @click="openEdit(row, index)">編輯</button>
@@ -532,7 +538,7 @@ watch(() => store.linkedRevision, () => {
       </div>
     </div>
     <div v-if="editorOpen" class="subtable-editor" @keydown.enter.prevent>
-      <p class="wide subtable-editor-title">{{ editing ? '修改明細' : '新增明細' }}</p>
+      <p class="wide subtable-editor-title">{{ editing ? '修改' : '新增' }}</p>
       <label v-for="field in columns" :key="field.id" class="form-field" :class="{ wide: field.type === 'link' || field.type === 'lookup' }">
         <span>{{ field.label }} <b v-if="field.required">*</b></span>
         <select

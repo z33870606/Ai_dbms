@@ -76,21 +76,22 @@ try {
 
   // 刪除濾網 → 確認文字說明回收區；客戶計數 2 → 1。
   await row('濾網').locator('.grid-delete').click();
-  await page.getByText('這筆資料會移到「回收區」，之後可以還原。', { exact: true }).waitFor();
+  await page.getByText('可從回收區還原。', { exact: true }).waitFor();
   await page.locator('.modal .btn-danger').click();
-  await page.getByText('資料已移到回收區').first().waitFor();
+  await page.getByText('已移到回收區', { exact: true }).first().waitFor();
   await row('濾網').waitFor({ state: 'detached' });
   assert.equal((await api(`/api/tables/${customers.id}/records/${company.id}`)).data.count, 1);
 
   // 回收區入口 → 列出、Esc 關閉後焦點回到入口。
-  const entry = button('回收區');
-  await entry.click();
+  // 回收區收在資料表「⋯」選單；關閉後焦點回到「⋯」。
+  const openBin = async () => { await page.locator('summary[aria-label="資料表選單"]').click(); await page.locator('.table-actions-menu').getByRole('button', { name: '回收區', exact: true }).click(); };
+  await openBin();
   const bin = page.locator('.side-panel');
   await bin.getByText('濾網', { exact: true }).waitFor();
   assert.match(await bin.locator('.recycle-item').first().innerText(), /刪除於[\s\S]*客戶\s*甲公司[\s\S]*數量\s*1/);
   await page.keyboard.press('Escape');
   await bin.waitFor({ state: 'detached' });
-  assert.ok(await entry.evaluate(e => e === document.activeElement));
+  assert.ok(await page.locator('summary[aria-label="資料表選單"]').evaluate(e => e === document.activeElement));
   console.log('PASS delete moves to recycle bin with clear confirmation, bin lists values, Esc returns focus');
 
   // 刪掉客戶（先刪剩下的訂單「壓縮機」需先退回？壓縮機待審中不能刪 → 用另一筆客戶示範擋下）。
@@ -100,25 +101,25 @@ try {
   const otherNow = await api(`/api/tables/${customers.id}/records/${other.id}`);
   await api(`/api/tables/${customers.id}/records/${otherNow.id}?expectedVersion=${otherNow.version}`, 'DELETE', undefined, 204);
   await page.reload(); await row('壓縮機').waitFor();
-  await entry.click();
+  await openBin();
   const motor = bin.locator('.recycle-item').filter({ hasText: '馬達' });
   await motor.waitFor();
   await motor.getByRole('button', { name: '還原「馬達」' }).focus(); await page.keyboard.press('Enter');
-  await motor.getByRole('alert').getByText(`無法還原：「客戶」連到的資料已被刪除，請先到「${customerName}」的回收區還原它。資料仍留在回收區。`).waitFor();
+  await motor.getByRole('alert').getByText(`無法還原：連到的「客戶」已刪除，請先到「${customerName}」回收區還原`).waitFor();
   assert.equal(await bin.locator('.recycle-item').count(), 2);
   console.log('PASS restore blocked in plain language when the linked record is deleted; record stays in the bin');
   await page.keyboard.press('Escape');
 
   // 到客戶表回收區還原乙公司 → 回訂單還原馬達 → 格線出現、乙公司計數＝1。
   await page.goto(`${base}/#table-${customers.id}`); await row('甲公司').waitFor();
-  await button('回收區').click();
+  await openBin();
   await bin.locator('.recycle-item').filter({ hasText: '乙公司' }).getByRole('button', { name: '還原「乙公司」' }).click();
   await page.getByText('已還原「乙公司」').first().waitFor();
   await row('乙公司').waitFor();
   await bin.getByText('回收區是空的。').waitFor();
   await page.keyboard.press('Escape');
   await page.goto(`${base}/#table-${orders0.id}`); await row('壓縮機').waitFor();
-  await button('回收區').click();
+  await openBin();
   await bin.locator('.recycle-item').filter({ hasText: '馬達' }).getByRole('button', { name: '還原「馬達」' }).click();
   await page.getByText('已還原「馬達」').first().waitFor();
   await row('馬達').waitFor();
@@ -129,7 +130,7 @@ try {
   const filter = (await api(`/api/tables/${orders0.id}/records/deleted`)).items.find(i => i.data.title === '濾網');
   await api(`/api/tables/${orders0.id}/records/${filter.id}/restore`, 'POST', { expectedVersion: filter.version });
   await bin.locator('.recycle-item').filter({ hasText: '濾網' }).getByRole('button', { name: '還原「濾網」' }).click();
-  await page.getByText('這筆資料已經被還原了，回收區已重新整理。').first().waitFor();
+  await page.getByText('這筆已經被還原了。').first().waitFor();
   await bin.getByText('回收區是空的。').waitFor();
   console.log('PASS 409 when someone else restored first: plain message and list refresh');
   await page.keyboard.press('Escape');
@@ -149,7 +150,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await api(`/api/tables/${orders0.id}/records/${(await api(`/api/tables/${orders0.id}/records/${lone.id}`)).id}?expectedVersion=${(await api(`/api/tables/${orders0.id}/records/${lone.id}`)).version}`, 'DELETE', undefined, 204);
   await page.reload(); await page.locator('.grid-table').waitFor();
-  await button('回收區').click();
+  await openBin();
   await bin.locator('.recycle-item').first().waitFor();
   assert.ok(await noOverflow(), '回收區在 390px 水平溢出');
   if (shots) await page.screenshot({ path: `${shots}/history-recycle-390.png` });

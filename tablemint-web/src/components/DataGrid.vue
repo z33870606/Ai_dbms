@@ -11,7 +11,7 @@ import {
   parseCellInput,
   parseClipboard,
 } from '../grid';
-import { showToast } from '../store';
+import { recordLabel, showToast } from '../store';
 import GridEditor from './GridEditor.vue';
 import PastePreview from './PastePreview.vue';
 import { matchesFormat } from '../viewQuery';
@@ -27,11 +27,19 @@ const props = defineProps({
   canEdit: { type: Boolean, default: false },
   canAddField: { type: Boolean, default: false },
   formats: { type: Array, default: () => [] },
+  // 有自動帶入欄的連結欄 Id（可收放）與目前收起的連結欄 Id。
+  linkToggles: { type: Array, default: () => [] },
+  collapsedLinks: { type: Array, default: () => [] },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link']);
+const isCollapsed = field => props.collapsedLinks.includes(field.id);
 
 const root = ref(null);
 const selection = ref(null);
+// 收起帶入欄後欄位變少，選取格不能停在已不存在的欄。
+watch(() => props.fields.length, count => {
+  if (selection.value && selection.value.col >= count) selection.value = count ? { ...selection.value, col: count - 1 } : null;
+});
 const editing = ref(null);
 const editSeq = ref(0);
 const cells = reactive({});
@@ -202,7 +210,7 @@ function startEdit(row, col, initial) {
     return;
   }
   if (isComputed(field)) {
-    showToast(`「${field.label}」由系統計算，不能直接修改`, 'error');
+    showToast(`「${field.label}」自動計算，無法修改`, 'error');
     return;
   }
   if (!isCellEditable(field)) return;
@@ -311,7 +319,7 @@ async function createDraft() {
     await api(`/api/tables/${props.table.id}/records`, { method: 'POST', body: { data: { ...draft } } });
     Object.keys(draft).forEach(key => delete draft[key]);
     Object.keys(draftLabels).forEach(key => delete draftLabels[key]);
-    showToast('已新增一筆資料');
+    showToast('已新增');
     emit('created');
   } catch (caught) {
     createError.value = caught.body?.errors?.map(error => error.message).join('、') || caught.message;
@@ -432,11 +440,16 @@ function cellClass(row, col) {
         <thead>
           <tr>
             <th class="grid-rowhead" scope="col">#</th>
-            <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" :class="{ 'is-computed': isComputed(field) }" scope="col">
+            <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" :class="{ 'is-computed': isComputed(field) }" scope="col"
+              :title="isComputed(field) ? (field.type === 'formula' ? '自動計算' : '自動帶入') : undefined">
               <span class="grid-th">
+                <button v-if="linkToggles.includes(field.id)" class="grid-th-toggle" type="button"
+                  :aria-expanded="String(!isCollapsed(field))"
+                  :aria-label="`${isCollapsed(field) ? '展開' : '收起'}「${field.label}」的帶入欄位`"
+                  :title="isCollapsed(field) ? '展開帶入欄位' : '收起帶入欄位'"
+                  @click.stop="emit('toggle-link', field.id)">{{ isCollapsed(field) ? '▸' : '▾' }}</button>
                 <span class="grid-th-label" :title="field.label">{{ field.label }}</span>
-                <span v-if="isComputed(field)" class="grid-th-tag" :title="field.type === 'formula' ? '由公式計算，唯讀' : '從連結的資料帶入，會跟著來源更新，唯讀'">{{ field.type === 'formula' ? '公式' : '帶入' }}</span>
-                <span v-else-if="field.required" class="grid-th-required" title="必填">*</span>
+                <span v-if="!isComputed(field) && field.required" class="grid-th-required" title="必填">*</span>
                 <button v-if="canAddField" class="grid-th-menu" type="button" title="欄位設定" @click.stop="emit('field-menu', field)">⋯</button>
               </span>
               <span class="grid-resize" title="拖曳調整欄寬" @mousedown="startResize($event, field)"></span>
@@ -449,8 +462,8 @@ function cellClass(row, col) {
         <tbody>
           <tr v-for="(record, row) in records" :key="record.id">
             <th class="grid-rowhead" scope="row">
-              <button class="grid-open" type="button" title="查看詳情／整筆編輯" @click="emit('open', record)">⤢</button>
-              <button v-if="canEdit && !['pending','approved'].includes(record.approval?.state)" class="grid-delete" type="button" title="刪除這筆資料" @click="emit('delete', record)">×</button>
+              <button class="grid-open" type="button" title="查看詳情／整筆編輯" :aria-label="`查看「${recordLabel(table, record)}」詳情`" @click="emit('open', record)">⤢</button>
+              <button v-if="canEdit && !['pending','approved'].includes(record.approval?.state)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record)}」`" @click="emit('delete', record)">×</button>
             </th>
             <td
               v-for="(field, col) in fields"
@@ -518,7 +531,7 @@ function cellClass(row, col) {
     <div v-if="canEdit && (draftTouched || createError)" class="grid-draft-bar">
       <span v-if="createError" class="text-danger">{{ createError }}</span>
       <span v-else-if="draftMissing.length">還沒填：{{ draftMissing.map(field => field.label).join('、') }}</span>
-      <span v-else>草稿已就緒，按 ✓ 或 Ctrl+Enter 建立。</span>
+      <span v-else>按 ✓ 或 Ctrl+Enter 建立</span>
       <span class="d-flex gap-2">
         <button class="btn btn-sm btn-outline-secondary" type="button" @click="clearDraft">清除草稿</button>
         <button class="btn btn-sm btn-mint" type="button" :disabled="creating" @click="createDraft">建立這一列</button>

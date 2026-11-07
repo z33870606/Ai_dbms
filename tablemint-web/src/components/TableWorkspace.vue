@@ -1,6 +1,6 @@
 <script setup>
 import { nextTick, ref, watch } from 'vue';
-import { canManageSchema } from '../store';
+import { canEditRecords, canManageSchema } from '../store';
 import FieldList from './FieldList.vue';
 import RecordList from './RecordList.vue';
 import FormLayoutDesigner from './FormLayoutDesigner.vue';
@@ -15,6 +15,13 @@ const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'renam
 const tab = ref('records');
 const designTab = ref('fields');
 const records = ref(null);
+// 回收區收在「⋯」選單：先關選單、焦點回到「⋯」，關閉回收區後焦點才能回到看得見的按鈕。
+function openRecycle(event) {
+  const menu = event.currentTarget.closest('details');
+  menu.open = false;
+  menu.querySelector('summary').focus();
+  records.value?.openRecycle();
+}
 const modes = [{ id: 'records', label: '資料' }, { id: 'design', label: '設計' }, { id: 'analysis', label: '分析' }, { id: 'automations', label: '流程' }];
 const visited = ref(new Set(['records']));
 const layout = ref(null), automation = ref(null);
@@ -46,9 +53,12 @@ defineExpose({
         @click="changeTab(mode.id)" @keydown="moveMode($event, index)">{{ mode.label }}</button>
     </nav>
 
-      <details v-if="canManageSchema()" class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
+      <details v-if="canEditRecords()" class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
         <summary class="btn btn-outline-secondary" aria-label="資料表選單">⋯</summary>
-        <div class="table-actions-menu"><button class="btn btn-link text-danger" type="button" @click="$emit('delete-table'); $event.currentTarget.closest('details').open = false">刪除資料表</button></div>
+        <div class="table-actions-menu">
+          <button class="btn btn-link" type="button" @click="openRecycle($event)">回收區</button>
+          <button v-if="canManageSchema()" class="btn btn-link text-danger" type="button" @click="$emit('delete-table'); $event.currentTarget.closest('details').open = false">刪除資料表</button>
+        </div>
       </details>
     </div>
     <RecordList

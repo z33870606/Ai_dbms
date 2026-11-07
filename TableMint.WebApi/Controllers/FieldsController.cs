@@ -121,7 +121,16 @@ public sealed class FieldsController(TableManagement tables) : ControllerBase
 
     internal static AddFieldRequest ToApplicationRequest(
         CreateFieldRequest request,
-        int? expectedVersion = null) =>
+        int? expectedVersion = null)
+    {
+        var built = ToTypedRequest(request, expectedVersion);
+        // 非 Link 欄位帶 isDetail=true 時保留旗標，交給 TableManagement 回 detail_requires_link。
+        return request.IsDetail ? built.WithDetail(true) : built;
+    }
+
+    private static AddFieldRequest ToTypedRequest(
+        CreateFieldRequest request,
+        int? expectedVersion) =>
         request.Type switch
         {
             FieldType.Text => AddFieldRequest.Text(
