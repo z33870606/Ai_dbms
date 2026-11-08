@@ -34,6 +34,17 @@ async function moveMode(event, index) {
   changeTab(modes[next].id);
   await nextTick(); document.getElementById(`mode-${modes[next].id}`)?.focus();
 }
+// 設計頁「＋ 新增欄位」與表格表頭「＋」同一組選項：計算欄回到表格上建，其他欄位開面板。
+async function addCalc(event) {
+  event.currentTarget.closest('details').open = false;
+  changeTab('records');
+  await nextTick();
+  records.value?.startCalc();
+}
+function addOther(event) {
+  event.currentTarget.closest('details').open = false;
+  emit('create-field');
+}
 watch(() => props.table.id, () => { tab.value = 'records'; designTab.value = 'fields'; visited.value = new Set(['records']); });
 
 defineExpose({
@@ -78,7 +89,15 @@ defineExpose({
         <button class="btn" :class="designTab === 'fields' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'fields'" type="button" @click="designTab = 'fields'">欄位</button>
         <button v-if="canManageSchema()" class="btn" :class="designTab === 'layout' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'layout'" type="button" @click="designTab = 'layout'">表單設定</button>
         <button class="btn btn-outline-secondary" :class="{ 'ms-auto': !(designTab === 'fields' && canManageSchema()) }" type="button" @click="$emit('open-relations')">在關聯圖查看</button>
-        <button v-if="designTab === 'fields' && canManageSchema()" class="btn btn-mint ms-auto" type="button" @click="$emit('create-field')">＋ 新增欄位</button>
+        <details v-if="designTab === 'fields' && canManageSchema()" class="table-actions ms-auto"
+          @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()"
+          @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
+          <summary class="btn btn-mint">＋ 新增欄位</summary>
+          <div class="table-actions-menu add-field-choices">
+            <button class="btn btn-link" type="button" @click="addCalc"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
+            <button class="btn btn-link" type="button" @click="addOther"><b>其他欄位…</b><small>文字、數字、日期、連結等</small></button>
+          </div>
+        </details>
       </nav>
       <FieldList v-show="designTab === 'fields'" :table="table" :busy="reorderBusy"
         @rename="$emit('rename-field', $event)" @remove="$emit('delete-field', $event)" @reorder="$emit('reorder-fields', $event)" />

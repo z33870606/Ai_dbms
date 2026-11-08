@@ -27,7 +27,7 @@ try{
  await page.getByRole('button',{name:'設計',exact:true}).click();
  await page.locator('.field-list').waitFor();
  assert.equal(await page.getByRole('button',{name:'表單設定',exact:true}).count(),0);
- assert.equal(await page.getByRole('button',{name:'＋ 新增欄位',exact:true}).count(),0);
+ assert.equal(await page.getByText('＋ 新增欄位',{exact:true}).count(),0);
  await page.getByRole('button',{name:'資料',exact:true}).click();
  assert.equal(await page.getByRole('button',{name:'＋ 用表單新增',exact:true}).count(),0);
  assert.equal(await page.locator('.grid-delete').count(),0);

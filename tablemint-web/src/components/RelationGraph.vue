@@ -120,11 +120,6 @@ const summary = computed(() => {
       無法讀取資料表：{{ error }}
       <button type="button" class="btn btn-link" @click="refresh">重試</button>
     </div>
-    <details class="context-help">
-      <summary>怎麼看這張圖</summary>
-      <p>每張卡片是一張資料表。左邊是被選擇的一方（例如客戶），右邊是連過去的一方（例如訂單）：每筆訂單選一筆客戶，一位客戶可以有多筆訂單。
-        卡片裡的「↗」是本表的連結欄位，「▤」是底下的子表格（綠色粗線），「Σ」是加總或筆數欄位。點選卡片或連結可在右側查看詳情、開啟資料表或新增連結。</p>
-    </details>
 
     <div v-if="!loading && !error && !store.tables.length" class="home-panel rg-empty">
       <p class="home-empty">這個工作區還沒有資料表。</p>
@@ -237,7 +232,6 @@ const summary = computed(() => {
 
         <template v-else>
           <h2 class="h5">關聯詳情</h2>
-          <p class="small text-secondary mb-0">點選資料表或連結，查看它和哪些表有關、開啟資料表{{ canManage ? '或新增連結' : '' }}。</p>
         </template>
       </aside>
     </div>

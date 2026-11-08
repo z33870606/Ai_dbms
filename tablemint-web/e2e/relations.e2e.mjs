@@ -36,10 +36,7 @@ try {
   await panel().waitFor();
   assert.equal(await panel().getByRole('button', { name: '連結其他資料表', exact: true }).getAttribute('aria-pressed'), 'true');
   await panel().getByLabel('要連到哪一張資料表').selectOption({ label: customer.name });
-  await panel().getByRole('button', { name: '下一步' }).click();
-  await panel().getByRole('button', { name: '下一步' }).click();
-  await panel().getByLabel('電話').check();
-  await panel().getByRole('button', { name: '下一步' }).click();
+  await panel().locator('.choice', { hasText: '電話' }).locator('input').check();
   await panel().getByRole('button', { name: '建立連結', exact: true }).click();
   await panel().waitFor({ state: 'detached' });
   await page.getByText(`已建立「${customer.name}」`, { exact: true }).waitFor();
@@ -82,7 +79,8 @@ try {
   // 建立明細表：DetailWizard 建立後圖上多一張連到客戶的表。
   await card(customer.name).getByRole('button', { name: new RegExp(`^${customer.name}，`) }).click();
   await detail().getByRole('button', { name: '＋ 建立子表格', exact: true }).click();
-  assert.equal(await panel().getByRole('button', { name: '子表格', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('heading', { name: '建立子表格' }).waitFor();
+  assert.equal(await panel().getByRole('button', { name: '連結其他資料表', exact: true }).count(), 0);
   await panel().getByLabel('第 1 個欄位名稱').fill('項目'); // 精靈不再預設訂單欄位
   await panel().getByLabel('子表格名稱').fill(`${customer.name}明細`);
   await panel().getByRole('button', { name: '建立子表格', exact: true }).click(); await panel().waitFor({ state: 'detached' });

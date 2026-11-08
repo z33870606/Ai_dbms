@@ -101,17 +101,14 @@ try {
     assert.deepEqual(table.fields.map(f => f.type), ['text', 'number', 'text', 'number']);
   });
 
-  await step('關聯精靈：選表、選顯示名稱、選帶入欄位、預覽後一次建立', async () => {
+  await step('關聯精靈（一頁）：選表、顯示名稱、帶入欄位與預覽同一頁，一次建立', async () => {
     await page.locator('.grid-addcol button').click();
     await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
     await modal().getByRole('button', { name: '連結其他資料表' }).click();
     await modal().locator('select').first().selectOption({ label: vendorName });
-    await modal().locator('input.form-control').first().fill('供應商');
-    await modal().getByRole('button', { name: '下一步' }).click();
-    await modal().locator('.choice', { hasText: '電話' }).locator('input').check();
-    await modal().getByRole('button', { name: '下一步' }).click();
+    await modal().getByLabel('欄位名稱').fill('供應商');
+    await modal().getByLabel('選擇時顯示').selectOption({ label: '電話' });
     await modal().locator('.choice', { hasText: '城市' }).locator('input').check();
-    await modal().getByRole('button', { name: '下一步' }).click();
     await modal().locator('tbody td', { hasText: '02-1234' }).waitFor();
     await page.screenshot({ path: `${shots}/b-02-relation-preview.png` });
     await modal().getByRole('button', { name: '建立連結' }).click();
@@ -155,21 +152,19 @@ try {
     assert.deepEqual(table.fields.slice(0, 3).map(f => f.label), ['標題', '說明', '數量']);
   });
 
-  await step('明細表精靈：建立後在母表詳細資料下方新增明細列', async () => {
+  await step('子表格：在上層表單「＋ 加子表格」建立，建好就出現在表單裡', async () => {
     await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
-    await page.locator('.grid-addcol button').click();
-    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
-    await modal().getByRole('button', { name: '子表格', exact: true }).click();
+    await page.locator('.grid-table tbody tr:not(.grid-draft)').first().locator('.grid-open').click();
+    await modal().getByRole('button', { name: '＋ 加子表格' }).click();
     await modal().getByLabel('子表格名稱').fill(`${mainName}明細`);
-    await modal().getByLabel('第 1 個欄位名稱').fill('項目'); // 明細表精靈不再預設訂單欄位
+    await modal().getByLabel('第 1 個欄位名稱').fill('項目');
     await modal().getByRole('button', { name: '建立子表格' }).click();
-    await page.locator('.side-panel').waitFor({ state: 'detached' });
+    await page.locator('.toast', { hasText: `已建立子表格「${mainName}明細」` }).waitFor();
     const tables = (await api('/api/tables')).body;
     const child = tables.find(t => t.name === `${mainName}明細`);
     assert.ok(child, 'detail table created');
     assert.equal(child.fields[0].type, 'link');
     assert.equal(child.fields[0].linkedTableId, main.id);
-    await page.locator('.grid-table tbody tr:not(.grid-draft)').first().locator('.grid-open').click();
     await modal().getByRole('heading', { name: new RegExp(`^${mainName}明細`) }).waitFor();
     await modal().locator('.link-badge', { hasText: '02-1234' }).waitFor({ timeout: 8000 });
     await page.screenshot({ path: `${shots}/b-04-detail.png` });

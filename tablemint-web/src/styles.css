@@ -885,7 +885,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .gfb-status.invalid { color: #b42318; }
 .grid-table th.calc-pick { background: #dff1e7; cursor: copy; }
 .grid-table th.calc-pick .grid-th-pick { border: 0; padding: 0; background: transparent; color: var(--mint-dark); font-weight: 700; text-decoration: underline dotted; cursor: copy; text-align: left; }
-.grid-table th.calc-dim { opacity: .45; }
+.grid-table th.calc-dim, .grid-table th.calc-dim .grid-th-label { color: #b3bab5; }
 .grid-table th.calc-target, .grid-table th.calc-new-col { background: var(--mint); color: white; }
 .calc-new-col { min-width: 140px; }
 .calc-cell { white-space: nowrap; font-weight: 700; }
@@ -908,3 +908,20 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .rg-path.detail .rg-line { stroke: var(--mint); stroke-width: 3; opacity: .75; }
 .rg-path.detail.dim .rg-line { opacity: .25; }
 .rg-card-head small.rg-child-tag { color: var(--mint-dark); font-weight: 700; }
+
+/* 連結精靈（一頁） */
+.form-legend { font-size: 14px; font-weight: 700; margin-bottom: 4px; }
+.choice-inline { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.relation-preview caption { caption-side: top; padding: 0 0 4px; }
+
+.add-field-choices { min-width: 230px; }
+.add-field-choices .btn { display: grid; text-align: left; text-decoration: none; color: var(--ink); width: 100%; }
+.add-field-choices small { color: var(--muted); }
+
+/* 使用說明 */
+.sidebar-help { margin-left: auto; border: 0; background: none; padding: 0; color: var(--mint-dark); font-weight: 700; font-size: 12px; }
+.help-panel section { margin-bottom: 20px; }
+.help-panel h3 { font-size: 16px; font-weight: 750; margin-bottom: 8px; }
+.help-panel ul { padding-left: 20px; margin-bottom: 0; }
+.help-panel li { margin-bottom: 4px; }
+.help-kinds th[scope=row] { white-space: nowrap; }

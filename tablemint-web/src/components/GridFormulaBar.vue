@@ -124,7 +124,7 @@ function onKeydown(event) {
         v-model="text"
         class="form-control gfb-input"
         aria-label="算式"
-        placeholder="點下面表格的表頭放入欄位"
+        placeholder="點或拖下面的表頭，放入欄位"
         @blur="remember"
         @keyup="remember"
         @click="remember">
@@ -136,7 +136,7 @@ function onKeydown(event) {
       <button class="btn btn-sm btn-link" type="button" :aria-expanded="String(showMore)" @mousedown.prevent @click="showMore = !showMore">更多 {{ showMore ? '▴' : '▾' }}</button>
       <span class="gfb-status" :class="{ invalid: error }" aria-live="polite">
         <template v-if="error">⚠ {{ error }}</template>
-        <template v-else-if="!text.trim()">點表頭放入欄位，按 Enter {{ field ? '套用' : '建立' }}</template>
+        <template v-else-if="!text.trim()">點或拖表頭放入欄位，按 Enter {{ field ? '套用' : '建立' }}</template>
         <template v-else-if="field && !changed">算式沒有改變</template>
       </span>
       <button v-if="field" class="btn btn-sm btn-link ms-auto" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>

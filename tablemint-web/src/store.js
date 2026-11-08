@@ -6,6 +6,7 @@ import { allocateFieldKey } from './fieldKey';
 export { allocateFieldKey, defaultValueForPayload };
 
 export { fieldTypeLabel, fieldTypeNames } from './fieldTypes';
+export { displayFieldOf, recordLabel } from './recordNames';
 export const roleNames = { admin: '管理者', editor: '可編輯', viewer: '可檢視' };
 export const INVITE_STORAGE_KEY = 'tablemint_invite';
 
@@ -52,18 +53,6 @@ export async function loadTables() {
 export async function getTable(tableId) {
   if (!store.tableCache[tableId]) store.tableCache[tableId] = await api(`/api/tables/${tableId}`);
   return store.tableCache[tableId];
-}
-
-/** 連結目標的顯示欄位：Table 設定的顯示欄位，未設定時用第一個啟用中的文字欄位；都沒有就顯示 Record Id 前 8 碼。 */
-export function displayFieldOf(table) {
-  const chosen = table?.displayFieldId && table.fields.find(field => field.id === table.displayFieldId && field.isActive);
-  return chosen || (table?.fields.find(field => field.isActive && field.type === 'text') ?? null);
-}
-
-export function recordLabel(table, record) {
-  const field = displayFieldOf(table);
-  const value = field ? record?.data?.[field.fieldKey] : null;
-  return value ? String(value) : `#${record?.id?.slice(0, 8) ?? '?'}`;
 }
 
 export function optionKey(label, index) {

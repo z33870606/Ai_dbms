@@ -15,6 +15,7 @@ import {
 } from './store';
 import AuthGate from './components/AuthGate.vue';
 import AddFieldDialog from './components/AddFieldDialog.vue';
+import HelpPanel from './components/HelpPanel.vue';
 import SchemaPanel from './components/SchemaPanel.vue';
 import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
@@ -29,6 +30,7 @@ import WelcomePanel from './components/WelcomePanel.vue';
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.vue';
 
 const selectedTable = ref(null);
+const helpOpen = ref(false);
 // 其他地方（例如詳情表單的子表格一鍵加總）改了這張表的結構時，同步目前開著的表。
 watch(() => selectedTable.value && store.tableCache[selectedTable.value.id], cached => {
   if (cached && cached.version > selectedTable.value.version) selectedTable.value = cached;
@@ -372,25 +374,6 @@ async function renameField(label) {
   }
 }
 
-async function setDetailLink(isDetail) {
-  const table = selectedTable.value;
-  const field = editingField.value;
-  if (!table || !field) return;
-  try {
-    selectedTable.value = await api(`/api/tables/${table.id}/fields/${field.id}`, {
-      method: 'PATCH',
-      body: { isDetail, expectedVersion: table.version },
-    });
-    store.tableCache[table.id] = selectedTable.value;
-    dialog.value = null;
-    editingField.value = null;
-    showToast(isDetail ? '已改為子表格' : '已改為關聯');
-    await loadTables();
-  } catch (error) {
-    schemaFailure(error);
-  }
-}
-
 async function setDisplayField() {
   const table = selectedTable.value;
   const field = editingField.value;
@@ -653,6 +636,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
+        <button class="sidebar-help" type="button" @click="helpOpen = true; sidebarOpen = false">使用說明</button>
       </div>
     </aside>
 
@@ -721,7 +705,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
   </ModalDialog>
 
   <SchemaPanel v-if="dialog === 'field' || dialog === 'field-settings'" ref="schemaPanel"
-    :title="dialog === 'field' ? '新增欄位' : `欄位設定：${editingField.label}`"
+    :title="dialog === 'field' ? (fieldMode === 'detail' ? '建立子表格' : '新增欄位') : `欄位設定：${editingField.label}`"
     :dirty="!!schemaEditor?.hasDraft?.()" :busy="schemaWorking" @close="dialog = null">
     <p v-if="schemaLoading" role="status">正在讀取資料表…</p>
     <div v-if="schemaError" class="alert alert-danger" role="alert">
@@ -735,12 +719,14 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     <fieldset v-if="!schemaLoading && !(schemaUnavailable && dialog === 'field')" :disabled="schemaWorking || schemaConflict || schemaUnavailable" class="schema-content">
       <FieldSettingsDialog v-if="dialog === 'field-settings'" ref="schemaEditor"
         :table="selectedTable" :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField" :busy="schemaBusy || reorderBusy"
-        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @set-detail="runSchemaAction(setDetailLink, $event)" @move="runSchemaAction(moveField, $event)"
+        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @move="runSchemaAction(moveField, $event)"
         @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
       <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :has-records="hasRecords" :busy="schemaBusy"
         @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />
     </fieldset>
   </SchemaPanel>
+
+  <HelpPanel v-if="helpOpen" @close="helpOpen = false" />
 
   <RecordDetailPanel v-if="detailTarget" ref="detailPanel" :target="detailTarget" @changed="onDetailChanged" @close="detailTarget = null" />
 

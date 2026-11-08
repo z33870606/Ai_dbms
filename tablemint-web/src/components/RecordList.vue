@@ -212,7 +212,7 @@ async function remove(record) {
   const children = subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
     .filter(child => child.linkField.isDetail).map(child => `「${child.table.name}」`);
   const note = children.length ? `底下${[...new Set(children)].join('、')}的資料會一起移到回收區，可一起還原。` : '可從回收區還原。';
-  if (!await confirmAction(`刪除「${recordLabel(props.table, record)}」？`, note)) return;
+  if (!await confirmAction(`刪除「${recordLabel(props.table, record, labels.value)}」？`, note)) return;
   try {
     await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
     reportRevision.value++;
@@ -277,7 +277,6 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
       <template #personal-columns>
         <details v-if="!viewDefinition" class="personal-columns">
           <summary>預設列表的個人顯示欄位</summary>
-          <p class="small text-secondary">立即套用並保存在此瀏覽器；下方檢視設定的顯示欄位則需按「套用條件」或儲存共用檢視。</p>
           <div class="d-flex flex-wrap gap-3">
             <label v-for="field in fields" :key="field.id">
               <input type="checkbox" :checked="isShown(field)" @change="toggleColumn(field)">
@@ -299,7 +298,6 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
     <template v-else>
       <p v-if="loading" class="px-3 pt-2 mb-0 small text-secondary" role="status">正在更新資料…</p>
       <p v-if="!items.length" class="grid-hint">{{ search || viewDefinition?.filters?.length ? '沒有符合的資料。' : '還沒有資料，可從下方新增列開始。' }}</p>
-      <details class="grid-help"><summary>操作說明</summary><p>雙擊或 Enter 編輯；Tab 儲存並移到下一格，Esc 取消。Ctrl+V 貼上多格資料。</p></details>
       <GridFormulaBar
         v-if="calc"
         ref="calcBar"
