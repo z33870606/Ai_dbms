@@ -7,7 +7,7 @@ import FieldDraftRows from './FieldDraftRows.vue';
 
 const props = defineProps({ table: { type: Object, required: true } });
 const emit = defineEmits(['created', 'close']);
-const name = ref(`${props.table.name}明細`);
+const name = ref('');
 const rows = ref([draftRow('')]);
 const editor = ref(null);
 const saving = ref(false);
@@ -38,17 +38,17 @@ async function submit() {
 <template>
   <form @submit.prevent="submit"><fieldset :disabled="saving">
     <p v-if="error" role="alert" class="alert alert-danger">{{ error }}</p>
-    <p class="small text-secondary">每筆「{{ table.name }}」底下可以有多筆，例如訂單明細、聯絡人。</p>
+    <p class="small text-secondary">每筆「{{ table.name }}」底下的多列資料，在它的表單裡直接填。</p>
     <label class="form-field">
-      <span>明細表名稱 <b>*</b></span>
-      <input v-model="name" class="form-control" required maxlength="200">
+      <span>子表格名稱 <b>*</b></span>
+      <input v-model="name" class="form-control" required maxlength="200" placeholder="例如：訂單明細、聯絡人">
     </label>
     <small v-if="nameTaken()" class="text-warning">已有同名的資料表，建議換個名稱以免混淆。</small>
-    <p class="small fw-semibold mt-3 mb-1">每一列明細要有哪些欄位</p>
+    <p class="small fw-semibold mt-3 mb-1">每一列要有哪些欄位</p>
     <FieldDraftRows ref="editor" :show-problems="tried" v-model="rows" />
     <div class="d-flex justify-content-end gap-2 mt-3">
       <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>
-      <button class="btn btn-mint" type="submit" :disabled="saving || !rows.length">建立明細表</button>
+      <button class="btn btn-mint" type="submit" :disabled="saving || !rows.length">建立子表格</button>
     </div>
   </fieldset></form>
 </template>

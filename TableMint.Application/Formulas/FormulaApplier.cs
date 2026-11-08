@@ -110,21 +110,34 @@ public static class FormulaApplier
         return JsonSerializer.SerializeToElement(values);
     }
 
-    /// <summary>用與寫入相同的取值規則（含帶入欄位）計算一個尚未存檔的運算式。</summary>
-    public static async Task<(decimal? Value, FormulaFailure Failure)> EvaluateAsync(
+    /// <summary>
+    /// 用與寫入相同的取值規則（含帶入欄位）計算一個尚未存檔的運算式，並回傳 <paramref name="inputKeys"/> 各欄的值，
+    /// 讓設計畫面列出「代入了什麼」。<paramref name="expression"/> 為 null 時只讀值不計算。
+    /// </summary>
+    public static async Task<(decimal? Value, FormulaFailure Failure, IReadOnlyDictionary<string, decimal?> Inputs)> PreviewAsync(
         ITableRepository tables,
         IRecordRepository records,
         Guid tenantId,
         Table table,
         Guid recordId,
         JsonElement data,
-        FormulaExpression expression,
+        FormulaExpression? expression,
+        IReadOnlyCollection<string> inputKeys,
         CancellationToken cancellationToken)
     {
         var values = ToDictionary(data);
         var lookupNumbers = await LookupNumbersAsync(tables, records, tenantId, table, recordId, data, cancellationToken);
+        var inputs = inputKeys.ToDictionary(
+            key => key,
+            key => Resolve(table, values, lookupNumbers, key),
+            StringComparer.Ordinal);
+        if (expression is null)
+        {
+            return (null, FormulaFailure.None, inputs);
+        }
+
         var value = expression.Evaluate(key => Resolve(table, values, lookupNumbers, key), out FormulaFailure failure);
-        return (value, failure);
+        return (value, failure, inputs);
     }
 
     public static async Task RefreshParentsAsync(

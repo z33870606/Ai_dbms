@@ -13,9 +13,9 @@ test('field types use plain Chinese names and rollups say what they count', () =
   assert.ok(Object.values(fieldTypeNames).every(name => !/[A-Za-z]/.test(name)));
   assert.equal(fieldTypeLabel({ type: 'lookup' }), '自動帶入');
   assert.equal(fieldTypeLabel({ type: 'link' }), '連結其他資料表');
-  assert.equal(fieldTypeLabel({ type: 'formula', expression: '[a]*2' }), '公式');
-  assert.equal(fieldTypeLabel({ type: 'formula', rollupLinkFieldId: 'l', rollupSourceFieldId: 's' }), '加總明細');
-  assert.equal(fieldTypeLabel({ type: 'formula', rollupLinkFieldId: 'l', rollupSourceFieldId: 'l' }), '明細筆數');
+  assert.equal(fieldTypeLabel({ type: 'formula', expression: '[a]*2' }), '計算');
+  assert.equal(fieldTypeLabel({ type: 'formula', rollupLinkFieldId: 'l', rollupSourceFieldId: 's' }), '加總');
+  assert.equal(fieldTypeLabel({ type: 'formula', rollupLinkFieldId: 'l', rollupSourceFieldId: 'l' }), '筆數');
 });
 
 test('links to deleted records are labelled instead of showing a bare id', () => {

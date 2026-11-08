@@ -201,4 +201,65 @@ public sealed class HistoryRecoveryTests
         await Assert.ThrowsAsync<NotFoundException>(() => Records(db, other).RestoreAsync(s.Orders.Id, created.Id, created.Version + 1));
         await Assert.ThrowsAsync<RequestValidationException>(() => History(db, s.Tenant).ListDeletedAsync(s.Orders.Id, 0, 20, default));
     }
+
+    /// <summary>訂單（加總明細金額）← 子表格「項目」（IsDetail）← 子表格「備註」；另有一般關聯「出貨」連到訂單。</summary>
+    [Fact]
+    public async Task Deleting_a_parent_moves_its_sub_table_rows_to_the_bin_and_restoring_brings_them_back()
+    {
+        await using var db = Db(); var tenant = await Seed(db); var tables = Tables(db, tenant); var records = Records(db, tenant);
+        var history = History(db, tenant);
+        var orders = await tables.CreateAsync(new("訂單", [AddFieldRequest.Text("no", "單號", true, 1)]));
+        var items = await tables.CreateAsync(new("項目", [
+            AddFieldRequest.Link("order", "訂單", true, 1, orders.Id, isDetail: true),
+            AddFieldRequest.Number("amount", "金額", false, 1, NumberMode.Integer)]));
+        var notes = await tables.CreateAsync(new("備註", [
+            AddFieldRequest.Link("item", "項目", true, 1, items.Id, isDetail: true),
+            AddFieldRequest.Text("text", "內容", false, 1)]));
+        var link = items.Fields[0].Id;
+        orders = await tables.AddFieldAsync(orders.Id, AddFieldRequest.Formula("total", "合計", orders.Version, null, link, items.Fields[1].Id));
+
+        var order = await records.CreateAsync(orders.Id, new(J(new { no = "A-1" })));
+        var other = await records.CreateAsync(orders.Id, new(J(new { no = "A-2" })));
+        var first = await records.CreateAsync(items.Id, new(J(new { order = order.Id.ToString(), amount = 40 })));
+        var earlier = await records.CreateAsync(items.Id, new(J(new { order = order.Id.ToString(), amount = 5 })));
+        await records.CreateAsync(items.Id, new(J(new { order = other.Id.ToString(), amount = 7 })));
+        var note = await records.CreateAsync(notes.Id, new(J(new { item = first.Id.ToString(), text = "急件" })));
+        // 先單獨刪掉的一列不屬於之後那次刪除，還原上層時不會跟著回來。
+        await records.DeleteAsync(items.Id, earlier.Id, (await records.GetAsync(items.Id, earlier.Id))!.Version);
+
+        var current = (await records.GetAsync(orders.Id, order.Id))!;
+        await records.DeleteAsync(orders.Id, order.Id, current.Version);
+        Assert.Null(await records.GetAsync(orders.Id, order.Id));
+        Assert.Null(await records.GetAsync(items.Id, first.Id));
+        Assert.Null(await records.GetAsync(notes.Id, note.Id));
+        Assert.Equal(2, (await history.ListDeletedAsync(items.Id, 1, 20, default)).TotalCount);
+        Assert.Equal(7, (await records.GetAsync(orders.Id, other.Id))!.Data.GetProperty("total").GetInt32());
+
+        var binItem = (await history.ListDeletedAsync(orders.Id, 1, 20, default)).Items.Single();
+        var restored = await records.RestoreAsync(orders.Id, order.Id, binItem.Version);
+        Assert.Equal(40, restored.Data.GetProperty("total").GetInt32());
+        Assert.NotNull(await records.GetAsync(items.Id, first.Id));
+        Assert.NotNull(await records.GetAsync(notes.Id, note.Id));
+        Assert.Null(await records.GetAsync(items.Id, earlier.Id));
+        Assert.Equal(1, (await history.ListDeletedAsync(items.Id, 1, 20, default)).TotalCount);
+    }
+
+    [Fact]
+    public async Task A_plain_reference_to_a_sub_table_row_still_blocks_deleting_the_parent()
+    {
+        await using var db = Db(); var tenant = await Seed(db); var tables = Tables(db, tenant); var records = Records(db, tenant);
+        var orders = await tables.CreateAsync(new("訂單", [AddFieldRequest.Text("no", "單號", true, 1)]));
+        var items = await tables.CreateAsync(new("項目", [AddFieldRequest.Link("order", "訂單", true, 1, orders.Id, isDetail: true)]));
+        var shipments = await tables.CreateAsync(new("出貨", [AddFieldRequest.Link("item", "項目", false, 1, items.Id)]));
+        var order = await records.CreateAsync(orders.Id, new(J(new { no = "A-1" })));
+        var item = await records.CreateAsync(items.Id, new(J(new { order = order.Id.ToString() })));
+        await records.CreateAsync(shipments.Id, new(J(new { item = item.Id.ToString() })));
+
+        var current = (await records.GetAsync(orders.Id, order.Id))!;
+        var blocked = await Assert.ThrowsAsync<ConflictException>(() => records.DeleteAsync(orders.Id, order.Id, current.Version));
+        Assert.Equal("record_referenced", blocked.Code);
+        Assert.Equal("出貨", blocked.Details["referencingTableName"]);
+        Assert.NotNull(await records.GetAsync(orders.Id, order.Id));
+        Assert.NotNull(await records.GetAsync(items.Id, item.Id));
+    }
 }

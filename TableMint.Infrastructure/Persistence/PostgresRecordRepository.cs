@@ -57,6 +57,23 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
         return row is null ? null : ToDomain(row);
     }
 
+    public async Task<IReadOnlyList<DomainRecord>> ListDeletedLinkedAsync(
+        Guid tenantId,
+        Guid tableId,
+        string linkFieldKey,
+        Guid parentId,
+        DateTimeOffset deletedAt,
+        CancellationToken cancellationToken)
+    {
+        var filter = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [linkFieldKey] = parentId.ToString("D") });
+        var rows = await dbContext.Records.AsNoTracking()
+            .Where(record => record.TenantId == tenantId && record.TableId == tableId && record.DeletedAt == deletedAt &&
+                EF.Functions.JsonContains(record.Data, filter))
+            .OrderBy(record => record.CreatedAt).ThenBy(record => record.Id)
+            .ToListAsync(cancellationToken);
+        return rows.Select(ToDomain).ToArray();
+    }
+
     /// <summary>與資料寫入同一交易記錄這次修改；來源與操作者取自目前請求（見 ChangeAmbient）。</summary>
     private void Track(DomainRecord record, string kind, IReadOnlyList<FieldChange> changes)
     {

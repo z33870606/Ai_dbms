@@ -12,8 +12,23 @@ public sealed record FormulaPreview(
     IReadOnlyList<ValidationError> Errors);
 
 /// <param name="FieldId">修改既有公式時帶入，避免公式引用自己。</param>
-public sealed record ExpressionPreviewRequest(string? Expression, Guid? FieldId = null, int SampleSize = 5);
+/// <param name="RecordIds">格線上建計算欄時帶入目前頁面的資料（最多 100 筆）；未帶時用最早的 SampleSize 筆。</param>
+public sealed record ExpressionPreviewRequest(
+    string? Expression,
+    Guid? FieldId = null,
+    int SampleSize = 5,
+    IReadOnlyList<Guid>? RecordIds = null);
 
-public sealed record ExpressionSample(Guid RecordId, decimal? Value, string Failure);
+/// <param name="Inputs">可用欄位（<see cref="ExpressionPreview.Columns"/>）在這筆的數值；空白為 null。</param>
+public sealed record ExpressionSample(
+    Guid RecordId,
+    decimal? Value,
+    string Failure,
+    IReadOnlyDictionary<string, decimal?> Inputs);
 
-public sealed record ExpressionPreview(bool Valid, string? Error, IReadOnlyList<ExpressionSample> Samples);
+/// <param name="Columns">公式可以引用的欄位識別碼（數字、公式、帶入數字），依欄位順序。語法錯誤時仍會回傳，方便畫面顯示試算表。</param>
+public sealed record ExpressionPreview(
+    bool Valid,
+    string? Error,
+    IReadOnlyList<ExpressionSample> Samples,
+    IReadOnlyList<string> Columns);

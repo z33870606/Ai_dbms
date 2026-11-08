@@ -7,7 +7,7 @@ export function describeField(field) {
   if (kind === 'select') return detail ? `單選：${detail}` : '單選';
   if (kind === 'link') return `連結 → ${detail}`;
   if (kind === 'lookup') return `自動帶入 ${detail}`;
-  if (kind === 'formula') return `公式：${detail}`;
+  if (kind === 'formula') return `計算：${detail}`;
   if (kind === 'sum') return `加總 ${detail}`;
   if (kind === 'count') return `計數 ${detail} 筆數`;
   return kind;

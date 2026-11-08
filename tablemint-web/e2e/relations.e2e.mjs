@@ -81,10 +81,11 @@ try {
 
   // 建立明細表：DetailWizard 建立後圖上多一張連到客戶的表。
   await card(customer.name).getByRole('button', { name: new RegExp(`^${customer.name}，`) }).click();
-  await detail().getByRole('button', { name: '＋ 建立明細表', exact: true }).click();
-  assert.equal(await panel().getByRole('button', { name: '明細表', exact: true }).getAttribute('aria-pressed'), 'true');
+  await detail().getByRole('button', { name: '＋ 建立子表格', exact: true }).click();
+  assert.equal(await panel().getByRole('button', { name: '子表格', exact: true }).getAttribute('aria-pressed'), 'true');
   await panel().getByLabel('第 1 個欄位名稱').fill('項目'); // 精靈不再預設訂單欄位
-  await panel().getByRole('button', { name: '建立明細表', exact: true }).click(); await panel().waitFor({ state: 'detached' });
+  await panel().getByLabel('子表格名稱').fill(`${customer.name}明細`);
+  await panel().getByRole('button', { name: '建立子表格', exact: true }).click(); await panel().waitFor({ state: 'detached' });
   await card(`${customer.name}明細`).waitFor();
   assert.match(await detail().innerText(), new RegExp(`${customer.name}明細 的「所屬${customer.name}」`));
   console.log('PASS field settings and detail wizard reuse existing panels from the graph');

@@ -81,6 +81,7 @@ try {
   await step('從表頭「＋」一次新增多個欄位（貼上名稱、調整順序、移除）', async () => {
     await openTable(mainName);
     await page.locator('.grid-addcol button').click();
+    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
     await modal().locator('.draft-paste summary').click();
     await modal().locator('.draft-paste textarea').fill('數量\t單價\n備註\n暫時欄');
     await modal().getByRole('button', { name: '加入這些欄位' }).click();
@@ -102,6 +103,7 @@ try {
 
   await step('關聯精靈：選表、選顯示名稱、選帶入欄位、預覽後一次建立', async () => {
     await page.locator('.grid-addcol button').click();
+    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
     await modal().getByRole('button', { name: '連結其他資料表' }).click();
     await modal().locator('select').first().selectOption({ label: vendorName });
     await modal().locator('input.form-control').first().fill('供應商');
@@ -156,9 +158,11 @@ try {
   await step('明細表精靈：建立後在母表詳細資料下方新增明細列', async () => {
     await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
     await page.locator('.grid-addcol button').click();
-    await modal().getByRole('button', { name: '明細表' }).click();
+    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
+    await modal().getByRole('button', { name: '子表格', exact: true }).click();
+    await modal().getByLabel('子表格名稱').fill(`${mainName}明細`);
     await modal().getByLabel('第 1 個欄位名稱').fill('項目'); // 明細表精靈不再預設訂單欄位
-    await modal().getByRole('button', { name: '建立明細表' }).click();
+    await modal().getByRole('button', { name: '建立子表格' }).click();
     await page.locator('.side-panel').waitFor({ state: 'detached' });
     const tables = (await api('/api/tables')).body;
     const child = tables.find(t => t.name === `${mainName}明細`);

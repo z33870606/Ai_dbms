@@ -505,6 +505,26 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .formula-palette-title { width: 34px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .formula-preview { padding: 8px 10px; border-radius: 8px; background: #f0f7f4; font-size: 13px; }
 .formula-preview.invalid { background: #fff4f2; color: #b42318; }
+/* 計算欄編輯：算式列＋可點表頭的試算表 */
+.calc-bar { display: flex; align-items: flex-start; gap: 8px; }
+.calc-name { flex: none; padding-top: 7px; font-weight: 700; white-space: nowrap; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.calc-op { min-width: 36px; font-size: 16px; line-height: 1.2; }
+.calc-more { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
+.calc-more-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.calc-sheet-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.calc-sheet { width: 100%; border-collapse: collapse; font-size: 13px; }
+.calc-sheet th, .calc-sheet td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.calc-sheet tbody tr:last-child td { border-bottom: 0; }
+.calc-sheet th { background: var(--surface-soft); padding: 0; }
+.calc-sheet th.calc-result { padding: 6px 10px; }
+.calc-col { width: 100%; padding: 6px 10px; border: 0; background: transparent; color: var(--mint-dark); font-weight: 700; text-align: right; cursor: pointer; }
+.calc-col:hover, .calc-col:focus-visible { background: var(--mint-soft); outline: 2px solid var(--mint); outline-offset: -2px; }
+.calc-blank { color: var(--muted); }
+.calc-sheet .calc-row-name { padding: 6px 10px; text-align: left; font-weight: 400; color: var(--muted); background: var(--surface); max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
+.calc-result { background: var(--mint-soft); font-weight: 700; text-align: left !important; }
+.calc-result.bad { background: #fff4f2; color: #b42318; }
+.formula-status { min-height: 1.2em; margin: 0; font-size: 13px; }
+.formula-status.invalid { color: #b42318; }
 
 /* 第一批：同一工具列、依需開啟的檢視設定；格線與原寫入流程維持不變。 */
 .table-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 16px; }
@@ -852,3 +872,39 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 
 .subtable-count { font-weight: 400; color: var(--muted); margin-left: 2px; }
 .toast-action { flex: none; border: 1px solid rgba(255,255,255,.7); background: transparent; color: inherit; border-radius: 6px; padding: 0 10px; font-size: 14px; }
+
+/* 格線計算列（像 Excel 資料編輯列）與計算欄模式 */
+.grid-formula-bar { display: grid; gap: 6px; margin: 0 16px 8px; padding: 10px 12px; border: 1px solid var(--mint); border-radius: 10px; background: var(--mint-soft); }
+.gfb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.gfb-fx { font-style: italic; font-weight: 700; color: var(--mint-dark); }
+.gfb-name { width: 150px; }
+.gfb-name-fixed { white-space: nowrap; }
+.gfb-eq { font-weight: 700; }
+.gfb-input { flex: 1 1 260px; min-width: 0; font-family: ui-monospace, Consolas, monospace; }
+.gfb-status { font-size: 13px; color: var(--muted); }
+.gfb-status.invalid { color: #b42318; }
+.grid-table th.calc-pick { background: #dff1e7; cursor: copy; }
+.grid-table th.calc-pick .grid-th-pick { border: 0; padding: 0; background: transparent; color: var(--mint-dark); font-weight: 700; text-decoration: underline dotted; cursor: copy; text-align: left; }
+.grid-table th.calc-dim { opacity: .45; }
+.grid-table th.calc-target, .grid-table th.calc-new-col { background: var(--mint); color: white; }
+.calc-new-col { min-width: 140px; }
+.calc-cell { white-space: nowrap; font-weight: 700; }
+.calc-cell small { font-weight: 400; color: var(--muted); }
+.calc-cell.bad { color: #b42318; }
+.grid-addcol { position: relative; }
+.grid-add-menu { position: fixed; z-index: 1050; display: grid; min-width: 220px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: white; box-shadow: var(--shadow); text-align: left; }
+.grid-add-menu button { display: grid; width: auto; height: auto; padding: 8px 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; color: var(--ink); }
+.grid-add-menu button:hover, .grid-add-menu button:focus-visible { background: var(--mint-soft); }
+.grid-add-menu small { color: var(--muted); font-weight: 400; }
+
+/* 子表格：欄位下方合計與一鍵加總／筆數 */
+.subtable-foot td { border-top: 2px solid var(--line-strong); background: var(--surface-soft); white-space: nowrap; }
+.subtable-total { font-weight: 700; }
+.subtable-add-sum, .subtable-add-count { padding: 0 4px; font-size: 13px; text-decoration: none; }
+.subtable-add-count { margin-left: 6px; vertical-align: middle; }
+.subtable-adder { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 12px; }
+
+/* 關聯圖：子表格用綠色粗線、不畫箭頭，卡片標「〔上層〕的子表格」 */
+.rg-path.detail .rg-line { stroke: var(--mint); stroke-width: 3; opacity: .75; }
+.rg-path.detail.dim .rg-line { opacity: .25; }
+.rg-card-head small.rg-child-tag { color: var(--mint-dark); font-weight: 700; }

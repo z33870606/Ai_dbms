@@ -114,7 +114,8 @@ function onDragEnd() {
         <b class="field-name">{{ field.label }}</b>
         <div class="field-meta">
           <span class="field-type">{{ typeLabel(field) }}</span>
-          <span class="field-flag" :class="field.required ? 'is-required' : 'is-optional'">
+          <span v-if="field.type === 'formula' || field.type === 'lookup'" class="field-flag is-optional">自動計算</span>
+          <span v-else class="field-flag" :class="field.required ? 'is-required' : 'is-optional'">
             {{ field.required ? '必填' : '選填' }}
           </span>
         </div>

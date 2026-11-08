@@ -1,7 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
-import { getTable, lookupDisplay, showToast, store } from '../store';
+import { allocateFieldKey, canManageSchema, getTable, loadTables, lookupDisplay, showToast, store } from '../store';
+import DetailWizard from './DetailWizard.vue';
 import { listWorkspaceTables, subtableTitle, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
@@ -15,7 +16,7 @@ const props = defineProps({
   busy: Boolean,
   preview: { type: Boolean, default: false },
 });
-const emit = defineEmits(['save', 'close', 'open-source', 'synced']);
+const emit = defineEmits(['save', 'close', 'open-source', 'synced', 'schema-changed']);
 const subtableRefs = ref([]);
 const approvalRef = ref(null);
 const preparing = ref(false);
@@ -189,6 +190,45 @@ watch(
   { immediate: true },
 );
 
+// 一鍵在上層加「加總／筆數」欄（沿用新增欄位 API 與後端規則），建好後更新上層的結構與值。
+const schemaBusy = ref(false);
+async function addRollup({ linkField, sourceFieldId, label }) {
+  if (schemaBusy.value) return;
+  schemaBusy.value = true;
+  try {
+    const latest = await api(`/api/tables/${props.table.id}`);
+    const taken = new Set(latest.fields.map(field => field.label));
+    let name = label;
+    for (let index = 2; taken.has(name); index++) name = `${label} ${index}`;
+    const updated = await api(`/api/tables/${props.table.id}/fields`, {
+      method: 'POST',
+      body: {
+        fieldKey: allocateFieldKey(latest.fields.map(field => field.fieldKey)),
+        label: name, type: 'formula', required: false,
+        rollupLinkFieldId: linkField.id, rollupSourceFieldId: sourceFieldId,
+        expectedVersion: latest.version,
+      },
+    });
+    store.tableCache[updated.id] = updated;
+    emit('schema-changed', updated);
+    await loadTables();
+    await nextTick();
+    await onChildChanged();
+    showToast(`已在「${props.table.name}」加上「${name}」`);
+  } catch (caught) {
+    showToast(caught.message, 'error');
+  } finally {
+    schemaBusy.value = false;
+  }
+}
+const addingChild = ref(false);
+async function onChildTableCreated(child) {
+  addingChild.value = false;
+  store.tableCache[child.id] = child;
+  await loadTables();
+  showToast(`已建立子表格「${child.name}」`);
+}
+
 async function onChildChanged() {
   if (!props.record?.id) return;
   try {
@@ -354,8 +394,17 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
       :parent-record-id="record?.id || ''"
       :readonly="readonly || locked || busy || !child.linkField.isDetail"
       :reference="!child.linkField.isDetail"
+      :parent-table="table"
+      :parent-values="values"
+      @add-rollup="addRollup"
       @open-link="emit('open-source', $event)"
       @changed="onChildChanged" />
+    <div v-if="!preview && !readonly && canManageSchema()" class="wide">
+      <button v-if="!addingChild" class="btn btn-sm btn-outline-secondary" type="button" @click="addingChild = true">＋ 加子表格</button>
+      <section v-else class="subtable-adder" aria-label="加子表格">
+        <DetailWizard :table="table" @created="onChildTableCreated" @close="addingChild = false" />
+      </section>
+    </div>
     <div v-if="!preview" class="wide d-flex justify-content-end gap-2 mt-2">
       <button class="btn btn-link" type="button" @click="$emit('close')">{{ readonly ? '關閉' : '取消' }}</button>
       <button v-if="!readonly && !locked" class="btn btn-mint" :disabled="busy || preparing || (record && !hasDataDraft())" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>

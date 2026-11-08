@@ -91,3 +91,14 @@ test('describeRelation explains one-to-many in plain words', () => {
   const text = describeRelation(relations.edges[0], id => ({ c: '客戶', o: '訂單' })[id]);
   assert.match(text, /每筆「訂單」在「客戶」選一筆「客戶」/);
 });
+
+test('sub-tables hang under their parent card and read as sub-tables', () => {
+  const parent = { id: 'p', name: '訂單', fields: [] };
+  const child = { id: 'd', name: '訂單明細', fields: [field('dp', 'link', { linkedTableId: 'p', isDetail: true })] };
+  const relations = buildRelations([parent, child]);
+  const node = relations.nodes.find(item => item.id === 'p');
+  assert.deepEqual(cardRows(node, relations).map(row => row.kind), ['child']);
+  assert.deepEqual(relations.nodes.find(item => item.id === 'd').parentIds, ['p']);
+  const text = describeRelation(relations.edges[0], id => ({ p: '訂單', d: '訂單明細' })[id]);
+  assert.match(text, /「訂單明細」是「訂單」的子表格/);
+});

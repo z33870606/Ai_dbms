@@ -27,6 +27,18 @@ public interface IRecordRepository
     Task<Record?> GetDeletedAsync(Guid tenantId, Guid tableId, Guid recordId, CancellationToken cancellationToken) =>
         Task.FromResult<Record?>(null);
 
+    /// <summary>
+    /// 連同還原用：列出連到 <paramref name="parentId"/>、且與它同一次刪除（DeletedAt 相同）的已刪除資料。不支援的儲存回傳空清單。
+    /// </summary>
+    Task<IReadOnlyList<Record>> ListDeletedLinkedAsync(
+        Guid tenantId,
+        Guid tableId,
+        string linkFieldKey,
+        Guid parentId,
+        DateTimeOffset deletedAt,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<Record>>([]);
+
     /// <summary>新增前先檢查連結祖先是否被簽核鎖定（規則評估用，失敗丟 ConflictException）。記憶體儲存不檢查。</summary>
     Task EnsureCanAddAsync(Guid tenantId, Guid tableId, System.Text.Json.JsonElement data, CancellationToken cancellationToken) => Task.CompletedTask;
 

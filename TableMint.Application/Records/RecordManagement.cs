@@ -593,16 +593,67 @@ public sealed class RecordManagement(
         return (field.FieldKey, text);
     }
 
+    /// <summary>子表格連同刪除的上限，避免一次刪除拖垮交易。</summary>
+    private const int MaxCascadeRecords = 2000;
+
     /// <summary>
-    /// 若任何 Link 欄位（含已停用欄位，避免日後重新啟用時懸空）指向這筆 Record，拒絕刪除。
+    /// 刪除時連同的子表格資料：沿啟用中、標為子表格（IsDetail）的連結往下找，依「子先於母」排序。
+    /// </summary>
+    private async Task CollectCascadeAsync(
+        IReadOnlyList<Table> tenantTables,
+        Table table,
+        Guid recordId,
+        List<(Table Table, Guid RecordId)> plan,
+        HashSet<Guid> deleting,
+        CancellationToken cancellationToken)
+    {
+        deleting.Add(recordId);
+        var referenceValue = JsonSerializer.SerializeToElement(recordId.ToString("D"));
+        foreach (var child in tenantTables)
+        {
+            foreach (var link in child.Fields.Where(field =>
+                         field.IsActive && field.Type is FieldType.Link && field.IsDetail && field.LinkedTableId == table.Id))
+            {
+                var found = new List<Guid>();
+                for (var page = 1; ; page++)
+                {
+                    var rows = await records.QueryAsync(
+                        tenantContext.TenantId,
+                        child.Id,
+                        new RecordQuery(page, 200, FilterFieldKey: link.FieldKey, FilterValue: referenceValue),
+                        cancellationToken);
+                    found.AddRange(rows.Items.Select(row => row.Id));
+                    if (page * 200 >= rows.TotalCount) break;
+                }
+
+                foreach (var id in found.Where(id => !deleting.Contains(id)))
+                {
+                    if (deleting.Count >= MaxCascadeRecords)
+                    {
+                        throw new ConflictException(
+                            "cascade_too_large",
+                            $"Deleting this record would also delete more than {MaxCascadeRecords} sub-table rows.");
+                    }
+
+                    await CollectCascadeAsync(tenantTables, child, id, plan, deleting, cancellationToken);
+                }
+            }
+        }
+
+        plan.Add((table, recordId));
+    }
+
+    /// <summary>
+    /// 若任何 Link 欄位（含已停用欄位，避免日後重新啟用時懸空）指向這筆 Record，且那筆資料不在這次一起刪除的範圍內，拒絕刪除。
     /// </summary>
     private async Task EnsureNotReferencedAsync(
+        IReadOnlyList<Table> tenantTables,
         Guid tableId,
         Guid recordId,
+        IReadOnlySet<Guid> deleting,
         CancellationToken cancellationToken)
     {
         var referenceValue = JsonSerializer.SerializeToElement(recordId.ToString("D"));
-        var tenantTables = await tables.ListAsync(tenantContext.TenantId, cancellationToken);
         foreach (var referencingTable in tenantTables)
         {
             foreach (var field in referencingTable.Fields.Where(field =>
@@ -613,23 +664,25 @@ public sealed class RecordManagement(
                     referencingTable.Id,
                     new RecordQuery(
                         Page: 1,
-                        PageSize: 1,
+                        PageSize: 200,
                         FilterFieldKey: field.FieldKey,
                         FilterValue: referenceValue),
                     cancellationToken);
-                if (references.TotalCount > 0)
+                var outside = references.Items.Where(item => !deleting.Contains(item.Id)).ToArray();
+                var outsideCount = references.TotalCount - (references.Items.Count - outside.Length);
+                if (outsideCount > 0)
                 {
                     throw new ConflictException(
                         "record_referenced",
-                        $"The record is referenced by {references.TotalCount} record(s) in {referencingTable.Name}.",
+                        $"The record is referenced by {outsideCount} record(s) in {referencingTable.Name}.",
                         new Dictionary<string, object?>
                         {
                             ["referencingTableId"] = referencingTable.Id,
                             ["referencingTableName"] = referencingTable.Name,
                             ["referencingFieldLabel"] = field.Label,
-                            ["referencingCount"] = references.TotalCount,
+                            ["referencingCount"] = outsideCount,
                             // 前端「查看」按鈕直接開這一筆。
-                            ["referencingRecordId"] = references.Items.FirstOrDefault()?.Id,
+                            ["referencingRecordId"] = outside.FirstOrDefault()?.Id,
                         });
                 }
             }
@@ -665,21 +718,35 @@ public sealed class RecordManagement(
         await WriteInWorkspaceAsync(
             async token =>
             {
-                await EnsureNotReferencedAsync(tableId, recordId, token);
-                var table = await tables.GetAsync(tenantContext.TenantId, tableId, token);
-                var before = record.Data.Clone();
-                record.Delete(clock.UtcNow);
-                await records.UpdateAsync(record, token);
-                if (table is not null)
+                var tenantTables = await tables.ListAsync(tenantContext.TenantId, token);
+                var table = tenantTables.SingleOrDefault(item => item.Id == tableId)
+                    ?? throw new NotFoundException("table_not_found", "Table was not found.");
+                // 子表格資料隸屬上層：一起移到回收區，並用同一個刪除時間標記，還原上層時一起回來。
+                var plan = new List<(Table Table, Guid RecordId)>();
+                var deleting = new HashSet<Guid>();
+                await CollectCascadeAsync(tenantTables, table, recordId, plan, deleting, token);
+                foreach (var (owner, id) in plan)
                 {
+                    await EnsureNotReferencedAsync(tenantTables, owner.Id, id, deleting, token);
+                }
+
+                var deletedAt = TruncateToMicroseconds(clock.UtcNow);
+                foreach (var (owner, id) in plan)
+                {
+                    // 子先刪，母表加總會被重算而改版本，所以每筆都重新讀取。
+                    var current = await records.GetAsync(tenantContext.TenantId, owner.Id, id, token);
+                    if (current is null) continue;
+                    var before = current.Data.Clone();
+                    current.Delete(deletedAt);
+                    await records.UpdateAsync(current, token);
                     await FormulaApplier.RefreshParentsAsync(
                         tables,
                         records,
                         tenantContext.TenantId,
-                        table,
+                        owner,
                         before,
                         after: null,
-                        clock.UtcNow,
+                        deletedAt,
                         token);
                 }
 
@@ -687,6 +754,10 @@ public sealed class RecordManagement(
             },
             cancellationToken);
     }
+
+    /// <summary>PostgreSQL 時間只到微秒；先截斷，連同還原比對刪除時間才會相等。</summary>
+    private static DateTimeOffset TruncateToMicroseconds(DateTimeOffset value) =>
+        value.AddTicks(-(value.Ticks % 10));
 
     /// <summary>
     /// 從回收區還原一筆資料。和新增一樣檢查：目前的必填、選項、連結對象仍存在（連結舊值也重查）與簽核鎖；
@@ -719,49 +790,82 @@ public sealed class RecordManagement(
                         "The record was modified by another request.");
                 }
 
-                var known = table.Fields
-                    .Where(field => field.Type is not (FieldType.Formula or FieldType.Lookup))
-                    .Select(field => field.FieldKey)
-                    .ToHashSet(StringComparer.Ordinal);
-                var data = JsonSerializer.SerializeToElement(record.Data.EnumerateObject()
-                    .Where(property => known.Contains(property.Name))
-                    .ToDictionary(property => property.Name, property => property.Value.Clone()));
-                var schema = new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout);
-                var errors = new List<ValidationError>(validator.Validate(schema, data, data).Errors);
-                errors.AddRange(await LinkTargetValidator.FindMissingTargetsAsync(
-                    records,
-                    tenantContext.TenantId,
-                    table.Fields,
-                    data,
-                    existingData: null,
-                    token));
-                if (errors.Count > 0)
-                    throw new RecordValidationException(errors);
-
-                var computed = await FormulaApplier.ApplyAsync(
-                    tables,
-                    records,
-                    tenantContext.TenantId,
-                    table,
-                    record.Id,
-                    data,
-                    token);
-                EnsureWithinSizeLimit(computed);
-                record.Restore(computed, table.SchemaVersion, clock.UtcNow);
-                await records.UpdateAsync(record, token);
-                await FormulaApplier.RefreshParentsAsync(
-                    tables,
-                    records,
-                    tenantContext.TenantId,
-                    table,
-                    before: null,
-                    computed,
-                    clock.UtcNow,
-                    token);
-                return (table, record);
+                var tenantTables = await tables.ListAsync(tenantContext.TenantId, token);
+                await RestoreWithChildrenAsync(tenantTables, table, record, token);
+                var fresh = await records.GetAsync(tenantContext.TenantId, tableId, recordId, token) ?? record;
+                return (table, fresh);
             },
             cancellationToken);
         return await ToViewAsync(table, restored, cancellationToken);
+    }
+
+    /// <summary>還原一筆，並把和它同一次刪除的子表格資料一起還原（依序往下）。</summary>
+    private async Task RestoreWithChildrenAsync(
+        IReadOnlyList<Table> tenantTables,
+        Table table,
+        Record record,
+        CancellationToken token)
+    {
+        var deletedAt = record.DeletedAt;
+        await RestoreOneAsync(table, record, token);
+        if (deletedAt is null) return;
+        foreach (var child in tenantTables)
+        {
+            foreach (var link in child.Fields.Where(field =>
+                         field.IsActive && field.Type is FieldType.Link && field.IsDetail && field.LinkedTableId == table.Id))
+            {
+                var rows = await records.ListDeletedLinkedAsync(
+                    tenantContext.TenantId, child.Id, link.FieldKey, record.Id, deletedAt.Value, token);
+                foreach (var row in rows)
+                {
+                    await RestoreWithChildrenAsync(tenantTables, child, row, token);
+                }
+            }
+        }
+    }
+
+    /// <summary>還原單筆：檢查與新增相同，丟掉已刪除欄位的值、公式重算並更新母表加總。</summary>
+    private async Task RestoreOneAsync(Table table, Record record, CancellationToken token)
+    {
+        var known = table.Fields
+            .Where(field => field.Type is not (FieldType.Formula or FieldType.Lookup))
+            .Select(field => field.FieldKey)
+            .ToHashSet(StringComparer.Ordinal);
+        var data = JsonSerializer.SerializeToElement(record.Data.EnumerateObject()
+            .Where(property => known.Contains(property.Name))
+            .ToDictionary(property => property.Name, property => property.Value.Clone()));
+        var schema = new TableSchema(table.SchemaVersion, table.Fields, table.FormLayout);
+        var errors = new List<ValidationError>(validator.Validate(schema, data, data).Errors);
+        errors.AddRange(await LinkTargetValidator.FindMissingTargetsAsync(
+            records,
+            tenantContext.TenantId,
+            table.Fields,
+            data,
+            existingData: null,
+            token));
+        if (errors.Count > 0)
+            throw new RecordValidationException(errors);
+
+        var computed = await FormulaApplier.ApplyAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            record.Id,
+            data,
+            token);
+        EnsureWithinSizeLimit(computed);
+        record.Restore(computed, table.SchemaVersion, clock.UtcNow);
+        await records.UpdateAsync(record, token);
+        await FormulaApplier.RefreshParentsAsync(
+            tables,
+            records,
+            tenantContext.TenantId,
+            table,
+            before: null,
+            computed,
+            clock.UtcNow,
+            token);
     }
 
     /// <summary>
@@ -808,40 +912,85 @@ public sealed class RecordManagement(
         CancellationToken cancellationToken = default)
     {
         var table = await RequireTableAsync(tableId, cancellationToken);
-        FormulaExpression expression;
+        var columns = await FormulaColumnsAsync(table, request.FieldId, cancellationToken);
+        FormulaExpression? expression = null;
+        string? error = null;
         try
         {
             expression = FormulaExpression.Parse(request.Expression ?? string.Empty);
-        }
-        catch (FormulaSyntaxException error)
-        {
-            return new ExpressionPreview(false, error.Message, []);
-        }
-
-        foreach (var key in expression.References)
-        {
-            var field = table.Fields.SingleOrDefault(candidate => candidate.IsActive && candidate.FieldKey == key);
-            if (field is null || field.Id == request.FieldId ||
-                field.Type is not (FieldType.Number or FieldType.Formula or FieldType.Lookup))
+            foreach (var key in expression.References)
             {
-                return new ExpressionPreview(false, $"Field {key} cannot be used in a formula.", []);
+                // 與試算表的欄位一致：帶入文字的欄位雖然能存，但算出來永遠是空白，設計時就擋下。
+                if (!columns.Contains(key, StringComparer.Ordinal))
+                {
+                    error = $"Field {key} cannot be used in a formula.";
+                    expression = null;
+                    break;
+                }
             }
         }
+        catch (FormulaSyntaxException syntax)
+        {
+            error = syntax.Message;
+        }
 
-        var page = await records.QueryAsync(
-            tenantContext.TenantId,
-            tableId,
-            new RecordQuery(1, Math.Clamp(request.SampleSize, 1, 10), RecordSortBy.CreatedAt, SortDirection.Ascending),
-            cancellationToken);
+        var ids = request.RecordIds?.Distinct().Take(100).ToArray();
+        var query = ids is { Length: > 0 }
+            ? new RecordQuery(1, ids.Length, RecordSortBy.CreatedAt, SortDirection.Ascending, Ids: ids)
+            : new RecordQuery(1, Math.Clamp(request.SampleSize, 1, 10), RecordSortBy.CreatedAt, SortDirection.Ascending);
+        var page = await records.QueryAsync(tenantContext.TenantId, tableId, query, cancellationToken);
         var samples = new List<ExpressionSample>();
         foreach (var record in page.Items)
         {
-            var value = await FormulaApplier.EvaluateAsync(
-                tables, records, tenantContext.TenantId, table, record.Id, record.Data, expression, cancellationToken);
-            samples.Add(new ExpressionSample(record.Id, value.Value, value.Failure.ToString()));
+            var result = await FormulaApplier.PreviewAsync(
+                tables, records, tenantContext.TenantId, table, record.Id, record.Data, expression, columns, cancellationToken);
+            samples.Add(new ExpressionSample(record.Id, result.Value, result.Failure.ToString(), result.Inputs));
         }
 
-        return new ExpressionPreview(true, null, samples);
+        return new ExpressionPreview(error is null, error, samples, columns);
+    }
+
+    /// <summary>公式能引用的欄位：數字、公式（含加總／筆數），以及帶出數字或公式的帶入欄；排除正在編輯的欄位。</summary>
+    private async Task<IReadOnlyList<string>> FormulaColumnsAsync(
+        Table table,
+        Guid? editingFieldId,
+        CancellationToken cancellationToken)
+    {
+        var columns = new List<string>();
+        var linkedTables = new Dictionary<Guid, Table?>();
+        foreach (var field in table.Fields.Where(item => item.IsActive && item.Id != editingFieldId).OrderBy(item => item.Position))
+        {
+            if (field.Type is FieldType.Number or FieldType.Formula)
+            {
+                columns.Add(field.FieldKey);
+                continue;
+            }
+
+            if (field.Type is not FieldType.Lookup)
+            {
+                continue;
+            }
+
+            var link = table.Fields.SingleOrDefault(item => item.Id == field.LookupSourceFieldId);
+            if (link?.LinkedTableId is not { } linkedId)
+            {
+                continue;
+            }
+
+            if (!linkedTables.TryGetValue(linkedId, out var linked))
+            {
+                linked = await tables.GetAsync(tenantContext.TenantId, linkedId, cancellationToken);
+                linkedTables[linkedId] = linked;
+            }
+
+            var target = linked?.Fields.SingleOrDefault(item => item.Id == field.LookupTargetFieldId);
+            if (target is { IsActive: true, Type: FieldType.Number or FieldType.Formula })
+            {
+                columns.Add(field.FieldKey);
+            }
+        }
+
+        return columns;
     }
 
     private async Task<Table> RequireTableAsync(Guid tableId, CancellationToken cancellationToken) =>

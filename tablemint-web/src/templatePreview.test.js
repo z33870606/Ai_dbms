@@ -7,7 +7,7 @@ test('fields read as plain Chinese descriptions', () => {
   assert.equal(describeField({ kind: 'select', detail: '高、中、低' }), '單選：高、中、低');
   assert.equal(describeField({ kind: 'link', detail: '客戶名單 2' }), '連結 → 客戶名單 2');
   assert.equal(describeField({ kind: 'lookup', detail: '商品目錄．商品名稱' }), '自動帶入 商品目錄．商品名稱');
-  assert.equal(describeField({ kind: 'formula', detail: '數量 × 單價' }), '公式：數量 × 單價');
+  assert.equal(describeField({ kind: 'formula', detail: '數量 × 單價' }), '計算：數量 × 單價');
   assert.equal(describeField({ kind: 'sum', detail: '訂單明細．小計' }), '加總 訂單明細．小計');
   assert.equal(describeField({ kind: 'count', detail: '報名紀錄' }), '計數 報名紀錄 筆數');
 });

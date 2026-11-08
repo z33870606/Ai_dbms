@@ -1,6 +1,5 @@
 <script setup>
 import { computed, reactive, ref, watch } from 'vue';
-import FormulaEditor from './FormulaEditor.vue';
 import LinkPicker from './LinkPicker.vue';
 import {
   allocateFieldKey,
@@ -14,7 +13,8 @@ import {
 } from '../store';
 
 const readableTypes = ['text', 'number', 'date', 'singleSelect'];
-const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link', 'formula'];
+// 計算、加總、筆數有各自的分頁（CalcFieldForm、RollupFieldForm），這裡不再列公式。
+const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link'];
 const props = defineProps({
   table: { type: Object, required: true },
   hasRecords: { type: Boolean, default: false },
@@ -24,15 +24,11 @@ const draft = reactive(emptyFieldDraft());
 const baseline = JSON.stringify(draft);
 defineExpose({ hasDraft: () => baseline !== JSON.stringify(draft) });
 const targetFields = ref([]);
-const rollupChoices = ref([]);
-const formulaValid = ref(false);
 const others = computed(() => store.tables.filter(item => item.id !== props.table.id));
 const linkFields = computed(() => props.table.fields.filter(field =>
   field.isActive && field.type === 'link' && field.linkedTableId));
 const needsDefault = computed(() =>
   props.hasRecords && draft.required && draft.type !== 'lookup' && draft.type !== 'formula');
-const rollupSources = computed(() =>
-  rollupChoices.value.find(choice => choice.link.id === draft.rollupLinkFieldId)?.sources || []);
 const selectOptions = computed(() => parseOptions(draft.optionsText || ''));
 
 watch(() => draft.type, (type) => {
@@ -43,12 +39,6 @@ watch(() => draft.type, (type) => {
     draft.lookupSourceFieldId = '';
     draft.lookupTargetFieldId = '';
     targetFields.value = [];
-  }
-  if (type !== 'formula') {
-    draft.formulaMode = 'expression';
-    draft.expression = '';
-    draft.rollupLinkFieldId = '';
-    draft.rollupSourceFieldId = '';
   }
 });
 watch(selectOptions, (options) => {
@@ -73,32 +63,6 @@ watch(() => draft.lookupTargetFieldId, (fieldId) => {
   if (field && !draft.label.trim()) draft.label = field.label;
 });
 
-watch(() => draft.formulaMode, () => {
-  draft.expression = '';
-  draft.rollupLinkFieldId = '';
-  draft.rollupSourceFieldId = '';
-});
-
-let rollupGeneration = 0;
-watch(() => draft.type === 'formula' && draft.formulaMode === 'rollup', async (active) => {
-  const generation = ++rollupGeneration;
-  rollupChoices.value = [];
-  if (!active) return;
-  const choices = [];
-  for (const item of store.tables) {
-    if (item.id === props.table.id) continue;
-    const child = await getTable(item.id);
-    if (generation !== rollupGeneration) return;
-    for (const link of child.fields || []) {
-      if (!link.isActive || link.type !== 'link' || link.linkedTableId !== props.table.id) continue;
-      const sources = (child.fields || []).filter(field =>
-        field.isActive && (field.type === 'number' || (field.type === 'formula' && field.expression)));
-      choices.push({ link, tableName: child.name, sources });
-    }
-  }
-  rollupChoices.value = choices;
-}, { immediate: true });
-
 function submit() {
   const fieldKey = allocateFieldKey(props.table.fields.map(field => field.fieldKey));
   const payload = toFieldPayload(
@@ -112,15 +76,6 @@ function submit() {
   }
   if (payload.type === 'lookup' && (!payload.lookupSourceFieldId || !payload.lookupTargetFieldId)) {
     showToast('請選擇連結與帶出欄位', 'error');
-    return;
-  }
-  if (payload.type === 'formula' && draft.formulaMode === 'expression' && (!payload.expression || !formulaValid.value)) {
-    showToast('公式還有問題，請看公式下方的提示', 'error');
-    return;
-  }
-  if (payload.type === 'formula' && draft.formulaMode === 'rollup' &&
-      (!payload.rollupLinkFieldId || !payload.rollupSourceFieldId)) {
-    showToast('請選擇要加總的子表欄位', 'error');
     return;
   }
   if (needsDefault.value && payload.defaultValue === undefined) {
@@ -165,51 +120,19 @@ function submit() {
       </label>
       <template v-if="draft.type === 'lookup'">
         <label class="form-field wide">
-          <span>從連結 (Source Link) <b>*</b></span>
+          <span>從哪個連結 <b>*</b></span>
           <select v-model="draft.lookupSourceFieldId" class="form-select" required>
             <option value="" disabled>請選擇</option>
             <option v-for="field in linkFields" :key="field.id" :value="field.id">{{ field.label }}</option>
           </select>
         </label>
         <label class="form-field wide">
-          <span>帶出欄位 (Target Field) <b>*</b></span>
+          <span>帶出哪一欄 <b>*</b></span>
           <select v-model="draft.lookupTargetFieldId" class="form-select" required :disabled="!targetFields.length">
             <option value="" disabled>請選擇</option>
             <option v-for="field in targetFields" :key="field.id" :value="field.id">{{ field.label }}</option>
           </select>
         </label>
-      </template>
-      <template v-if="draft.type === 'formula'">
-        <label class="form-field wide">
-          <span>計算方式</span>
-          <select v-model="draft.formulaMode" class="form-select">
-            <option value="expression">用這張表的欄位計算</option>
-            <option value="rollup">統計明細表（加總或筆數）</option>
-          </select>
-        </label>
-        <div v-if="draft.formulaMode === 'expression'" class="form-field wide">
-          <span>公式 <b>*</b></span>
-          <FormulaEditor v-model="draft.expression" :table="table" @validity="formulaValid = $event" />
-        </div>
-        <template v-else>
-          <label class="form-field wide">
-            <span>子表連結 <b>*</b></span>
-            <select v-model="draft.rollupLinkFieldId" class="form-select" required>
-              <option value="" disabled>請選擇</option>
-              <option v-for="choice in rollupChoices" :key="choice.link.id" :value="choice.link.id">
-                {{ choice.tableName }}／{{ choice.link.label }}
-              </option>
-            </select>
-          </label>
-          <label class="form-field wide">
-            <span>要算什麼 <b>*</b></span>
-            <select v-model="draft.rollupSourceFieldId" class="form-select" required :disabled="!draft.rollupLinkFieldId">
-              <option value="" disabled>請選擇</option>
-              <option :value="draft.rollupLinkFieldId">有幾筆明細（筆數）</option>
-              <option v-for="field in rollupSources" :key="field.id" :value="field.id">加總「{{ field.label }}」</option>
-            </select>
-          </label>
-        </template>
       </template>
       <label v-if="draft.type !== 'lookup' && draft.type !== 'formula'" class="required-check wide">
         <input v-model="draft.required" type="checkbox"> 設為必填欄位

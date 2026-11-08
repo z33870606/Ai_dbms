@@ -9,14 +9,14 @@ const shots=process.env.E2E_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 async function api(path,method='GET',data){const r=await page.request.fetch(base+path,{method,data});assert.ok(r.ok(),await r.text());return r.json();}
 const panel=()=>page.locator('.side-panel');
-const open=()=>page.locator('.grid-addcol button').click();
+const open=async()=>{await page.locator('.grid-addcol button').click();await page.getByRole('menuitem',{name:/^其他欄位/}).click();};
 const close=()=>page.getByRole('button',{name:'關閉新增欄位',exact:true}).click();
 try{
  const stamp=Date.now();
  const table=await api('/api/tables','POST',{name:`建模驗收${stamp}`,fields:[{fieldKey:'name',label:'名稱',type:'text'}]});
  const target=await api('/api/tables','POST',{name:`來源驗收${stamp}`,fields:[{fieldKey:'name',label:'名稱',type:'text'},{fieldKey:'city',label:'城市',type:'text'}]});
  await page.goto(`${base}/#table-${table.id}`);await open();await panel().locator('.draft-rows').waitFor();assert.equal(await panel().locator('.draft-problem').count(),0);await page.getByLabel('第 1 個欄位名稱').fill('保留欄位');
- await panel().getByRole('button',{name:'明細表',exact:true}).click();await panel().getByRole('button',{name:'繼續編輯',exact:true}).click();
+ await panel().getByRole('button',{name:'子表格',exact:true}).click();await panel().getByRole('button',{name:'繼續編輯',exact:true}).click();
  assert.equal(await page.getByLabel('第 1 個欄位名稱').inputValue(),'保留欄位');
  await page.keyboard.press('Escape');await panel().getByRole('button',{name:'繼續編輯',exact:true}).click();
  let guarded=false;page.once('dialog',async d=>{guarded=d.type()==='beforeunload';await d.dismiss();});await page.reload({timeout:1500}).catch(()=>{});assert.ok(guarded);
@@ -35,7 +35,7 @@ try{
  await page.getByRole('button',{name:'設計',exact:true}).click();await page.locator('.field-item').filter({hasText:'新欄一'}).getByRole('button',{name:'欄位設定',exact:true}).click();
  await page.getByLabel('欄位名稱',{exact:true}).fill('名稱草稿');
  await page.getByRole('button',{name:'用這欄代表一筆資料',exact:true}).click();
- await page.getByText('此操作不會保存其他未儲存的名稱或公式修改。',{exact:true}).waitFor();
+ await page.getByText('名稱或算式還沒儲存，會被放棄。',{exact:true}).waitFor();
  await page.getByRole('button',{name:'繼續編輯',exact:true}).click();
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'繼續編輯',exact:true}).click();
  const field=fresh.fields.find(f=>f.label==='新欄一');
@@ -59,7 +59,7 @@ try{
  await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  if(shots)await page.screenshot({path:`${shots}/batch4-relation-390.png`});
  await close();await page.getByRole('button',{name:'放棄草稿並關閉'}).click();
- await open();await panel().getByRole('button',{name:'明細表',exact:true}).click();await panel().locator('input').first().fill('明細草稿');
+ await open();await panel().getByRole('button',{name:'子表格',exact:true}).click();await panel().locator('input').first().fill('明細草稿');
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  assert.ok(await panel().locator('.draft-actions').first().evaluate(e=>e.getBoundingClientRect().right<=innerWidth));
  if(shots)await page.screenshot({path:`${shots}/batch4-detail-390.png`});

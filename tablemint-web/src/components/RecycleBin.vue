@@ -39,6 +39,7 @@ async function restore(item, index) {
   try {
     await api(`/api/tables/${props.table.id}/records/${item.id}/restore`, { method: 'POST', body: { expectedVersion: item.version } });
     showToast(`已還原「${recordLabel(props.table, item)}」`);
+    store.linkedRevision++; // 一起還原的子表格資料要重新讀取
     emit('restored');
     await load();
     await nextTick();

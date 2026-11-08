@@ -94,7 +94,7 @@ function cardClass(node) {
 function pathClass(edge) {
   const active = selectedEdge.value?.id === edge.id
     || (!!selectedNode.value && (edge.sourceId === selectedNode.value.id || edge.targetId === selectedNode.value.id));
-  return { active, dim: !!selected.value && !active };
+  return { active, dim: !!selected.value && !active, detail: !!edge.field.isDetail };
 }
 const summary = computed(() => {
   const linked = relations.value.edges.length;
@@ -123,7 +123,7 @@ const summary = computed(() => {
     <details class="context-help">
       <summary>怎麼看這張圖</summary>
       <p>每張卡片是一張資料表。左邊是被選擇的一方（例如客戶），右邊是連過去的一方（例如訂單）：每筆訂單選一筆客戶，一位客戶可以有多筆訂單。
-        卡片裡的「↗」是本表的連結欄位，「Σ」是統計明細的欄位。點選卡片或連結可在右側查看詳情、開啟資料表或新增連結。</p>
+        卡片裡的「↗」是本表的連結欄位，「▤」是底下的子表格（綠色粗線），「Σ」是加總或筆數欄位。點選卡片或連結可在右側查看詳情、開啟資料表或新增連結。</p>
     </details>
 
     <div v-if="!loading && !error && !store.tables.length" class="home-panel rg-empty">
@@ -147,23 +147,28 @@ const summary = computed(() => {
               </defs>
               <g v-for="path in layout.paths" :key="path.edge.id" class="rg-path" :class="pathClass(path.edge)" @click="selectLink(path.edge.id)">
                 <path :d="path.d" class="rg-hit" />
-                <path :d="path.d" class="rg-line" marker-end="url(#rg-arrow)" />
+                <path :d="path.d" class="rg-line" :marker-end="path.edge.field.isDetail ? undefined : 'url(#rg-arrow)'" />
               </g>
             </svg>
             <div v-for="node in placed" :key="node.id" class="rg-card" :class="cardClass(node)" :style="cardStyle(layout.cards[node.id])">
               <button class="rg-card-head" type="button" :title="node.name" :aria-pressed="selectedNode?.id === node.id"
                 :aria-label="`${node.name}，${node.fieldCount} 個欄位`" @click="selectTable(node.id)" @dblclick="emit('open-table', node.id)">
-                <b>{{ node.name }}</b><small>{{ node.fieldCount }} 個欄位</small>
+                <b>{{ node.name }}</b><small v-if="node.parentIds.length" class="rg-child-tag">{{ nameOf(node.parentIds[0]) }}的子表格</small><small v-else>{{ node.fieldCount }} 個欄位</small>
               </button>
               <button v-for="row in layout.cards[node.id].rows" :key="`${row.kind}-${row.field?.id || row.edge.id}`" class="rg-row" type="button"
                 :class="{ active: selectedEdge?.id === row.edge.id }" :aria-pressed="selectedEdge?.id === row.edge.id"
-                :title="row.kind === 'link' ? `${row.edge.field.label} → ${nameOf(row.edge.targetId)}` : `${row.field.label}（統計 ${nameOf(row.edge.sourceId)}）`"
-                :aria-label="row.kind === 'link' ? `連結 ${row.edge.field.label}，連到 ${nameOf(row.edge.targetId)}` : `統計 ${row.field.label}，來自 ${nameOf(row.edge.sourceId)}`"
+                :title="row.kind === 'link' ? `${row.edge.field.label} → ${nameOf(row.edge.targetId)}` : row.kind === 'child' ? `子表格：${nameOf(row.edge.sourceId)}` : `${row.field.label}（統計 ${nameOf(row.edge.sourceId)}）`"
+                :aria-label="row.kind === 'link' ? `連結 ${row.edge.field.label}，連到 ${nameOf(row.edge.targetId)}` : row.kind === 'child' ? `子表格 ${nameOf(row.edge.sourceId)}` : `統計 ${row.field.label}，來自 ${nameOf(row.edge.sourceId)}`"
                 @click="selectLink(row.edge.id)">
                 <template v-if="row.kind === 'link'">
                   <span class="rg-icon" aria-hidden="true">↗</span>
                   <span class="rg-row-label">{{ row.edge.field.label }}</span>
                   <small :class="{ 'text-danger': row.edge.missingTarget }">{{ row.edge.selfLink ? '本表' : nameOf(row.edge.targetId) }}</small>
+                </template>
+                <template v-else-if="row.kind === 'child'">
+                  <span class="rg-icon" aria-hidden="true">▤</span>
+                  <span class="rg-row-label">{{ nameOf(row.edge.sourceId) }}</span>
+                  <small>子表格</small>
                 </template>
                 <template v-else>
                   <span class="rg-icon" aria-hidden="true">Σ</span>
@@ -191,7 +196,7 @@ const summary = computed(() => {
           <div class="rg-actions">
             <button type="button" class="btn btn-mint" @click="emit('open-table', selectedNode.id)">開啟資料表</button>
             <button v-if="canManage" type="button" class="btn btn-outline-secondary" @click="emit('add-link', selectedNode.id)">＋ 新增連結</button>
-            <button v-if="canManage" type="button" class="btn btn-outline-secondary" @click="emit('add-detail', selectedNode.id)">＋ 建立明細表</button>
+            <button v-if="canManage" type="button" class="btn btn-outline-secondary" @click="emit('add-detail', selectedNode.id)">＋ 建立子表格</button>
           </div>
           <h3 class="rg-subhead">連到其他資料表</h3>
           <ul class="rg-list">
@@ -200,7 +205,7 @@ const summary = computed(() => {
             </li>
             <li v-if="!selectedNode.outgoing.length" class="text-secondary">沒有。</li>
           </ul>
-          <h3 class="rg-subhead">被這些資料表連到（明細）</h3>
+          <h3 class="rg-subhead">被這些資料表連到</h3>
           <ul class="rg-list">
             <li v-for="edge in selectedNode.incoming" :key="edge.id">
               <button type="button" class="btn btn-link" @click="selectLink(edge.id)">{{ nameOf(edge.sourceId) }} 的「{{ edge.field.label }}」</button>
