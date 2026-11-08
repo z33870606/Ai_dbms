@@ -23,7 +23,8 @@ public sealed record CreateFieldRequest(
     string? LookupSourceFieldKey = null,
     string? Expression = null,
     Guid? RollupLinkFieldId = null,
-    Guid? RollupSourceFieldId = null);
+    Guid? RollupSourceFieldId = null,
+    bool IsDetail = false);
 
 public sealed record CreateFieldsRequest(
     int ExpectedVersion,

@@ -24,13 +24,17 @@ export function newWidget(type, table) {
   };
 }
 
-// 使用者沒有自己取標題時，依設定產生「工單 · 狀態 · 筆數」這類標題。
+// 使用者沒有自己取標題時，依設定產生短標題，例如「維修工單筆數」「各負責技師的維修費用加總」。
+// 卡片副標已寫出資料表名稱，這裡不再重複；欄位名稱尾端的單位括號（如「(NT$)」）省略。
+const bareLabel = label => String(label || '').replace(/\s*[（(][^（）()]*[)）]\s*$/, '') || String(label || '');
 export function suggestTitle(widget, table) {
   if (!table) return '';
   const field = id => table.fields.find(f => f.id === id);
-  const metric = widget.metric === 'count' ? '筆數' : `${field(widget.valueFieldId)?.label || '數值'}${metricNames[widget.metric]}`;
-  const group = widget.type === 'bar' && field(widget.groupFieldId) ? `各${field(widget.groupFieldId).label}` : '';
-  return `${table.name}${group ? ` · ${group}` : ''} · ${metric}`.slice(0, 100);
+  const metric = widget.metric === 'count'
+    ? `${table.name}筆數`
+    : `${bareLabel(field(widget.valueFieldId)?.label) || '數值'}${metricNames[widget.metric]}`;
+  const group = widget.type === 'bar' && field(widget.groupFieldId) ? `各${bareLabel(field(widget.groupFieldId).label)}的` : '';
+  return `${group}${metric}`.slice(0, 100);
 }
 
 // 編輯中的元件轉成 API 格式；有問題時丟出可直接顯示的中文訊息。後端仍會再完整驗證一次。

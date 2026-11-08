@@ -30,11 +30,7 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetailsSer
                 "Not found",
                 error.Message,
                 error.Code),
-            ConflictException error => CreateProblem(
-                StatusCodes.Status409Conflict,
-                "Conflict",
-                error.Message,
-                error.Code),
+            ConflictException error => CreateConflictProblem(error),
             RecordValidationException error => CreateRecordValidationProblem(error),
             BatchValidationException error => CreateBatchProblem(error),
             SchemaChangeRejectedException error => CreateSchemaChangeProblem(error),
@@ -69,6 +65,20 @@ public sealed class ApiExceptionHandler(IProblemDetailsService problemDetailsSer
             Detail = detail,
         };
         problem.Extensions["code"] = code;
+        return problem;
+    }
+
+    private static ProblemDetails CreateConflictProblem(ConflictException exception)
+    {
+        var problem = CreateProblem(
+            StatusCodes.Status409Conflict,
+            "Conflict",
+            exception.Message,
+            exception.Code);
+        foreach (var (key, value) in exception.Details)
+        {
+            problem.Extensions[key] = value;
+        }
         return problem;
     }
 

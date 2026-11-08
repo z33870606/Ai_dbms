@@ -53,12 +53,13 @@ async function restore(item, index) {
 
 function move(step) { page.value += step; load(); }
 const time = value => new Date(value).toLocaleString();
+// 本機免登入時沒有帳號，與修改紀錄一致顯示「本機使用者」；登入時沒有紀錄（功能上線前刪除）就不顯示。
+const deleter = item => item.deletedBy || (store.authEnabled ? '' : '本機使用者');
 onMounted(load);
 </script>
 
 <template>
   <SidePanel :title="`回收區 · ${table.name}`" @close="emit('close')">
-    <details class="context-help mb-3"><summary>還原說明</summary><p>刪除的資料會留在這裡，目前不會自動清除。還原時依目前的欄位規則重新檢查（連到的資料須存在、必填要有值、上層資料不能在簽核中），母表的加總與計數會自動更新；還原不會觸發自動化規則。</p></details>
     <p v-if="loading && !items.length" role="status">正在讀取回收區…</p>
     <div v-else-if="error" class="alert alert-danger" role="alert">
       無法讀取回收區：{{ error }}
@@ -71,7 +72,7 @@ onMounted(load);
         <li v-for="(item, index) in items" :key="item.id" class="recycle-item">
           <div class="recycle-main">
             <strong>{{ recordLabel(table, item) }}</strong>
-            <span class="small text-secondary">刪除於 {{ time(item.deletedAt) }}<template v-if="item.deletedBy"> · {{ item.deletedBy }}</template></span>
+            <span class="small text-secondary">刪除於 {{ time(item.deletedAt) }}<template v-if="deleter(item)"> · {{ deleter(item) }}</template></span>
           </div>
           <dl class="recycle-values small">
             <template v-for="field in summaryFields" :key="field.id">

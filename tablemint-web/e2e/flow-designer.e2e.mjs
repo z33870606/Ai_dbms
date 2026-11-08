@@ -138,6 +138,9 @@ try {
   // 後端仍擋不合法設定（例如新增到同一張表），畫面顯示白話訊息。
   await button('＋ 新增規則').click();
   await page.getByLabel('規則名稱', { exact: true }).fill('壞規則');
+  // 新規則的動作列預設「請選擇要設定的欄位」，沒選欄位時不能儲存。
+  assert.ok(await button('儲存規則').isDisabled());
+  await page.getByLabel('動作欄位').selectOption({ label: '類型' });
   await page.route(`**/api/tables/${orders.id}/automations`, async route => {
     if (route.request().method() !== 'POST') return route.continue();
     const body = route.request().postDataJSON(); body.definition.actions = []; body.definition.creates = [{ tableId: orders.id, values: [{ fieldId: orders.fields[1].id, source: 'value', value: 'x' }] }];

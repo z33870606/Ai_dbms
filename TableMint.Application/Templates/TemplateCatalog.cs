@@ -57,7 +57,7 @@ public static class TemplateCatalog
             ]),
             new("lines", "訂單明細",
             [
-                Link("order_id", "所屬訂單", "orders"),
+                Link("order_id", "所屬訂單", "orders", detail: true),
                 Link("product_id", "商品", "products"),
                 Lookup("product_name", "商品名稱", "product_id", "product_name"),
                 Lookup("product_category", "商品類別", "product_id", "category"),
@@ -130,7 +130,7 @@ public static class TemplateCatalog
             ]),
             new("items", "維修項目",
             [
-                Link("ticket_id", "所屬工單", "tickets"),
+                Link("ticket_id", "所屬工單", "tickets", detail: true),
                 Of(Text("item", "項目", true)),
                 Of(Select("kind", "類別", true, ("labor", "工資"), ("part", "零件"))),
                 Of(Int("quantity", "數量", true, 1)),
@@ -189,7 +189,7 @@ public static class TemplateCatalog
             new("registrations", "報名紀錄",
             [
                 Of(Text("reg_no", "報名編號", true, 40)),
-                Link("event_id", "活動", "events"),
+                Link("event_id", "活動", "events", detail: true),
                 Lookup("event_title", "活動名稱", "event_id", "title"),
                 Lookup("event_date", "活動日期", "event_id", "event_date"),
                 Link("attendee_id", "參加者", "attendees"),

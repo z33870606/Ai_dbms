@@ -18,14 +18,14 @@ try {
  await button('Excel／CSV 匯入').click();await button('繼續編輯').click();assert.equal(await page.getByLabel('資料表名稱').inputValue(),'建立草稿');
  await page.keyboard.press('Escape');await button('繼續編輯').click();assert.equal(await page.getByLabel('資料表名稱').inputValue(),'建立草稿');
  await button('Excel／CSV 匯入').click();await button('放棄並切換').click();await button('空白資料表').click();
- await page.getByLabel('資料表名稱').fill(`新表${stamp}`);await page.getByLabel('顯示名稱',{exact:true}).fill('標題');
+ await page.getByLabel('資料表名稱').fill(`新表${stamp}`);await page.getByLabel('欄位名稱',{exact:true}).fill('標題');
  await page.route('**/api/tables',r=>r.request().method()==='POST'?r.fulfill({status:403,json:{detail:'Denied'}}):r.continue());
  await button('建立資料表').click();await page.getByText('你目前沒有建立資料表的權限。',{exact:true}).waitFor();assert.equal(await page.getByLabel('資料表名稱').inputValue(),`新表${stamp}`);await page.unroute('**/api/tables');
  await button('建立資料表').click();await page.locator('.grid-table').waitFor();assert.match(page.url(),/#table-/);await page.reload();await page.getByRole('heading',{name:`新表${stamp}`,exact:true}).waitFor();
  console.log('PASS shared entry, empty home, mode/close draft protection, injected permission retry, create and persisted hash');
 
- await open();await page.route('**/api/field-presets',r=>r.fulfill({status:503,json:{detail:'範本讀取失敗'}}));await button('應用範本').click();await page.getByRole('alert').getByText('範本讀取失敗',{exact:false}).waitFor();assert.equal(await page.getByText('還沒有常用欄位。',{exact:true}).count(),0);await page.unroute('**/api/field-presets');await button('重新載入常用欄位').click();await page.getByText('還沒有常用欄位。',{exact:true}).waitFor();await page.getByLabel('顯示名稱',{exact:true}).fill('常用電話');await button('加入常用欄位').click();await page.locator('.preset-list').getByText('常用電話',{exact:true}).waitFor();
- await button('空白資料表').click();await page.getByText('套用常用欄位',{exact:true}).click();await button('匯入').click();assert.equal(await page.getByLabel('顯示名稱',{exact:true}).inputValue(),'常用電話');
+ await open();await page.route('**/api/field-presets',r=>r.fulfill({status:503,json:{detail:'範本讀取失敗'}}));await button('應用範本').click();await page.getByRole('alert').getByText('範本讀取失敗',{exact:false}).waitFor();assert.equal(await page.getByText('還沒有常用欄位。',{exact:true}).count(),0);await page.unroute('**/api/field-presets');await button('重新載入常用欄位').click();await page.getByText('還沒有常用欄位。',{exact:true}).waitFor();await page.getByLabel('欄位名稱',{exact:true}).fill('常用電話');await button('加入常用欄位').click();await page.locator('.preset-list').getByText('常用電話',{exact:true}).waitFor();
+ await button('空白資料表').click();await page.getByText('套用常用欄位',{exact:true}).click();await button('匯入').click();assert.equal(await page.getByLabel('欄位名稱',{exact:true}).inputValue(),'常用電話');
  await button('關閉建立與範本').click();await button('放棄草稿並關閉').click();
  await open();await button('Excel／CSV 匯入').click();await page.locator('input[type=file]').setInputFiles({name:'驗收.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbook});
  await page.getByLabel('資料表名稱').waitFor();await page.getByLabel('資料表名稱').fill(`Excel${stamp}`);

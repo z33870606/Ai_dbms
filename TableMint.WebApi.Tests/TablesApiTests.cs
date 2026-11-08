@@ -1095,6 +1095,53 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Link_fields_expose_and_update_the_detail_flag()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        var parent = await client.PostAsJsonAsync("/api/tables", new
+        {
+            name = "訂單",
+            fields = new object[] { new { fieldKey = "no", label = "單號", type = "text", required = false, expectedVersion = 1 } },
+        });
+        Assert.Equal(HttpStatusCode.Created, parent.StatusCode);
+        var parentId = (await parent.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        var child = await client.PostAsJsonAsync("/api/tables", new
+        {
+            name = "訂單明細",
+            fields = new object[]
+            {
+                new { fieldKey = "order", label = "所屬訂單", type = "link", required = false, expectedVersion = 1, linkedTableId = parentId, isDetail = true },
+                new { fieldKey = "item", label = "品項", type = "text", required = false, expectedVersion = 1 },
+            },
+        });
+        Assert.Equal(HttpStatusCode.Created, child.StatusCode);
+        var table = await child.Content.ReadFromJsonAsync<JsonElement>();
+        var fields = table.GetProperty("fields").EnumerateArray().ToArray();
+        var link = fields.Single(field => field.GetProperty("fieldKey").GetString() == "order");
+        Assert.True(link.GetProperty("isDetail").GetBoolean());
+        Assert.False(fields.Single(field => field.GetProperty("fieldKey").GetString() == "item").GetProperty("isDetail").GetBoolean());
+
+        var tableId = table.GetProperty("id").GetGuid();
+        var switched = await client.PatchAsJsonAsync(
+            $"/api/tables/{tableId}/fields/{link.GetProperty("id").GetGuid()}",
+            new { isDetail = false, expectedVersion = table.GetProperty("version").GetInt32() });
+        Assert.Equal(HttpStatusCode.OK, switched.StatusCode);
+        var after = await switched.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(after.GetProperty("fields").EnumerateArray()
+            .Single(field => field.GetProperty("fieldKey").GetString() == "order").GetProperty("isDetail").GetBoolean());
+
+        var textDetail = await client.PostAsJsonAsync($"/api/tables/{tableId}/fields", new
+        {
+            fieldKey = "note", label = "備註", type = "text", required = false,
+            expectedVersion = after.GetProperty("version").GetInt32(), isDetail = true,
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, textDetail.StatusCode);
+        Assert.Equal("detail_requires_link", await ProblemCodeAsync(textDetail));
+    }
+
+    [Fact]
     public async Task Linked_record_and_table_cannot_be_deleted_while_referenced()
     {
         await using var factory = new ApiFactory();
@@ -1114,7 +1161,17 @@ public sealed class TablesApiTests
             $"/api/tables/{customer.TableId}?expectedVersion={customerTable.GetProperty("version").GetInt32()}");
 
         Assert.Equal(HttpStatusCode.Conflict, deleteRecord.StatusCode);
-        Assert.Equal("record_referenced", await ProblemCodeAsync(deleteRecord));
+        using (var problem = JsonDocument.Parse(await deleteRecord.Content.ReadAsStringAsync()))
+        {
+            var root = problem.RootElement;
+            Assert.Equal("record_referenced", root.GetProperty("code").GetString());
+            Assert.Equal(orderTableId, root.GetProperty("referencingTableId").GetGuid());
+            Assert.Equal("訂單", root.GetProperty("referencingTableName").GetString());
+            Assert.Equal("客戶", root.GetProperty("referencingFieldLabel").GetString());
+            Assert.Equal(1, root.GetProperty("referencingCount").GetInt32());
+            using var orderBody = JsonDocument.Parse(await order.Content.ReadAsStringAsync());
+            Assert.Equal(orderBody.RootElement.GetProperty("id").GetGuid(), root.GetProperty("referencingRecordId").GetGuid());
+        }
         Assert.Equal(HttpStatusCode.Conflict, deleteTable.StatusCode);
         Assert.Equal("table_referenced", await ProblemCodeAsync(deleteTable));
     }

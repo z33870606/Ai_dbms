@@ -185,7 +185,7 @@ try {
   await step('Link 格子搜尋並選取目標資料', async () => {
     await openTable('訂單主檔');
     const headers = await page.locator('.grid-table thead th').allInnerTexts();
-    const col = headers.findIndex(text => text.startsWith('客戶') && !text.includes('姓名') && !text.includes('電話')) - 1;
+    const col = headers.findIndex(text => text.replace(/^[▾▸]\s*/, '').startsWith('客戶') && !text.includes('姓名') && !text.includes('電話')) - 1; // 連結欄表頭前有收放按鈕
     assert.ok(col >= 0, '找不到客戶欄');
     await cell(0, col).click();
     await page.keyboard.press('Enter');

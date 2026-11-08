@@ -68,8 +68,8 @@ defineExpose({ requestClose });
     <form class="dash-editor" @submit.prevent="apply">
       <fieldset class="dash-editor-type">
         <legend>元件類型</legend>
-        <label><input type="radio" name="dash-type" :checked="draft.type === 'kpi'" @change="changeType('kpi')"> 數字卡（一個總數）</label>
-        <label><input type="radio" name="dash-type" :checked="draft.type === 'bar'" @change="changeType('bar')"> 長條圖（依欄位分組比較）</label>
+        <label for="dash-type-kpi"><input id="dash-type-kpi" type="radio" name="dash-type" value="kpi" :checked="draft.type === 'kpi'" @change="changeType('kpi')"> 數字卡（一個總數）</label>
+        <label for="dash-type-bar"><input id="dash-type-bar" type="radio" name="dash-type" value="bar" :checked="draft.type === 'bar'" @change="changeType('bar')"> 長條圖（依欄位分組比較）</label>
       </fieldset>
       <label class="form-field">資料表
         <select v-model="draft.tableId" class="form-select" @change="changeTable">
@@ -107,7 +107,7 @@ defineExpose({ requestClose });
             <select v-if="field(filter.fieldId)?.type === 'singleSelect'" v-model="filter.value" aria-label="篩選值" class="form-select"><option v-for="o in field(filter.fieldId).options" :key="o.value" :value="o.value">{{ o.label }}</option></select>
             <input v-else v-model="filter.value" aria-label="篩選值" class="form-control" :type="field(filter.fieldId)?.type === 'date' ? 'date' : ['number','formula'].includes(field(filter.fieldId)?.type) ? 'number' : 'text'" :placeholder="field(filter.fieldId)?.type === 'link' ? '連結資料的 Id' : '比較值'">
           </template>
-          <button class="btn btn-outline-secondary" type="button" @click="draft.filters.splice(i, 1)">移除</button>
+          <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個條件`" @click="draft.filters.splice(i, 1)">移除</button>
         </div>
         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || draft.filters.length >= 20" @click="draft.filters.push({ fieldId: fields[0].id, operator: 'eq', value: '' })">新增篩選條件</button>
       </fieldset>

@@ -47,7 +47,7 @@ const approvalSteps = computed(() => {
 });
 let original, loadSeq = 0;
 function markSaved() { original = clone(snapshot()); draftGuard.markSaved(); }
-function reset() { id.value='';version.value=0;name.value='';enabled.value=true;trigger.value='create';triggerField.value=fields.value[0]?.id || '';conditions.value=[];actions.value=fields.value.length ? [{fieldId:fields.value[0].id,value:''}] : [];creates.value=[];error.value='';conflict.value=false;markSaved(); }
+function reset() { id.value='';version.value=0;name.value='';enabled.value=true;trigger.value='create';triggerField.value=fields.value[0]?.id || '';conditions.value=[];actions.value=fields.value.length ? [{fieldId:'',value:''}] : [];creates.value=[];error.value='';conflict.value=false;markSaved(); }
 async function load() {
   const current = ++loadSeq, tableId = props.table.id;
   loading.value=true;loadError.value='';
@@ -95,6 +95,8 @@ async function recover() {
   } catch(caught) { error.value=caught.message; }
   finally { busy.value=false; }
 }
+// 只有選了欄位的列才算動作；新規則預設留一列「請選擇要設定的欄位」，不會誤存成把第一個欄位清空。
+const filledActions = computed(() => actions.value.filter(a => a.fieldId));
 function changeActionField(action) { action.value = ''; delete action.source; }
 function setToday(action, on) { if (on) { action.source = 'today'; action.value = ''; } else delete action.source; }
 function addCreate() { creates.value.push({ tableId: '', values: [] }); }
@@ -140,7 +142,7 @@ async function save() {
     await api(`/api/tables/${props.table.id}/automations${id.value ? '/'+id.value : ''}`, { method:id.value ? 'PUT':'POST', body:{
       name:name.value,enabled:enabled.value,expectedVersion:version.value,definition:{trigger:trigger.value,triggerFieldId:trigger.value==='update'?triggerField.value:null,
         conditions:conditions.value.map(c => c.operator==='empty'?{fieldId:c.fieldId,operator:c.operator}:{...c}),
-        actions:actions.value.map(a=>a.source==='today'?{fieldId:a.fieldId,source:'today'}:{fieldId:a.fieldId,value:a.value}),
+        actions:filledActions.value.map(a=>a.source==='today'?{fieldId:a.fieldId,source:'today'}:{fieldId:a.fieldId,value:a.value}),
         creates:creates.value.map(createPayload)},
     } });
     reset();message.value='規則已儲存';await load();
@@ -238,10 +240,10 @@ onBeforeUnmount(()=>{++loadSeq;});
           <RuleValueInput v-if="condition.operator!=='empty'" v-model="condition.value" :field="field(condition.fieldId)" label="規則條件值"/><button type="button" class="btn btn-outline-secondary" @click="conditions.splice(i,1)">移除</button></div>
         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || conditions.length>=10" @click="conditions.push({fieldId:fields[0].id,operator:'eq',value:''})">新增規則條件</button>
         <h4 class="h6 mt-3">動作：更新同筆一般欄位</h4>
-        <div v-for="(action,i) in actions" :key="i" class="d-flex gap-2 mb-2 automation-row"><select v-model="action.fieldId" aria-label="動作欄位" class="form-select" @change="changeActionField(action)"><option v-for="f in fields" :key="f.id" :value="f.id">{{f.label}}</option></select>
-          <RuleValueInput v-if="action.value!==null && action.source!=='today'" v-model="action.value" :field="field(action.fieldId)" label="動作值"/>
-          <label v-if="field(action.fieldId)?.type==='date'"><input type="checkbox" :checked="action.source==='today'" @change="setToday(action, $event.target.checked)">今天</label>
-          <label v-if="action.source!=='today'"><input type="checkbox" :checked="action.value===null" @change="action.value=$event.target.checked?null:''">清空</label>
+        <div v-for="(action,i) in actions" :key="i" class="d-flex gap-2 mb-2 automation-row"><select v-model="action.fieldId" aria-label="動作欄位" class="form-select" @change="changeActionField(action)"><option value="" disabled>請選擇要設定的欄位</option><option v-for="f in fields" :key="f.id" :value="f.id">{{f.label}}</option></select>
+          <RuleValueInput v-if="action.fieldId && action.value!==null && action.source!=='today'" v-model="action.value" :field="field(action.fieldId)" label="動作值"/>
+          <label v-if="field(action.fieldId)?.type==='date'" class="automation-check"><input type="checkbox" :checked="action.source==='today'" @change="setToday(action, $event.target.checked)">今天</label>
+          <label v-if="action.fieldId && action.source!=='today'" class="automation-check"><input type="checkbox" :checked="action.value===null" @change="action.value=$event.target.checked?null:''">清空</label>
           <button type="button" class="btn btn-outline-secondary" @click="actions.splice(i,1)">移除</button></div>
         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || actions.length>=10" @click="actions.push({fieldId:fields[0].id,value:''})">新增動作</button>
         <h4 class="h6 mt-3">動作：在另一張表新增一筆</h4>
@@ -267,7 +269,7 @@ onBeforeUnmount(()=>{++loadSeq;});
         </fieldset>
         <p v-if="linksBackWhileLocked" class="flow-issue" role="note">⚠ 新增的資料連到本筆；本筆待審或已核准期間，它也會跟著鎖定、不能修改。若之後還要修改，請改用文字欄位記錄來源，不要用連結。</p>
         <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="creates.length>=3 || !otherTables.length" @click="addCreate">新增「在另一張表新增一筆」動作</button>
-        <div class="d-flex gap-2 mt-3"><button type="submit" class="btn btn-mint" :disabled="(!actions.length && !creates.length) || conflict">儲存規則</button><button type="button" class="btn btn-link" @click="requestEdit(null)">清空草稿</button></div>
+        <div class="d-flex gap-2 mt-3"><button type="submit" class="btn btn-mint" :disabled="(!filledActions.length && !creates.length) || conflict">儲存規則</button><button type="button" class="btn btn-link" @click="requestEdit(null)">清空草稿</button></div>
       </fieldset>
     </form>
     <h4 class="h6 mt-4">最近 100 筆執行紀錄</h4><p v-if="!logs.length && !loading && !loadError">尚無執行紀錄。</p>

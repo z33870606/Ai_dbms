@@ -22,4 +22,5 @@ public sealed record FieldView(
     Guid? LookupTargetFieldId = null,
     string? Expression = null,
     Guid? RollupLinkFieldId = null,
-    Guid? RollupSourceFieldId = null);
+    Guid? RollupSourceFieldId = null,
+    bool IsDetail = false);

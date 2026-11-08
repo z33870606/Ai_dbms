@@ -145,7 +145,7 @@ public sealed class TemplateCenter(
         IReadOnlyDictionary<string, TableView> created, int version) => field.Kind switch
     {
         TemplateFieldKind.Plain => field.Plain!.AtVersion(version),
-        TemplateFieldKind.Link => AddFieldRequest.Link(field.Key, field.Label, field.Required, version, created[field.TargetTable!].Id),
+        TemplateFieldKind.Link => AddFieldRequest.Link(field.Key, field.Label, field.Required, version, created[field.TargetTable!].Id, isDetail: field.IsDetail),
         TemplateFieldKind.Lookup => LookupRequest(field, owner!, created, version),
         TemplateFieldKind.Formula => AddFieldRequest.Formula(field.Key, field.Label, version, field.Expression),
         TemplateFieldKind.Rollup => AddFieldRequest.Formula(field.Key, field.Label, version,

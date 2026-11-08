@@ -77,10 +77,10 @@ onMounted(load);
     </ul>
     <p v-else-if="!loading && !error" class="preset-empty">還沒有常用欄位。</p>
     <form @submit.prevent="add"><fieldset class="preset-form" :disabled="busy">
-      <label>顯示名稱
+      <label>欄位名稱
         <input v-model="label" class="form-control" required maxlength="200" placeholder="例如：電話">
       </label>
-      <label>型態
+      <label>類型
         <select v-model="type" class="form-select">
           <option v-for="fieldType in fieldTypes" :key="fieldType" :value="fieldType">{{ fieldTypeNames[fieldType] }}</option>
         </select>

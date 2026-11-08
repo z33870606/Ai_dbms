@@ -169,7 +169,7 @@ try {
   await draftCells.nth(3).dblclick();
   await draftCells.nth(3).locator('input').fill('格線新增');
   await draftCells.nth(3).locator('input').press('Enter');
-  await page.getByText('草稿已就緒，按 ✓ 或 Ctrl+Enter 建立。').waitFor();
+  await page.getByText('按 ✓ 或 Ctrl+Enter 建立').waitFor();
   await page.getByRole('button', { name: '建立這一列' }).click();
   await page.locator('.grid-table tbody tr:not(.grid-draft)').filter({ hasText: '格線新增' }).waitFor();
   const gridRow = (await api(`/api/tables/${table.id}/records?page=1&pageSize=50`)).items.find(r => r.data.note === '格線新增');

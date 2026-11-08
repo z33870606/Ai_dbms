@@ -37,8 +37,8 @@ watch(() => props.table.version, () => {
 });
 const payload = computed(() => layoutPayload(items.value));
 const preview = computed(() => ({ ...props.table, formLayout: payload.value }));
-// 預設值改了就重建試填表單，讓預覽顯示新的預設值。
-const previewKey = computed(() => `${props.table.id}:${JSON.stringify(payload.value.map(i => [i.defaultValue, i.defaultToday]))}`);
+// 預設值或群組預設收合改了就重建試填表單，讓預覽呈現開表單時的樣子。
+const previewKey = computed(() => `${props.table.id}:${JSON.stringify(payload.value.map(i => [i.defaultValue, i.defaultToday, !!i.collapsed]))}`);
 const problems = computed(() => layoutProblems(props.table, items.value));
 function problemsAt(index) { return problems.value.filter(p => p.index === index); }
 
@@ -132,7 +132,7 @@ async function save() {
   <section class="layout-designer">
     <details class="context-help">
       <summary>表單設定說明</summary>
-      <p>拖拉或用上下按鈕排序；單欄佔半列、雙欄佔整列，手機自動排成單列。按「設定」可讓欄位或群組只在條件成立時顯示，並設定新增資料時的預設值。</p>
+      <p>拖拉或用上下按鈕排序；每個欄位可選「半列」或「整列」寬，手機一律排成整列。按「設定」可讓欄位或群組只在條件成立時顯示，並設定新增資料時的預設值。</p>
       <p>群組是一個標題到下一個標題之間的欄位，可預設收合。被條件隱藏的欄位不檢查必填，已填的值會保留。預設值也會套用在格線新增列與明細；匯入不套用。條件只能用排在前面的欄位。</p>
     </details>
     <div v-if="message" role="status" class="alert" :class="conflict ? 'alert-warning' : 'alert-info'">{{ message }}</div>
@@ -143,14 +143,14 @@ async function save() {
         <fieldset :disabled="busy">
           <div class="layout-grid">
             <div v-for="(item, index) in items" :key="itemKey(item, index)"
-              class="layout-card" :class="{ wide: item.width === 2 || openSettings === itemKey(item, index), heading: !item.fieldId, invalid: problemsAt(index).length }"
+              class="layout-card" :class="{ wide: item.width === 2, heading: !item.fieldId, invalid: problemsAt(index).length }"
               :draggable="!busy && openSettings !== itemKey(item, index)"
               @dragstart="dragged = index" @dragend="dragged = -1" @dragover.prevent @drop.prevent="drop(index)">
               <strong v-if="item.fieldId">{{ item.field.label }}</strong>
               <input v-else v-model="item.title" class="form-control" aria-label="群組名稱" maxlength="200" placeholder="群組名稱">
               <div class="d-flex flex-wrap gap-1 mt-2">
                 <select v-if="item.fieldId" v-model.number="item.width" class="form-select form-select-sm w-auto" :aria-label="`${item.field.label}寬度`">
-                  <option :value="1">單欄</option><option :value="2">雙欄</option>
+                  <option :value="1">半列</option><option :value="2">整列</option>
                 </select>
                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="index === 0" aria-label="往上移" @click="move(index, index - 1)">↑</button>
                 <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="index === items.length - 1" aria-label="往下移" @click="move(index, index + 1)">↓</button>
@@ -241,6 +241,8 @@ async function save() {
 .setting-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .setting-row .form-select, .setting-row .form-control { width: auto; max-width: 100%; flex: 1 1 140px; }
 .setting-label { font-size: 14px; font-weight: 600; flex: 0 0 88px; }
+/* 半列卡片展開設定時不改變寬度（避免卡片跳位），標籤改放在上一行。 */
+.layout-card:not(.wide) .setting-label { flex-basis: 100%; }
 .layout-preview { background: #f7faf8; padding: 16px; border-radius: 8px; min-width: 0; }
 @media (max-width: 1000px) { .layout-columns { grid-template-columns: 1fr; } }
 @media (max-width: 560px) { .layout-grid { grid-template-columns: 1fr; } .setting-label { flex-basis: 100%; } }

@@ -1,7 +1,7 @@
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { api } from '../api';
-import { actorName, approvalActor, approvalNames, describeChanges, kindNames, sourceNames, timeline } from '../history';
+import { actorName, approvalActor, approvalNames, describeChanges, isSystemEntry, kindNames, sourceNames, timeline } from '../history';
 import { loadLinkLabels } from '../historyLabels';
 
 // 單筆詳情的「修改紀錄」：按需展開才讀取；資料版本變動（儲存、簽核）時若已展開就重新讀取。
@@ -23,6 +23,9 @@ async function load() {
 function toggle(event) { open.value = event.target.open; if (open.value) load(); }
 watch(() => props.record.version, () => { if (open.value) load(); });
 const time = value => new Date(value).toLocaleString();
+const showSystem = ref(false);
+const systemCount = computed(() => items.value.filter(isSystemEntry).length);
+const shown = computed(() => showSystem.value ? items.value : items.value.filter(item => !isSystemEntry(item)));
 </script>
 
 <template>
@@ -35,9 +38,9 @@ const time = value => new Date(value).toLocaleString();
     </div>
     <template v-else-if="loaded">
       <p v-if="loading" role="status" class="small text-secondary mt-2 mb-0">正在更新…</p>
-      <p v-if="!items.length" class="small text-secondary mt-2 mb-0">還沒有紀錄。這個功能上線前的修改不會出現在這裡。</p>
+      <p v-if="!items.length" class="small text-secondary mt-2 mb-0">還沒有紀錄</p>
       <ol v-else class="history-list mt-2 mb-0" aria-label="修改紀錄（新到舊）">
-        <li v-for="(item, index) in items" :key="index" class="history-item">
+        <li v-for="(item, index) in shown" :key="index" class="history-item">
           <template v-if="item.type === 'change'">
             <div class="history-head">
               <strong :class="`history-kind kind-${item.entry.kind}`">{{ kindNames[item.entry.kind] || item.entry.kind }}</strong>
@@ -61,6 +64,7 @@ const time = value => new Date(value).toLocaleString();
           </div>
         </li>
       </ol>
+      <button v-if="systemCount" type="button" class="btn btn-sm btn-link px-0 mt-1" :aria-expanded="String(showSystem)" @click="showSystem = !showSystem">{{ showSystem ? '隱藏' : '顯示' }}自動重算（{{ systemCount }}）</button>
       <p v-if="items.length >= 200" class="small text-secondary mt-2 mb-0">只顯示最近 200 筆資料修改。</p>
     </template>
   </details>

@@ -719,7 +719,8 @@ public sealed class TableManagement
                 request.Label,
                 request.Required,
                 request.LinkedTableId!.Value,
-                position),
+                position,
+                isDetail: request.IsDetail),
             FieldType.Lookup => FieldDefinition.CreateLookup(
                 fieldId,
                 request.FieldKey,
@@ -836,6 +837,13 @@ public sealed class TableManagement
         {
             ValidateTextLengthRules(request.MinLength, request.MaxLength);
             ValidateRequestedTextLengthLimit(request.MinLength, request.MaxLength);
+        }
+
+        if (request.IsDetail && request.Type is not FieldType.Link)
+        {
+            throw new RequestValidationException(
+                "detail_requires_link",
+                "Only link fields can be detail links.");
         }
 
         if (request.Type is FieldType.Link && request.LinkedTableId is null)
@@ -960,7 +968,7 @@ public sealed class TableManagement
             request.Options is not null ||
             request.Required is not null ||
             request.Format is not null;
-        if (request.Label is null && request.IsActive is null && !hasRuleChanges)
+        if (request.Label is null && request.IsActive is null && request.IsDetail is null && !hasRuleChanges)
         {
             throw new RequestValidationException(
                 "field_update_required",
@@ -974,6 +982,13 @@ public sealed class TableManagement
         if (field is null)
         {
             throw new NotFoundException("field_not_found", "Field was not found.");
+        }
+
+        if (request.IsDetail is true && field.Type is not FieldType.Link)
+        {
+            throw new RequestValidationException(
+                "detail_requires_link",
+                "Only link fields can be detail links.");
         }
 
         if (field.Type is FieldType.Lookup && request.Required is true)
@@ -1035,7 +1050,8 @@ public sealed class TableManagement
                 request.Min,
                 request.Max,
                 request.Options,
-                clock.UtcNow))
+                clock.UtcNow,
+                request.IsDetail))
         {
             throw new NotFoundException(
                 "field_not_found",
@@ -1165,7 +1181,8 @@ public sealed class TableManagement
                 request.Required ?? field.Required,
                 field.LinkedTableId!.Value,
                 field.Position,
-                request.IsActive ?? field.IsActive),
+                request.IsActive ?? field.IsActive,
+                request.IsDetail ?? field.IsDetail),
             FieldType.Lookup => FieldDefinition.CreateLookup(
                 field.Id,
                 field.FieldKey,
@@ -1319,7 +1336,8 @@ public sealed class TableManagement
                     field.LookupTargetFieldId,
                     field.Expression,
                     field.RollupLinkFieldId,
-                    field.RollupSourceFieldId))
+                    field.RollupSourceFieldId,
+                    field.IsDetail))
                 .ToArray(),
             table.DisplayFieldId,
             table.FormLayout);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { listWorkspaceTables, subtableColumns, subtableHeading, subtablesOf } from './subtables.js';
+import { listWorkspaceTables, subtableColumns, subtableHeading, subtableTitle, subtablesOf } from './subtables.js';
 
 const orders = { id: 'orders', name: '訂單', fields: [] };
 const lineLink = {
@@ -49,8 +49,17 @@ describe('subtablesOf', () => {
     const child = { ...lines, fields: [...lines.fields, second] };
     const found = subtablesOf(orders, [child]);
     assert.deepEqual(found.map(item => item.linkField.fieldKey), ['order', 'source_order']);
-    assert.equal(subtableHeading(found[0], found), '子表格 / 明細列（訂單明細（訂單））');
-    assert.equal(subtableHeading(found[0], [found[0]]), '子表格 / 明細列（訂單明細）');
+    assert.equal(subtableHeading(found[0], found), '訂單明細（訂單）');
+    assert.equal(subtableHeading(found[0], [found[0]]), '訂單明細');
+  });
+
+  it('lists details first and titles plain links as things that link here', () => {
+    const detail = { id: 'items', name: '聯絡人', fields: [{ id: 'l1', fieldKey: 'supplier', type: 'link', isActive: true, linkedTableId: 'suppliers', isDetail: true }] };
+    const reference = { id: 'products', name: '商品目錄', fields: [{ id: 'l2', fieldKey: 'supplier', type: 'link', isActive: true, linkedTableId: 'suppliers' }] };
+    const found = subtablesOf({ id: 'suppliers' }, [reference, detail]);
+    assert.deepEqual(found.map(item => item.table.name), ['聯絡人', '商品目錄']);
+    assert.equal(subtableTitle(found[0], found), '聯絡人');
+    assert.equal(subtableTitle(found[1], found), '連到這筆的商品目錄');
   });
 
   it('hides the parent link and lookups that read it', () => {

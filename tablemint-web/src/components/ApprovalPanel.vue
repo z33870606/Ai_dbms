@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { api } from '../api';
 import { canEditRecords, canManageSchema } from '../store';
+import { approvalActor } from '../history';
 const props = defineProps({ table: Object, record: Object, dirty: Boolean });
 const emit = defineEmits(['changed']);
 const comment = ref(''), busy = ref(false), error = ref(''), refreshRequired = ref(false), message = ref('');
@@ -53,6 +54,6 @@ defineExpose({ hasDraft: () => !!comment.value.trim(), isBusy: () => busy.value 
         <button type="button" class="btn btn-outline-danger" :disabled="busy || dirty || refreshRequired || !comment.trim()" @click="transition('reject')">退回</button>
       </template>
     </template>
-    <ol v-if="record.approval?.history?.length" class="small mt-2 mb-0"><li v-for="(entry,i) in record.approval.history" :key="i">{{ names[entry.state] }} · {{ entry.actor }} · {{ new Date(entry.at).toLocaleString() }} · {{ entry.comment || '無意見' }}</li></ol>
+    <ol v-if="record.approval?.history?.length" class="small mt-2 mb-0"><li v-for="(entry,i) in record.approval.history" :key="i">{{ names[entry.state] }} · {{ approvalActor(entry) }} · {{ new Date(entry.at).toLocaleString() }} · {{ entry.comment || '無意見' }}</li></ol>
   </section>
 </template>

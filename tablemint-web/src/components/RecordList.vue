@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
-import { toggleVisibleField, visibleFieldKeys } from '../columns';
+import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, toggleVisibleField, visibleFieldKeys } from '../columns';
 import { canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, recordLabel, showToast } from '../store';
 import DataGrid from './DataGrid.vue';
 import ViewPanel from './ViewPanel.vue';
@@ -42,6 +42,21 @@ const shownFields = computed(() => {
   const keys = new Set(visibleFieldKeys(props.table.fields, storedKeys.value));
   return fields.value.filter(field => keys.has(field.fieldKey));
 });
+// 連結欄可收起它的自動帶入欄（只存此瀏覽器，與欄寬相同）；預設全部展開。
+const collapsedLinks = ref([]);
+const linkToggles = computed(() => collapsibleLinkIds(shownFields.value));
+const gridFields = computed(() => hideCollapsedLookups(shownFields.value, collapsedLinks.value));
+function collapsedKey() { return `tablemint.collapsed-links.${props.table.id}`; }
+function readCollapsed() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(collapsedKey()) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch { return []; }
+}
+function toggleLink(linkId) {
+  collapsedLinks.value = toggleCollapsedLink(collapsedLinks.value, linkId);
+  try { localStorage.setItem(collapsedKey(), JSON.stringify(collapsedLinks.value)); } catch { /* 無法保存時只影響這次畫面 */ }
+}
 let loadSeq = 0;
 
 function storageKey() {
@@ -144,15 +159,18 @@ async function onRecordSaved(saved) {
 }
 
 async function remove(record) {
-  if (!await confirmAction('刪除這筆資料？', '這筆資料會移到「回收區」，之後可以還原。')) return;
+  if (!await confirmAction(`刪除「${recordLabel(props.table, record)}」？`, '可從回收區還原。')) return;
   try {
     await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
     reportRevision.value++;
-    showToast('資料已移到回收區');
+    showToast('已移到回收區');
     emit('changed');
     await load();
   } catch (caught) {
-    showToast(caught.message, 'error');
+    const body = caught.body;
+    const target = body?.code === 'record_referenced' && body.referencingTableId && body.referencingRecordId
+      ? { tableId: body.referencingTableId, recordId: body.referencingRecordId } : null;
+    showToast(caught.message, 'error', target ? { label: '查看', run: () => emit('open-link', target) } : null);
   }
 }
 
@@ -175,13 +193,15 @@ watch(() => props.table.id, () => {
   search.value = '';
   labels.value = {};
   storedKeys.value = readStored();
+  collapsedLinks.value = readCollapsed();
   load();
 });
 onMounted(() => {
   storedKeys.value = readStored();
+  collapsedLinks.value = readCollapsed();
   load();
 });
-defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
+defineExpose({ openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
 </script>
 
 <template>
@@ -199,7 +219,6 @@ defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDr
         </label>
       </template>
       <template #actions>
-        <button v-if="!analysis && canEditRecords()" class="btn btn-outline-secondary" type="button" @click="recycleOpen = true">回收區</button>
         <button v-if="!analysis && canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
       </template>
       <template #personal-columns>
@@ -230,7 +249,9 @@ defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDr
       <details class="grid-help"><summary>操作說明</summary><p>雙擊或 Enter 編輯；Tab 儲存並移到下一格，Esc 取消。Ctrl+V 貼上多格資料。</p></details>
       <DataGrid
         :table="table"
-        :fields="shownFields"
+        :fields="gridFields"
+        :link-toggles="linkToggles"
+        :collapsed-links="collapsedLinks"
         :formats="viewDefinition?.formats || []"
         :records="items"
         :labels="labels"
@@ -243,7 +264,8 @@ defineExpose({ load: () => { reportRevision.value++; return load(); }, hasViewDr
         @reload="load"
         @open-link="$emit('open-link', $event)"
         @add-field="$emit('add-field')"
-        @field-menu="$emit('field-menu', $event)" />
+        @field-menu="$emit('field-menu', $event)"
+        @toggle-link="toggleLink" />
       <div class="d-flex justify-content-between align-items-center px-3 py-2">
         <small class="text-secondary">共 {{ total }} 筆</small>
         <div class="btn-group btn-group-sm">

@@ -64,4 +64,5 @@ test('detailTablePayload starts with a required link back to the parent', () => 
   assert.equal(payload.name, '訂單明細');
   assert.deepEqual(payload.fields.map(f => [f.type, f.required]), [['link', true], ['text', false]]);
   assert.equal(payload.fields[0].linkedTableId, 'p');
+  assert.equal(payload.fields[0].isDetail, true);
 });

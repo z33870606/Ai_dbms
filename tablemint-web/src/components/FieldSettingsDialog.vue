@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue';
 import { displayFieldTypes } from '../fieldBatch';
-import { displayFieldOf, fieldTypeNames } from '../store';
+import { displayFieldOf, fieldTypeNames, store } from '../store';
 import FormulaEditor from './FormulaEditor.vue';
 
 const props = defineProps({
@@ -9,7 +9,7 @@ const props = defineProps({
   field: { type: Object, required: true },
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['rename', 'set-display', 'move', 'remove', 'change-formula', 'close']);
+const emit = defineEmits(['rename', 'set-display', 'move', 'remove', 'change-formula', 'set-detail', 'close']);
 const label = ref(props.field.label);
 const expression = ref(props.field.expression || '');
 const formulaValid = ref(false);
@@ -28,6 +28,9 @@ const ordered = computed(() => [...props.table.fields].sort((a, b) => a.position
 const index = computed(() => ordered.value.findIndex(item => item.id === props.field.id));
 const isDisplay = computed(() => displayFieldOf(props.table)?.id === props.field.id);
 const canBeDisplay = computed(() => props.field.isActive && displayFieldTypes.includes(props.field.type));
+// 連結的關係：明細（在對方詳情裡直接編輯）或關聯（對方只列出、不能在那裡改）。
+const targetName = computed(() => store.tables.find(item => item.id === props.field.linkedTableId)?.name || '對方');
+const relation = ref(props.field.isDetail ? 'detail' : 'reference');
 const typeName = computed(() => (fieldTypeNames[props.field.type] || props.field.type).replace(/\s*\(.*\)$/, ''));
 </script>
 
@@ -42,6 +45,13 @@ const typeName = computed(() => (fieldTypeNames[props.field.type] || props.field
     <form class="d-flex gap-2" @submit.prevent="label.trim() && request('rename', label.trim())">
       <input v-model="label" class="form-control" required maxlength="200" aria-label="欄位名稱">
       <button class="btn btn-mint" type="submit" :disabled="busy || !label.trim() || label.trim() === field.label">改名稱</button>
+    </form>
+
+    <form v-if="field.type === 'link' && field.isActive" class="mt-3" @submit.prevent="request('set-detail', relation === 'detail')">
+      <span class="small fw-semibold">關係</span>
+      <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="detail"> 明細：每筆「{{ targetName }}」底下有多筆「{{ table.name }}」</label>
+      <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="reference"> 關聯：每筆「{{ table.name }}」選一筆「{{ targetName }}」</label>
+      <button class="btn btn-mint btn-sm mt-2" type="submit" :disabled="busy || (relation === 'detail') === !!field.isDetail">儲存關係</button>
     </form>
 
     <form v-if="field.type === 'formula' && field.expression" class="mt-3" @submit.prevent="formulaValid && expression !== field.expression && request('change-formula', expression)">

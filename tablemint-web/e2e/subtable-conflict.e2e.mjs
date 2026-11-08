@@ -5,7 +5,7 @@ const browser=await chromium.launch({channel:process.env.E2E_BROWSER || 'msedge'
 async function api(path,method='GET',data){const r=await page.request.fetch(base+path,{method,data});assert.ok(r.ok(),await r.text());return r.json();}
 try{
  const parent=await api('/api/tables','POST',{name:`衝突母表${Date.now()}`,fields:[{fieldKey:'name',label:'名稱',type:'text'}]});
- const child=await api('/api/tables','POST',{name:`衝突明細${Date.now()}`,fields:[{fieldKey:'parent',label:'母表',type:'link',linkedTableId:parent.id},{fieldKey:'name',label:'項目',type:'text'},{fieldKey:'n',label:'數量',type:'number',numberMode:'integer'}]});
+ const child=await api('/api/tables','POST',{name:`衝突明細${Date.now()}`,fields:[{fieldKey:'parent',label:'母表',type:'link',isDetail:true,linkedTableId:parent.id},{fieldKey:'name',label:'項目',type:'text'},{fieldKey:'n',label:'數量',type:'number',numberMode:'integer'}]});
  const p=await api(`/api/tables/${parent.id}/records`,'POST',{data:{name:'母資料'}});
  let c=await api(`/api/tables/${child.id}/records`,'POST',{data:{parent:p.id,name:'原項目',n:1}});
  await page.goto(base);await page.getByRole('link',{name:parent.name,exact:true}).click();await page.locator('.grid-open').first().click();

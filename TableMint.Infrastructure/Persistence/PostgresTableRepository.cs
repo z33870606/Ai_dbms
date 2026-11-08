@@ -166,6 +166,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             storedField.Expression = field.Expression;
             storedField.RollupLinkFieldId = field.RollupLinkFieldId;
             storedField.RollupSourceFieldId = field.RollupSourceFieldId;
+            storedField.IsDetail = field.IsDetail;
         }
 
         var liveFieldIds = table.Fields.Select(field => field.Id).ToHashSet();
@@ -236,6 +237,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             Expression = field.Expression,
             RollupLinkFieldId = field.RollupLinkFieldId,
             RollupSourceFieldId = field.RollupSourceFieldId,
+            IsDetail = field.IsDetail,
         };
 
     private static FieldDefinition ToDomain(FieldRow field) =>
@@ -284,7 +286,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                 field.LinkedTableId ?? throw new InvalidOperationException(
                     $"Link field {field.Id} has no linked table."),
                 field.Position,
-                field.IsActive),
+                field.IsActive,
+                field.IsDetail),
             FieldType.Lookup => FieldDefinition.CreateLookup(
                 field.Id,
                 field.FieldKey,

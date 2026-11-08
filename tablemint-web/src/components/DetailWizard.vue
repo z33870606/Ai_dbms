@@ -8,7 +8,7 @@ import FieldDraftRows from './FieldDraftRows.vue';
 const props = defineProps({ table: { type: Object, required: true } });
 const emit = defineEmits(['created', 'close']);
 const name = ref(`${props.table.name}明細`);
-const rows = ref([draftRow('項目'), { ...draftRow('數量'), type: 'number' }]);
+const rows = ref([draftRow('')]);
 const editor = ref(null);
 const saving = ref(false);
 const error = ref('');
@@ -38,7 +38,7 @@ async function submit() {
 <template>
   <form @submit.prevent="submit"><fieldset :disabled="saving">
     <p v-if="error" role="alert" class="alert alert-danger">{{ error }}</p>
-    <details class="context-help"><summary>明細表說明</summary><p>在每筆「{{ table.name }}」下管理多列明細，建立後從單筆詳情編輯。</p></details>
+    <p class="small text-secondary">每筆「{{ table.name }}」底下可以有多筆，例如訂單明細、聯絡人。</p>
     <label class="form-field">
       <span>明細表名稱 <b>*</b></span>
       <input v-model="name" class="form-control" required maxlength="200">

@@ -24,7 +24,8 @@ public sealed class AddFieldRequest
         Guid? lookupTargetFieldId = null,
         string? expression = null,
         Guid? rollupLinkFieldId = null,
-        Guid? rollupSourceFieldId = null)
+        Guid? rollupSourceFieldId = null,
+        bool isDetail = false)
     {
         FieldKey = fieldKey;
         Label = label;
@@ -45,6 +46,7 @@ public sealed class AddFieldRequest
         Expression = expression;
         RollupLinkFieldId = rollupLinkFieldId;
         RollupSourceFieldId = rollupSourceFieldId;
+        IsDetail = isDetail;
     }
 
     public string FieldKey { get; }
@@ -85,6 +87,32 @@ public sealed class AddFieldRequest
 
     public Guid? RollupSourceFieldId { get; }
 
+    /// <summary>Link 欄位是否為「明細」（屬於被連到的那一筆）。非 Link 欄位送 true 會被拒絕。</summary>
+    public bool IsDetail { get; }
+
+    public AddFieldRequest WithDetail(bool isDetail) =>
+        new(
+            FieldKey,
+            Label,
+            Type,
+            Required,
+            ExpectedVersion,
+            MinLength,
+            MaxLength,
+            TextFormat,
+            NumberMode,
+            NumberMin,
+            NumberMax,
+            SelectOptions,
+            DefaultValue,
+            LinkedTableId,
+            LookupSourceFieldId,
+            LookupTargetFieldId,
+            Expression,
+            RollupLinkFieldId,
+            RollupSourceFieldId,
+            isDetail);
+
     public AddFieldRequest AtVersion(int expectedVersion) =>
         new(
             FieldKey,
@@ -105,7 +133,8 @@ public sealed class AddFieldRequest
             LookupTargetFieldId,
             Expression,
             RollupLinkFieldId,
-            RollupSourceFieldId);
+            RollupSourceFieldId,
+            IsDetail);
 
     public AddFieldRequest WithLookupSource(Guid lookupSourceFieldId) =>
         new(
@@ -127,7 +156,8 @@ public sealed class AddFieldRequest
             LookupTargetFieldId,
             Expression,
             RollupLinkFieldId,
-            RollupSourceFieldId);
+            RollupSourceFieldId,
+            IsDetail);
 
     public static AddFieldRequest Text(
         string fieldKey,
@@ -226,7 +256,8 @@ public sealed class AddFieldRequest
         bool required,
         int expectedVersion,
         Guid? linkedTableId,
-        JsonElement? defaultValue = null) =>
+        JsonElement? defaultValue = null,
+        bool isDetail = false) =>
         new(
             fieldKey,
             label,
@@ -241,7 +272,8 @@ public sealed class AddFieldRequest
             numberMax: null,
             selectOptions: [],
             defaultValue,
-            linkedTableId);
+            linkedTableId,
+            isDetail: isDetail);
 
     public static AddFieldRequest Lookup(
         string fieldKey,

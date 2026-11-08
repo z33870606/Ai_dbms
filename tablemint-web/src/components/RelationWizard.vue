@@ -145,8 +145,7 @@ async function create() {
 
     <section v-else-if="step === 2">
       <p class="small text-secondary">
-        選擇時要看到「{{ target.name }}」的哪一個欄位，才認得出是哪一筆。
-        這是「{{ target.name }}」本身的設定，其他連到它的地方也會一起改用這個名稱。
+        選擇「{{ target.name }}」時顯示哪一欄？
       </p>
       <div class="choice-list">
         <label v-for="field in displayChoices" :key="field.id" class="choice">
@@ -159,7 +158,7 @@ async function create() {
 
     <section v-else-if="step === 3">
       <p class="small text-secondary">
-        選擇要自動帶入的唯讀欄位，也可以略過。
+        要自動帶入哪些欄位？（可略過）
       </p>
       <div class="choice-list">
         <label v-for="field in lookupChoices" :key="field.id" class="choice">
@@ -177,7 +176,6 @@ async function create() {
         會在「{{ table.name }}」新增：
         <b>{{ linkLabel }}</b>（選擇一筆「{{ target.name }}」）<template v-for="field in lookups" :key="field.id">、<b>{{ linkLabel }}的{{ field.label }}</b>（自動帶入）</template>。
       </p>
-      <p class="alert alert-info small py-2">帶入的內容是<b>即時顯示</b>，來源資料變更時也會更新。</p>
       <div class="table-responsive">
         <table class="table table-sm">
           <thead>
@@ -195,7 +193,6 @@ async function create() {
           </tbody>
         </table>
       </div>
-      <p class="small text-secondary mb-0">預覽最多 3 筆資料。</p>
     </section>
 
     <div class="d-flex justify-content-between gap-2 mt-3">

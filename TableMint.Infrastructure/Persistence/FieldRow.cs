@@ -46,4 +46,7 @@ internal sealed class FieldRow
     public Guid? RollupLinkFieldId { get; set; }
 
     public Guid? RollupSourceFieldId { get; set; }
+
+    /// <summary>Link 欄位是否為明細（見 FieldDefinition.IsDetail）。</summary>
+    public bool IsDetail { get; set; }
 }

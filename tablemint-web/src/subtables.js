@@ -26,6 +26,9 @@ export function subtablesOf(parent, tables) {
     }
   }
   found.sort((left, right) => {
+    // 明細（isDetail）排前面，「連到這筆的其他資料」排後面。
+    const byKind = Number(!!right.linkField.isDetail) - Number(!!left.linkField.isDetail);
+    if (byKind !== 0) return byKind;
     const byName = (left.table.name || '').localeCompare(right.table.name || '', 'zh-Hant');
     if (byName !== 0) return byName;
     return (left.linkField.fieldKey || '').localeCompare(right.linkField.fieldKey || '');
@@ -43,9 +46,15 @@ export function subtableColumns(table, linkField) {
   });
 }
 
+/** 明細區標題：明細直接用表名；一般連結的反向清單寫「連到這筆的〔表名〕」。 */
+export function subtableTitle(entry, entries) {
+  const heading = subtableHeading(entry, entries);
+  return entry.linkField.isDetail ? heading : `連到這筆的${heading}`;
+}
+
 export function subtableHeading(entry, entries) {
   const name = entry.table.name || '子表';
   const duplicates = (entries || []).filter(item => item.table.id === entry.table.id).length > 1;
   const title = duplicates ? `${name}（${entry.linkField.label || entry.linkField.fieldKey}）` : name;
-  return `子表格 / 明細列（${title}）`;
+  return title;
 }

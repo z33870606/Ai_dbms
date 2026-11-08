@@ -621,7 +621,16 @@ public sealed class RecordManagement(
                 {
                     throw new ConflictException(
                         "record_referenced",
-                        $"The record is referenced by {references.TotalCount} record(s) in {referencingTable.Name}.");
+                        $"The record is referenced by {references.TotalCount} record(s) in {referencingTable.Name}.",
+                        new Dictionary<string, object?>
+                        {
+                            ["referencingTableId"] = referencingTable.Id,
+                            ["referencingTableName"] = referencingTable.Name,
+                            ["referencingFieldLabel"] = field.Label,
+                            ["referencingCount"] = references.TotalCount,
+                            // 前端「查看」按鈕直接開這一筆。
+                            ["referencingRecordId"] = references.Items.FirstOrDefault()?.Id,
+                        });
                 }
             }
         }

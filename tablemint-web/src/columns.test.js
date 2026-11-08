@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { toggleVisibleField, visibleFieldKeys } from './columns.js';
+import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, toggleVisibleField, visibleFieldKeys } from './columns.js';
 
 const fields = [
   { fieldKey: 'order_no', isActive: true },
@@ -49,5 +49,30 @@ describe('visibleFieldKeys', () => {
     const last = toggleVisibleField(fields, once.keys, 'customer_id');
     assert.equal(last.rejected, true);
     assert.deepEqual(last.keys, ['customer_id']);
+  });
+});
+
+describe('collapsing a link hides its lookup columns', () => {
+  const fields = [
+    { id: 'no', fieldKey: 'no', type: 'text' },
+    { id: 'cust', fieldKey: 'cust', type: 'link' },
+    { id: 'name', fieldKey: 'name', type: 'lookup', lookupSourceFieldId: 'cust' },
+    { id: 'phone', fieldKey: 'phone', type: 'lookup', lookupSourceFieldId: 'cust' },
+    { id: 'prod', fieldKey: 'prod', type: 'link' },
+    { id: 'total', fieldKey: 'total', type: 'formula' },
+  ];
+  it('offers the toggle only on links that have shown lookups', () => {
+    assert.deepEqual(collapsibleLinkIds(fields), ['cust']);
+    assert.deepEqual(collapsibleLinkIds(fields.filter(f => f.type !== 'lookup')), []);
+    // 帶入欄的連結欄沒有顯示時，不提供收放。
+    assert.deepEqual(collapsibleLinkIds(fields.filter(f => f.id !== 'cust')), []);
+  });
+  it('hides only lookups of collapsed links and keeps order', () => {
+    assert.deepEqual(hideCollapsedLookups(fields, []).map(f => f.id), fields.map(f => f.id));
+    assert.deepEqual(hideCollapsedLookups(fields, ['cust']).map(f => f.id), ['no', 'cust', 'prod', 'total']);
+  });
+  it('toggles a link in and out of the collapsed list', () => {
+    assert.deepEqual(toggleCollapsedLink([], 'cust'), ['cust']);
+    assert.deepEqual(toggleCollapsedLink(['cust'], 'cust'), []);
   });
 });

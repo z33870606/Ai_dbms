@@ -33,10 +33,10 @@ const codeMessages = {
   spreadsheet_too_tall: '資料太多，最多 500 列。',
   spreadsheet_file_required: '請選擇一個 .xlsx 檔。',
   import_fields_required: '至少要留下一個欄位。',
-  import_link_not_supported: '匯入時不能建立連結其他 Table (Link)。',
+  import_link_not_supported: '匯入時不能建立「連結其他資料表」欄位。',
   import_lookup_not_supported: '匯入時不能建立會自動帶入的欄位。',
   lookup_source_in_use: '還有欄位是選了這一格之後才出現的。請改為連那些一起刪。',
-  lookup_requires_link: '要先有連結其他 Table (Link)，才能新增自動載入欄位 (Lookup)。',
+  lookup_requires_link: '要先有「連結其他資料表」欄位，才能新增「自動帶入」欄位。',
   invalid_lookup_source: '請指定：選了這張表上的哪一格之後，資料才出現。',
   invalid_lookup_field: '只能帶入文字、數字、日期或單選。',
   lookup_not_writable: '自動帶入的內容不能設成必填，也不能先填一個預設值。',
@@ -107,9 +107,18 @@ function errorMessage(status, payload) {
   if (payload?.code === 'schema_change_would_invalidate_records') {
     return `${codeMessages[payload.code]}（${payload.affectedRecordCount} 筆）`;
   }
+  if (payload?.code === 'record_referenced' && payload.referencingTableName) {
+    return referencedMessage(payload);
+  }
   if (payload?.code && codeMessages[payload.code]) return codeMessages[payload.code];
   if (status === 403) return '你的帳號沒有執行這項操作的權限';
   return fieldErrors || payload?.detail || `操作失敗（${status}）`;
+}
+
+/** 刪除被擋：一句話講是哪張表有幾筆連到它（「查看」按鈕由畫面提供）。 */
+export function referencedMessage({ referencingTableName, referencingCount }) {
+  const count = Number(referencingCount) > 0 ? `有 ${referencingCount} 筆` : '有資料';
+  return `「${referencingTableName}」${count}連到它，無法刪除。`;
 }
 
 export function buildQuery(params) {

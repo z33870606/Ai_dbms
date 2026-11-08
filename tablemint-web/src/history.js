@@ -6,10 +6,16 @@ export const sourceNames = {
   import: '匯入',
   template: '套用範本',
   automation: '自動化規則',
-  formula: '公式重算',
+  formula: '自動重算',
   schema: '欄位設定變更',
   restore: '從回收區還原',
 };
+
+// 系統自動產生的修改（公式重算、欄位設定變更）預設收起，只突顯人做的修改。
+export const SYSTEM_SOURCES = ['formula', 'schema'];
+export function isSystemEntry(item) {
+  return item.type === 'change' && item.entry.kind === 'updated' && SYSTEM_SOURCES.includes(item.entry.source);
+}
 
 export const kindNames = { created: '新增', updated: '修改', deleted: '刪除', restored: '還原' };
 
@@ -23,6 +29,11 @@ export function actorName(entry) {
 /** 簽核事件的操作者；本機免登入時後端記為 local-demo-admin，與資料修改一致顯示為本機使用者。 */
 export function approvalActor(event) {
   return !event.actor || event.actor === 'local-demo-admin' ? '本機使用者' : event.actor;
+}
+
+/** 連到的資料查不到時的顯示：通常是已移到回收區。 */
+export function missingLinkLabel(id) {
+  return `（已刪除的資料 #${String(id).slice(0, 8)}）`;
 }
 
 /** 單一值轉成白話文字。連結值用 labels（`${fieldKey}:${id}`）查名稱，查不到顯示 Id 前 8 碼。 */
@@ -79,10 +90,10 @@ export function linkIds(table, items) {
 export function restoreFailure(caught, table, tableName = () => '') {
   const code = caught?.body?.code;
   if (caught?.status === 403) return '你的帳號沒有還原資料的權限。';
-  if (code === 'record_not_deleted') return '這筆資料已經被還原了，回收區已重新整理。';
-  if (code === 'record_version_conflict') return '回收區的資料剛有變動，已重新整理，請再試一次。';
-  if (code === 'record_not_found') return '找不到這筆資料，回收區已重新整理。';
-  if (code === 'approval_parent_locked') return '這筆資料連到的上層資料正在送審或已核准，暫時不能加回；等簽核退回後再還原。';
+  if (code === 'record_not_deleted') return '這筆已經被還原了。';
+  if (code === 'record_version_conflict') return '資料剛有變動，請再試一次。';
+  if (code === 'record_not_found') return '找不到這筆資料。';
+  if (code === 'approval_parent_locked') return '上層資料送審或已核准中，暫時無法還原。';
   if (code === 'approval_link_depth') return '連結層數太多，無法確認簽核鎖定，請聯絡管理者。';
   const errors = caught?.body?.errors;
   if (caught?.status === 422 && Array.isArray(errors) && errors.length) {
@@ -90,13 +101,13 @@ export function restoreFailure(caught, table, tableName = () => '') {
       const field = table?.fields?.find(item => item.fieldKey === error.fieldKey);
       const label = field?.label || error.label || '欄位';
       if (error.code === 'link_target_not_found') {
-        return `「${label}」連到的資料已被刪除，請先到「${tableName(field?.linkedTableId) || '連到的資料表'}」的回收區還原它`;
+        return `連到的「${label}」已刪除，請先到「${tableName(field?.linkedTableId) || '連到的資料表'}」回收區還原`;
       }
-      if (error.code === 'required') return `「${label}」現在是必填，但這筆沒有填`;
+      if (error.code === 'required') return `「${label}」現在是必填，這筆沒有填`;
       if (error.code === 'invalid_option' || error.code === 'inactive_option') return `「${label}」的選項已停用`;
       return `「${label}」：${error.message}`;
     });
-    return `無法還原：${[...new Set(reasons)].join('；')}。資料仍留在回收區。`;
+    return `無法還原：${[...new Set(reasons)].join('；')}`;
   }
-  return caught?.message || '還原失敗，資料仍留在回收區。';
+  return caught?.message || '還原失敗';
 }

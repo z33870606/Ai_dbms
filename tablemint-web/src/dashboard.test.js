@@ -22,8 +22,12 @@ test('new widgets pick sensible defaults', () => {
 
 test('titles are suggested from the settings when left blank', () => {
   const widget = { ...newWidget('bar', table), metric: 'sum', valueFieldId: 'f-fee' };
-  assert.equal(suggestTitle(widget, table), '維修工單 · 各狀態 · 維修費用加總');
-  assert.equal(widgetPayload(widget, table).title, '維修工單 · 各狀態 · 維修費用加總');
+  assert.equal(suggestTitle(widget, table), '各狀態的維修費用加總');
+  assert.equal(widgetPayload(widget, table).title, '各狀態的維修費用加總');
+  assert.equal(suggestTitle(newWidget('kpi', table), table), '維修工單筆數');
+  assert.equal(suggestTitle({ ...newWidget('bar', table) }, table), '各狀態的維修工單筆數');
+  const priced = { ...table, fields: table.fields.map(f => f.id === 'f-fee' ? { ...f, label: '維修費用 (NT$)' } : f) };
+  assert.equal(suggestTitle({ ...widget, type: 'kpi', groupFieldId: null }, priced), '維修費用加總');
   assert.equal(widgetPayload({ ...widget, title: '  費用  ' }, table).title, '費用');
 });
 

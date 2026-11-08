@@ -112,7 +112,7 @@ FieldKey 是欄位在 jsonb 裡的鍵，建立後不可改；畫面名稱（labe
 
 Link 欄位在 `fields.LinkedTableId` 綁定目標表（建立後不能改），每筆資料存目標資料的 Id。寫入時 `LinkTargetValidator` 確認目標存在、未刪除、屬於同一工作區。
 
-不用資料庫外鍵的原因：外鍵只能建在固定的欄位上，而這個值在 jsonb 裡、欄位又是使用者動態建立的。資料庫本身沒有 JSONB 外鍵；目前 RecordManagement.EnsureNotReferencedAsync 會阻擋被 Link 引用的資料刪除（record_referenced）。這是應用層保護，不是資料庫 FK。
+不用資料庫外鍵的原因：外鍵只能建在固定的欄位上，而這個值在 jsonb 裡、欄位又是使用者動態建立的。資料庫本身沒有 JSONB 外鍵；目前 RecordManagement.EnsureNotReferencedAsync 會阻擋被 Link 引用的資料刪除（record_referenced，Problem Details 另帶 referencingTableId／referencingTableName／referencingFieldLabel／referencingCount，由 `ConflictException` 的 Details 放入，前端 `api.js` 據此組白話訊息）。這是應用層保護，不是資料庫 FK。
 
 ### 4.2 顯示名稱
 
@@ -125,6 +125,8 @@ Lookup 指定「本表哪個 Link」與「目標表哪個欄位」。`LookupRead
 ### 4.4 明細表與統計
 
 明細表只是另一張一般資料表，有一個 Link 指向母表。工作台在母表單筆畫面下方嵌入明細區（`SubtablePanel`），讀寫仍走明細表自己的 Record API（以 Link 欄位篩選母表 Id）。
+
+Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「明細」（這筆屬於被連到的那一筆，例如訂單明細屬於訂單），false 表示「關聯」（只是參考，例如訂單選客戶）。它不影響驗證或計算，只決定介面呈現（明細在母表內可編輯，關聯的反向清單只讀）。建立欄位、建立資料表與批次建欄都可帶 `isDetail`，非 Link 欄位帶 true 回 400 `detail_requires_link`；既有欄位用 `PATCH /api/tables/{tableId}/fields/{fieldId}` `{ isDetail, expectedVersion }` 切換（Version +1、SchemaVersion 不變，版本不符 409）。範本中訂單明細→所屬訂單、維修項目→所屬工單、報名紀錄→活動 標為明細。migration `20261109090000_AddFieldIsDetail` 對既有資料補標記：被任何統計明細欄位當作 `RollupLinkFieldId` 的 Link 設為明細，其餘維持關聯。
 
 母表的「統計明細表」是一種 Formula：`RollupLinkFieldId` 指向明細表上的 Link，`RollupSourceFieldId` 指要加總的數字或公式欄；**來源就是 Link 本身時代表 COUNT（筆數）**。這樣不需要新增資料欄位就能區分 SUM 與 COUNT。
 
@@ -228,7 +230,7 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 
 | 區域 | 主要檔案 | 職責 |
 |---|---|---|
-| 殼層 | `App.vue`、`store.js`、`api.js` | 登入、工作區、對話框、帶 token 的 HTTP |
+| 殼層 | `App.vue`、`store.js`、`api.js`、`fieldTypes.js` | 登入、工作區、對話框與提示（錯誤提示較久且可關閉）、帶 token 的 HTTP、欄位類型白話名稱 |
 | 格線 | `RecordList`、`DataGrid`、`GridEditor`、`PastePreview`；純邏輯 `grid.js` | 選取、鍵盤、格子編輯、同筆依序儲存、衝突處理、貼上預覽、欄寬 |
 | 結構 | `AddFieldDialog`、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldForm`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js` | 批次建欄、關聯精靈、明細精靈、欄位設定 |
 | 公式 | `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、呼叫伺服器預覽 |
@@ -307,7 +309,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
   - **記錄**：migration 20261108090000_AddRecordChanges 新增 `record_changes`（TenantId、TableId、RecordId、Kind created／updated／deleted／restored、Source、ActorId、ActorName、At、Version、Changes jsonb `[{field,before,after}]`），另加 records 已刪除資料的部分索引。寫入點只有 `PostgresRecordRepository.AddAsync／UpdateAsync`：與資料同一交易寫一列，UpdateAsync 先讀出舊 Data／DeletedAt，以 `RecordDiff.Compute` 逐欄比較（null 與缺少同義；公式欄變動也記），沒有實際變動且不是刪除／還原時不記。因為所有寫入都經 repository，格線、批次、匯入、範本、規則、母表重算、欄位設定變更與還原都會留下紀錄；簽核狀態不在這裡記（ApprovalInfo 已有歷史，前端合併顯示）。直接 SQL 的欄位刪除清鍵（PostgresTableRepository）不另記，Application 層先逐筆移除的那次會記為「欄位設定變更」。
   - **來源與操作者**：`Application/History/RecordHistory.cs` 的 `ChangeAmbient` 以 AsyncLocal 保存。Program.cs 在 UseAuthentication 之後以中介程式設定操作者（sub、name 或 email；免登入為空）。來源由各服務以 `using var source = ChangeAmbient.Use(...)` 標示，內層優先：FormulaApplier.RefreshParentsAsync＝formula、AutomationEngine.CommitAsync 與簽核觸發規則＝automation、TransferExecution 匯入／關聯＝import、TemplateCenter.BuildAsync＝template、TableManagement 改公式重算與刪欄位＝schema、RecordManagement.BatchAsync＝batch（`UseIfUnset`，被匯入呼叫時保持 import）、RestoreAsync＝restore，其餘為 manual。
   - **回收區與還原**：`RecordHistoryManagement` 檢查表屬於本工作區後呼叫 `PostgresRecordHistoryStore`（ListAsync、ListDeletedAsync；刪除者以「刪除後版本」對到這一次的 deleted 紀錄）。`RecordManagement.RestoreAsync` 在交易與工作區鎖內：`IRecordRepository.GetDeletedAsync` 取已刪除資料（未刪除回 409 `record_not_deleted`，版本不符 409 `record_version_conflict`）→ 只留目前存在的非計算欄位 → DynamicValidator（以自身為 existing，停用選項等舊值保留；新的必填仍檢查）＋ LinkTargetValidator（existing＝null，連結舊值也重查目標是否存在）→ FormulaApplier → `Record.Restore` → UpdateAsync（ApprovalGuard 檢查祖先簽核鎖）→ RefreshParentsAsync。不執行自動化規則。任何錯誤整筆拒絕，資料留在回收區。
-  - **前端**：RecordDetailEntry 底部 `RecordHistory`（`<details>` 展開才讀取；record.version 變動時若已展開就重讀；`timeline` 合併 approval.history；連結值以 `historyLabels.loadLinkLabels` 查名稱）。RecordList 工具列「回收區」（canEditRecords）開 `RecycleBin` 側邊面板：後端分頁、還原後 emit restored 讓 RecordList 重新載入並更新報表；422／403 就近顯示 `restoreFailure` 白話原因，409／404 重新整理清單並以提示說明。刪除確認文字改為「移到回收區，之後可以還原」。
+  - **前端**：RecordDetailEntry 底部 `RecordHistory`（`<details>` 展開才讀取；record.version 變動時若已展開就重讀；`timeline` 合併 approval.history；連結值以 `historyLabels.loadLinkLabels` 查名稱）。資料表「⋯」選單的「回收區」（TableWorkspace，canEditRecords）呼叫 RecordList.openRecycle 開 `RecycleBin` 側邊面板：後端分頁、還原後 emit restored 讓 RecordList 重新載入並更新報表；422／403 就近顯示 `restoreFailure` 白話原因，409／404 重新整理清單並以提示說明。刪除確認框標題寫出資料名稱、內文「可從回收區還原。」；被其他資料連到時回 `record_referenced`（附 referencingTableId／Name／FieldLabel／Count／RecordId），前端提示附「查看」。修改紀錄的系統自動重算（source formula／schema 的 updated）預設收起；連到已刪除資料時顯示「（已刪除的資料 #…）」。
 
 ## 16. 程式追讀路徑
 

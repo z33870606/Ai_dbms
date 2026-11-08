@@ -25,7 +25,7 @@ try {
   assert.ok(await page.locator('.side-panel').evaluate(e => e.contains(document.activeElement)));
   await input('名稱').fill('保留草稿'); await close();
   await page.getByRole('button', { name:'繼續編輯',exact:true }).click(); assert.equal(await input('名稱').inputValue(),'保留草稿');
-  await page.keyboard.press('Escape'); await page.getByRole('button',{name:'放棄草稿並關閉'}).click();
+  await page.keyboard.press('Escape'); await page.getByRole('button',{name:'不儲存，關閉'}).click();
   assert.ok(await page.locator('.grid-open').first().evaluate(e=>e===document.activeElement));
   console.log('PASS keyboard, dirty close/Escape/cancel, return focus');
 
@@ -48,9 +48,9 @@ try {
   await page.screenshot({path:`${shots}/batch2-390.png`});await page.setViewportSize({width:1440,height:1000});await close();
   console.log('PASS expanded and mobile panel');
 
-  const child = await api('/api/tables','POST',{name:`明細驗收${stamp}`,fields:[{fieldKey:'parent',label:'主筆',type:'link',linkedTableId:table.id},{fieldKey:'item',label:'品項',type:'text'}]},201);
+  const child = await api('/api/tables','POST',{name:`明細驗收${stamp}`,fields:[{fieldKey:'parent',label:'主筆',type:'link',isDetail:true,linkedTableId:table.id},{fieldKey:'item',label:'品項',type:'text'}]},201);
   await page.reload();await page.getByRole('button',{name:'＋ 用表單新增',exact:true}).click();await input('名稱').fill('新主筆');
-  await detail().getByRole('button',{name:'＋ 新增明細',exact:true}).click();
+  await detail().getByRole('button',{name:'＋ 新增',exact:true}).click();
   await detail().locator('.subtable-editor input').fill('失敗後保留');
   await close();await page.getByRole('button',{name:'繼續編輯',exact:true}).click();
   await page.route(`**/api/tables/${child.id}/records`,route=>route.request().method()==='POST'?route.fulfill({status:503,json:{detail:'驗收模擬暫時失敗'}}):route.continue());
@@ -66,10 +66,10 @@ try {
   await page.goto(`${base}/#table-${child.id}`); await page.locator('.grid-open').first().click();await input('品項').fill('母層草稿');
   await detail().locator('.link-badge').click();await input('名稱').waitFor();
   assert.equal(await page.locator('.side-panel').count(),1);
-  await input('名稱').fill('來源草稿');await page.getByRole('button',{name:/返回上一筆/}).click();
-  await page.getByRole('button',{name:'放棄草稿並返回'}).click();assert.equal(await input('品項').inputValue(),'母層草稿');
+  await input('名稱').fill('來源草稿');await page.getByRole('button',{name:'← 返回'}).click();
+  await page.getByRole('button',{name:'不儲存，返回'}).click();assert.equal(await input('品項').inputValue(),'母層草稿');
   await detail().locator('.link-badge').click();await input('名稱').fill('來源已改');await save();await detail().getByText('資料已儲存',{exact:true}).waitFor();
-  await page.getByRole('button',{name:/返回上一筆/}).click();assert.equal(await input('品項').inputValue(),'母層草稿');
+  await page.getByRole('button',{name:'← 返回'}).click();assert.equal(await input('品項').inputValue(),'母層草稿');
   await save();await detail().getByText('資料已儲存',{exact:true}).waitFor();await close();
   console.log('PASS nested source navigation, source save, retained parent draft and return');
 
@@ -90,11 +90,11 @@ try {
   assert.equal((await api(`/api/tables/${child.id}/records?page=1&pageSize=50`)).totalCount,1);
   await input('名稱').fill('離開保護');
   await page.evaluate(id=>{location.hash=`table-${id}`;},child.id);
-  await page.getByText('離開資料詳情？',{exact:true}).waitFor();await page.locator('.modal .btn-link').click();
+  await page.getByText('還沒儲存，確定離開？',{exact:true}).waitFor();await page.locator('.modal .btn-link').click();
   assert.equal(await input('名稱').inputValue(),'離開保護');assert.ok(page.url().endsWith(table.id));
   let unload=false;page.once('dialog',async dialog=>{unload=dialog.type()==='beforeunload';await dialog.dismiss();});
   await page.reload({timeout:1500}).catch(()=>{});assert.ok(unload);assert.equal(await input('名稱').inputValue(),'離開保護');
-  await close();await page.getByRole('button',{name:'放棄草稿並關閉'}).click();
+  await close();await page.getByRole('button',{name:'不儲存，關閉'}).click();
   console.log('PASS nested delete confirmation keyboard, hash navigation cancellation, browser reload draft guard');
 
   for(let index=0;index<55;index++) await api(`/api/tables/${table.id}/records`,'POST',{data:{name:`位置${index}`,qty:index}},201);
