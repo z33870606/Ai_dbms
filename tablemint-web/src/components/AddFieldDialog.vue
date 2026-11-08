@@ -20,17 +20,17 @@ async function changeMode(next) {
 }
 function discardMode() { if (!props.busy && !editor.value?.isBusy?.()) { mode.value = pending.value; pending.value = ''; } }
 defineExpose({ hasDraft: () => !!editor.value?.hasDraft?.(), isBusy: () => !!editor.value?.isBusy?.() });
+// 子表格從上層表單「＋ 加子表格」或關聯圖建立；從關聯圖進來時只顯示子表格精靈。
 const modes = [
   ['batch', '一般欄位'],
   ['relation', '連結其他資料表'],
-  ['detail', '子表格'],
   ['single', '其他'],
 ];
 </script>
 
 <template>
   <div>
-    <nav class="tabs mb-3 schema-modes" aria-label="新增類型">
+    <nav v-if="mode !== 'detail'" class="tabs mb-3 schema-modes" aria-label="新增類型">
       <button
         v-for="[key, label] in modes"
         :key="key"
@@ -45,7 +45,6 @@ const modes = [
       <button type="button" class="btn btn-outline-secondary me-2" @click="pending = ''">繼續編輯</button>
       <button type="button" class="btn btn-danger" @click="discardMode">放棄草稿並切換</button>
     </section>
-    <p class="small text-secondary">計算欄在表格表頭的「＋」建立；加總、筆數在上層表單的子表格下方加。</p>
     <BatchFieldForm ref="editor" :busy="busy" v-if="mode === 'batch'" :table="table" :has-records="hasRecords" @save="$emit('save', $event)" @close="$emit('close')" />
     <RelationWizard ref="editor" :busy="busy" v-else-if="mode === 'relation'" :table="table" :has-records="hasRecords" @save="$emit('save', $event)" @close="$emit('close')" />
     <DetailWizard ref="editor" v-else-if="mode === 'detail'" :table="table" @created="$emit('detail-created', $event)" @close="$emit('close')" />

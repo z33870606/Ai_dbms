@@ -9,7 +9,7 @@ const props = defineProps({
   field: { type: Object, required: true },
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['rename', 'set-display', 'move', 'remove', 'change-formula', 'set-detail', 'close']);
+const emit = defineEmits(['rename', 'set-display', 'move', 'remove', 'change-formula', 'close']);
 const label = ref(props.field.label);
 const expression = ref(props.field.expression || '');
 const formulaValid = ref(false);
@@ -28,9 +28,6 @@ const ordered = computed(() => [...props.table.fields].sort((a, b) => a.position
 const index = computed(() => ordered.value.findIndex(item => item.id === props.field.id));
 const isDisplay = computed(() => displayFieldOf(props.table)?.id === props.field.id);
 const canBeDisplay = computed(() => props.field.isActive && displayFieldTypes.includes(props.field.type));
-// 連結的關係：子表格（在對方表單裡直接編輯）或關聯（對方只列出、不能在那裡改）。
-const targetName = computed(() => store.tables.find(item => item.id === props.field.linkedTableId)?.name || '對方');
-const relation = ref(props.field.isDetail ? 'detail' : 'reference');
 const typeName = computed(() => fieldTypeLabel(props.field).replace(/\s*\(.*\)$/, ''));
 // 加總／筆數欄：說清楚統計哪張表的哪一欄。
 const rollupText = computed(() => {
@@ -50,25 +47,17 @@ const rollupText = computed(() => {
       <button type="button" class="btn btn-outline-secondary me-2" @click="pending = null">繼續編輯</button>
       <button type="button" class="btn btn-danger" @click="confirmAction">放棄其他草稿並繼續</button>
     </section>
-    <p class="small text-secondary">類型：{{ typeName }}（建立後不能更換類型）</p>
-    <p v-if="rollupText" class="field-rollup-summary">{{ rollupText }}<small class="text-secondary d-block">要改統計內容，請刪除後重建。</small></p>
+    <p class="small text-secondary">類型：{{ typeName }}</p>
+    <p v-if="rollupText" class="field-rollup-summary">{{ rollupText }}</p>
     <form class="d-flex gap-2" @submit.prevent="label.trim() && request('rename', label.trim())">
       <input v-model="label" class="form-control" required maxlength="200" aria-label="欄位名稱">
       <button class="btn btn-mint" type="submit" :disabled="busy || !label.trim() || label.trim() === field.label">改名稱</button>
     </form>
 
-    <form v-if="field.type === 'link' && field.isActive" class="mt-3" @submit.prevent="request('set-detail', relation === 'detail')">
-      <span class="small fw-semibold">關係</span>
-      <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="detail"> 子表格：在「{{ targetName }}」表單裡直接新增、修改「{{ table.name }}」</label>
-      <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="reference"> 關聯：每筆「{{ table.name }}」選一筆「{{ targetName }}」</label>
-      <button class="btn btn-mint btn-sm mt-2" type="submit" :disabled="busy || (relation === 'detail') === !!field.isDetail">儲存關係</button>
-    </form>
-
     <form v-if="field.type === 'formula' && field.expression" class="mt-3" @submit.prevent="formulaValid && expression !== field.expression && request('change-formula', expression)">
       <span class="small fw-semibold">算式</span>
       <FormulaEditor v-model="expression" :table="table" :field-id="field.id" :name="label" @validity="formulaValid = $event" />
-      <div class="d-flex justify-content-between align-items-center gap-2 mt-2">
-        <small class="text-secondary">儲存後全部重算；有一筆算不出就不儲存。</small>
+      <div class="d-flex justify-content-end align-items-center gap-2 mt-2">
         <button class="btn btn-mint btn-sm" type="submit" :disabled="busy || !formulaValid || expression === field.expression">儲存並重算</button>
       </div>
     </form>
@@ -84,6 +73,5 @@ const rollupText = computed(() => {
         @click="request('set-display')">{{ isDisplay ? '目前用來代表一筆資料' : '用這欄代表一筆資料' }}</button>
       <button class="btn btn-outline-danger btn-sm ms-auto" type="button" :disabled="busy" @click="request('remove')">刪除欄位</button>
     </div>
-    <details v-if="canBeDisplay" class="context-help mt-2"><summary>顯示名稱說明</summary><p>其他資料表連到「{{ table.name }}」時，會用此欄顯示名稱。</p></details>
   </fieldset></div>
 </template>

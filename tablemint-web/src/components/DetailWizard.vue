@@ -38,7 +38,6 @@ async function submit() {
 <template>
   <form @submit.prevent="submit"><fieldset :disabled="saving">
     <p v-if="error" role="alert" class="alert alert-danger">{{ error }}</p>
-    <p class="small text-secondary">每筆「{{ table.name }}」底下的多列資料，在它的表單裡直接填。</p>
     <label class="form-field">
       <span>子表格名稱 <b>*</b></span>
       <input v-model="name" class="form-control" required maxlength="200" placeholder="例如：訂單明細、聯絡人">

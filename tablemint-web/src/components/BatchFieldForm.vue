@@ -25,7 +25,7 @@ function submit() {
 
 <template>
   <form @submit.prevent="submit">
-    <details class="context-help"><summary>建立說明</summary><p>所有欄位一起建立；任何一欄失敗都不保存。既有資料的新欄位先留空。</p></details>
+    
     <FieldDraftRows
       ref="editor"
       :show-problems="tried"

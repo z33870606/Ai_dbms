@@ -493,7 +493,7 @@ function cellClass(row, col) {
                   :aria-label="`${isCollapsed(field) ? '展開' : '收起'}「${field.label}」的帶入欄位`"
                   :title="isCollapsed(field) ? '展開帶入欄位' : '收起帶入欄位'"
                   @click.stop="emit('toggle-link', field.id)">{{ isCollapsed(field) ? '▸' : '▾' }}</button>
-                <button v-if="canPick(field)" class="grid-th-label grid-th-pick" type="button" @mousedown.prevent @click.stop="onHeaderClick(field)">{{ field.label }}</button>
+                <button v-if="canPick(field)" class="grid-th-label grid-th-pick" type="button" draggable="true" @dragstart="$event.dataTransfer.setData('text/plain', `[${field.label}]`)" @click.stop="onHeaderClick(field)">{{ field.label }}</button>
                 <span v-else class="grid-th-label" :title="field.label">{{ field.label }}</span>
                 <span v-if="!isComputed(field) && field.required" class="grid-th-required" title="必填">*</span>
                 <button v-if="canAddField && !calc" class="grid-th-menu" type="button" :title="field.type === 'formula' && field.expression ? '修改算式' : '欄位設定'" @click.stop="headerMenu(field)">⋯</button>
@@ -513,8 +513,8 @@ function cellClass(row, col) {
         <tbody>
           <tr v-for="(record, row) in records" :key="record.id">
             <th class="grid-rowhead" scope="row">
-              <button class="grid-open" type="button" title="查看詳情／整筆編輯" :aria-label="`查看「${recordLabel(table, record)}」詳情`" @click="emit('open', record)">⤢</button>
-              <button v-if="canEdit && !['pending','approved'].includes(record.approval?.state)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record)}」`" @click="emit('delete', record)">×</button>
+              <button class="grid-open" type="button" title="查看詳情／整筆編輯" :aria-label="`查看「${recordLabel(table, record, labels)}」詳情`" @click="emit('open', record)">⤢</button>
+              <button v-if="canEdit && !['pending','approved'].includes(record.approval?.state)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record, labels)}」`" @click="emit('delete', record)">×</button>
             </th>
             <td
               v-for="(field, col) in fields"

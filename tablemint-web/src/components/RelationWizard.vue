@@ -11,7 +11,6 @@ const props = defineProps({
 });
 const emit = defineEmits(['save', 'close']);
 
-const step = ref(1);
 const targetId = ref('');
 const target = ref(null);
 const linkLabel = ref('');
@@ -45,6 +44,7 @@ async function loadTarget(id = targetId.value) {
     store.tableCache[id] = table;
     target.value = table; displayId.value = displayFieldOf(table)?.id || '';
     if (!linkLabel.value.trim() || others.value.some(item => item.name === linkLabel.value)) linkLabel.value = table.name;
+    goPreview();
   } catch (caught) { if (seq === loadSeq) error.value = caught.message; }
   finally { if (seq === loadSeq) loading.value = false; }
 }
@@ -65,7 +65,7 @@ function cellText(field, record) {
 
 async function goPreview() {
   const seq = ++previewSeq;
-  step.value = 4; previewBusy.value = true; previewError.value = ''; samples.value = [];
+  previewBusy.value = true; previewError.value = ''; samples.value = [];
   try {
     const page = await api(`/api/tables/${target.value.id}/records?${buildQuery({ page: 1, pageSize: 3 })}`);
     if (seq === previewSeq) samples.value = page.items;
@@ -73,17 +73,10 @@ async function goPreview() {
   finally { if (seq === previewSeq) previewBusy.value = false; }
 }
 
-function next() {
-  if (step.value === 1 && (!target.value || !linkLabel.value.trim() || labelTaken.value)) return;
-  if (step.value === 3) {
-    goPreview();
-    return;
-  }
-  step.value += 1;
-}
+const canCreate = computed(() => !!target.value && !!linkLabel.value.trim() && !labelTaken.value);
 
 async function create() {
-  if (saving.value || props.busy || previewBusy.value || previewError.value) return;
+  if (saving.value || props.busy || !canCreate.value) return;
   saving.value = true; error.value = '';
   try {
     let current = target.value;
@@ -116,89 +109,70 @@ async function create() {
     <p v-if="loading" role="status">正在讀取資料表…</p>
     <div v-if="error" class="alert alert-danger" role="alert">{{ error }} <button v-if="!target" type="button" class="btn btn-link" @click="loadTarget()">重試讀取資料表</button><button v-else type="button" class="btn btn-link" @click="reloadSource">重新讀取來源設定</button></div>
     <p v-if="displaySaved" class="alert alert-info" role="status">來源表的顯示名稱已更新；新增連結仍須完成保存。</p>
-    <ol class="wizard-steps">
-      <li :aria-current="step === 1 ? 'step' : undefined" :class="{ active: step === 1, done: step > 1 }">選擇資料表</li>
-      <li :class="{ active: step === 2, done: step > 2 }">選擇顯示名稱</li>
-      <li :class="{ active: step === 3, done: step > 3 }">選擇要帶入的資料</li>
-      <li :class="{ active: step === 4 }">預覽並建立</li>
-    </ol>
+    <label class="form-field">
+      <span>要連到哪一張資料表 <b>*</b></span>
+      <select v-model="targetId" class="form-select">
+        <option value="">請選擇</option>
+        <option v-for="item in others" :key="item.id" :value="item.id">{{ item.name }}</option>
+      </select>
+    </label>
+    <p v-if="!others.length" class="text-secondary small mt-2">沒有其他資料表可以連結。</p>
 
-    <section v-if="step === 1">
-      <label class="form-field">
-        <span>要連到哪一張資料表 <b>*</b></span>
-        <select v-model="targetId" class="form-select">
-          <option value="">請選擇</option>
-          <option v-for="item in others" :key="item.id" :value="item.id">{{ item.name }}</option>
+    <template v-if="target">
+      <label class="form-field mt-3">
+        <span>欄位名稱 <b>*</b></span>
+        <input v-model="linkLabel" class="form-control" maxlength="200">
+      </label>
+      <small v-if="labelTaken" class="text-danger">已有同名欄位</small>
+
+      <label v-if="displayChoices.length" class="form-field mt-3">
+        <span>選擇時顯示</span>
+        <select v-model="displayId" class="form-select">
+          <option v-for="field in displayChoices" :key="field.id" :value="field.id">{{ field.label }}</option>
         </select>
       </label>
-      <p v-if="!others.length" class="text-secondary small mt-2">目前沒有其他資料表可以連結，請先建立另一張表。</p>
-      <label class="form-field mt-3">
-        <span>這個欄位在「{{ table.name }}」裡叫什麼 <b>*</b></span>
-        <input v-model="linkLabel" class="form-control" maxlength="200" placeholder="例如：客戶">
-      </label>
-      <small v-if="labelTaken" class="text-danger">「{{ table.name }}」已有同名欄位，請換一個名稱。</small>
+
+      <fieldset v-if="lookupChoices.length" class="mt-3">
+        <legend class="form-legend">自動帶入</legend>
+        <div class="choice-list choice-inline">
+          <label v-for="field in lookupChoices" :key="field.id" class="choice">
+            <input v-model="lookupIds" type="checkbox" :value="field.id">
+            <span>{{ field.label }}</span>
+          </label>
+        </div>
+      </fieldset>
+
       <label v-if="!hasRecords" class="required-check mt-3">
         <input v-model="required" type="checkbox">
-        <span>每筆資料都必須選一個</span>
+        <span>必填</span>
       </label>
-    </section>
 
-    <section v-else-if="step === 2">
-      <p class="small text-secondary">
-        選擇「{{ target.name }}」時顯示哪一欄？
-      </p>
-      <div class="choice-list">
-        <label v-for="field in displayChoices" :key="field.id" class="choice">
-          <input v-model="displayId" type="radio" :value="field.id">
-          <span>{{ field.label }}</span>
-        </label>
+      <div class="mt-3">
+        <p v-if="previewBusy" role="status" class="small text-secondary">讀取預覽…</p>
+        <div v-if="previewError" role="alert" class="alert alert-danger">{{ previewError }} <button type="button" class="btn btn-link" @click="goPreview">重試預覽</button></div>
+        <div v-if="samples.length" class="table-responsive">
+          <table class="table table-sm relation-preview">
+            <caption class="small text-secondary">預覽</caption>
+            <thead>
+              <tr>
+                <th>{{ linkLabel || target.name }}</th>
+                <th v-for="field in lookups" :key="field.id">{{ linkLabel }}的{{ field.label }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="record in samples" :key="record.id">
+                <td>{{ displayField ? cellText(displayField, record) || '（空白）' : `#${record.id.slice(0, 8)}` }}</td>
+                <td v-for="field in lookups" :key="field.id">{{ cellText(field, record) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-      <p v-if="!displayChoices.length" class="text-secondary small">這張表沒有可當名稱的欄位，選單會顯示資料編號。</p>
-    </section>
-
-    <section v-else-if="step === 3">
-      <p class="small text-secondary">
-        要自動帶入哪些欄位？（可略過）
-      </p>
-      <div class="choice-list">
-        <label v-for="field in lookupChoices" :key="field.id" class="choice">
-          <input v-model="lookupIds" type="checkbox" :value="field.id">
-          <span>{{ field.label }}</span>
-        </label>
-      </div>
-      <p v-if="!lookupChoices.length" class="text-secondary small">沒有其他可以帶入的欄位。</p>
-    </section>
-
-    <section v-else>
-      <p v-if="previewBusy" role="status">正在讀取預覽…</p>
-      <div v-if="previewError" role="alert" class="alert alert-danger">{{ previewError }} <button type="button" class="btn btn-link" @click="goPreview">重試預覽</button></div>
-      <p class="small">
-        會在「{{ table.name }}」新增：
-        <b>{{ linkLabel }}</b>（選擇一筆「{{ target.name }}」）<template v-for="field in lookups" :key="field.id">、<b>{{ linkLabel }}的{{ field.label }}</b>（自動帶入）</template>。
-      </p>
-      <div class="table-responsive">
-        <table class="table table-sm">
-          <thead>
-            <tr>
-              <th>{{ linkLabel }}</th>
-              <th v-for="field in lookups" :key="field.id">{{ linkLabel }}的{{ field.label }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="record in samples" :key="record.id">
-              <td>{{ displayField ? cellText(displayField, record) || '（空白）' : `#${record.id.slice(0, 8)}` }}</td>
-              <td v-for="field in lookups" :key="field.id">{{ cellText(field, record) }}</td>
-            </tr>
-            <tr v-if="!samples.length && !previewBusy && !previewError"><td :colspan="lookups.length + 1" class="text-secondary">「{{ target.name }}」目前沒有資料，建立後一樣可以使用。</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+    </template>
 
     <div class="d-flex justify-content-between gap-2 mt-3">
-      <button class="btn btn-link" type="button" @click="step > 1 ? step -= 1 : $emit('close')">{{ step > 1 ? '上一步' : '取消' }}</button>
-      <button v-if="step < 4" class="btn btn-mint" type="button" :disabled="step === 1 && (!target || !linkLabel.trim() || labelTaken)" @click="next">下一步</button>
-      <button v-else class="btn btn-mint" type="button" :disabled="busy || saving || previewBusy || !!previewError" @click="create">建立連結</button>
+      <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>
+      <button class="btn btn-mint" type="button" :disabled="busy || saving || !canCreate" @click="create">建立連結</button>
     </div>
   </div>
 </template>

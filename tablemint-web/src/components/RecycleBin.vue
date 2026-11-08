@@ -38,7 +38,7 @@ async function restore(item, index) {
   failures.value = { ...failures.value, [item.id]: '' };
   try {
     await api(`/api/tables/${props.table.id}/records/${item.id}/restore`, { method: 'POST', body: { expectedVersion: item.version } });
-    showToast(`已還原「${recordLabel(props.table, item)}」`);
+    showToast(`已還原「${recordLabel(props.table, item, labels.value)}」`);
     store.linkedRevision++; // 一起還原的子表格資料要重新讀取
     emit('restored');
     await load();
@@ -72,7 +72,7 @@ onMounted(load);
       <ul ref="list" class="recycle-list" tabindex="-1" aria-label="已刪除的資料">
         <li v-for="(item, index) in items" :key="item.id" class="recycle-item">
           <div class="recycle-main">
-            <strong>{{ recordLabel(table, item) }}</strong>
+            <strong>{{ recordLabel(table, item, labels) }}</strong>
             <span class="small text-secondary">刪除於 {{ time(item.deletedAt) }}<template v-if="deleter(item)"> · {{ deleter(item) }}</template></span>
           </div>
           <dl class="recycle-values small">
@@ -81,7 +81,7 @@ onMounted(load);
             </template>
           </dl>
           <p v-if="failures[item.id]" class="text-danger small mb-2" role="alert">{{ failures[item.id] }}</p>
-          <button type="button" class="btn btn-sm btn-mint recycle-restore" :disabled="!!busyId" :aria-label="`還原「${recordLabel(table, item)}」`" @click="restore(item, index)">
+          <button type="button" class="btn btn-sm btn-mint recycle-restore" :disabled="!!busyId" :aria-label="`還原「${recordLabel(table, item, labels)}」`" @click="restore(item, index)">
             {{ busyId === item.id ? '還原中…' : '還原' }}
           </button>
         </li>
