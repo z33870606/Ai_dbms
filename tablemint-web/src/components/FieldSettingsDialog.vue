@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref } from 'vue';
 import { displayFieldTypes } from '../fieldBatch';
-import { displayFieldOf, fieldTypeNames, store } from '../store';
+import { displayFieldOf, fieldTypeLabel, store } from '../store';
 import FormulaEditor from './FormulaEditor.vue';
 
 const props = defineProps({
@@ -28,20 +28,30 @@ const ordered = computed(() => [...props.table.fields].sort((a, b) => a.position
 const index = computed(() => ordered.value.findIndex(item => item.id === props.field.id));
 const isDisplay = computed(() => displayFieldOf(props.table)?.id === props.field.id);
 const canBeDisplay = computed(() => props.field.isActive && displayFieldTypes.includes(props.field.type));
-// 連結的關係：明細（在對方詳情裡直接編輯）或關聯（對方只列出、不能在那裡改）。
+// 連結的關係：子表格（在對方表單裡直接編輯）或關聯（對方只列出、不能在那裡改）。
 const targetName = computed(() => store.tables.find(item => item.id === props.field.linkedTableId)?.name || '對方');
 const relation = ref(props.field.isDetail ? 'detail' : 'reference');
-const typeName = computed(() => (fieldTypeNames[props.field.type] || props.field.type).replace(/\s*\(.*\)$/, ''));
+const typeName = computed(() => fieldTypeLabel(props.field).replace(/\s*\(.*\)$/, ''));
+// 加總／筆數欄：說清楚統計哪張表的哪一欄。
+const rollupText = computed(() => {
+  if (props.field.type !== 'formula' || !props.field.rollupLinkFieldId) return '';
+  const child = store.tables.find(item => item.fields?.some(field => field.id === props.field.rollupLinkFieldId));
+  if (!child) return '統計的資料表已不存在';
+  if (props.field.rollupSourceFieldId === props.field.rollupLinkFieldId) return `算底下有幾筆「${child.name}」`;
+  const source = child.fields.find(field => field.id === props.field.rollupSourceFieldId);
+  return `加總底下「${child.name}」的「${source?.label || '已刪除的欄位'}」`;
+});
 </script>
 
 <template>
   <div class="field-settings"><fieldset :disabled="busy">
     <section v-if="pending" ref="warning" class="alert alert-warning" role="alert">
-      <p>此操作不會保存其他未儲存的名稱或公式修改。</p>
+      <p>名稱或算式還沒儲存，會被放棄。</p>
       <button type="button" class="btn btn-outline-secondary me-2" @click="pending = null">繼續編輯</button>
       <button type="button" class="btn btn-danger" @click="confirmAction">放棄其他草稿並繼續</button>
     </section>
     <p class="small text-secondary">類型：{{ typeName }}（建立後不能更換類型）</p>
+    <p v-if="rollupText" class="field-rollup-summary">{{ rollupText }}<small class="text-secondary d-block">要改統計內容，請刪除後重建。</small></p>
     <form class="d-flex gap-2" @submit.prevent="label.trim() && request('rename', label.trim())">
       <input v-model="label" class="form-control" required maxlength="200" aria-label="欄位名稱">
       <button class="btn btn-mint" type="submit" :disabled="busy || !label.trim() || label.trim() === field.label">改名稱</button>
@@ -49,16 +59,16 @@ const typeName = computed(() => (fieldTypeNames[props.field.type] || props.field
 
     <form v-if="field.type === 'link' && field.isActive" class="mt-3" @submit.prevent="request('set-detail', relation === 'detail')">
       <span class="small fw-semibold">關係</span>
-      <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="detail"> 明細：每筆「{{ targetName }}」底下有多筆「{{ table.name }}」</label>
+      <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="detail"> 子表格：在「{{ targetName }}」表單裡直接新增、修改「{{ table.name }}」</label>
       <label class="choice d-flex gap-2 mt-1"><input v-model="relation" type="radio" value="reference"> 關聯：每筆「{{ table.name }}」選一筆「{{ targetName }}」</label>
       <button class="btn btn-mint btn-sm mt-2" type="submit" :disabled="busy || (relation === 'detail') === !!field.isDetail">儲存關係</button>
     </form>
 
     <form v-if="field.type === 'formula' && field.expression" class="mt-3" @submit.prevent="formulaValid && expression !== field.expression && request('change-formula', expression)">
-      <span class="small fw-semibold">修改公式</span>
-      <FormulaEditor v-model="expression" :table="table" :field-id="field.id" @validity="formulaValid = $event" />
-      <div class="d-flex justify-content-between align-items-center mt-2">
-        <small class="text-secondary">儲存後所有既有資料會用新公式重算；若有任何一筆算不出來，就全部維持原狀。</small>
+      <span class="small fw-semibold">算式</span>
+      <FormulaEditor v-model="expression" :table="table" :field-id="field.id" :name="label" @validity="formulaValid = $event" />
+      <div class="d-flex justify-content-between align-items-center gap-2 mt-2">
+        <small class="text-secondary">儲存後全部重算；有一筆算不出就不儲存。</small>
         <button class="btn btn-mint btn-sm" type="submit" :disabled="busy || !formulaValid || expression === field.expression">儲存並重算</button>
       </div>
     </form>

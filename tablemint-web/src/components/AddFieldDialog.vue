@@ -23,8 +23,8 @@ defineExpose({ hasDraft: () => !!editor.value?.hasDraft?.(), isBusy: () => !!edi
 const modes = [
   ['batch', '一般欄位'],
   ['relation', '連結其他資料表'],
-  ['detail', '明細表'],
-  ['single', '進階（公式、單一欄位）'],
+  ['detail', '子表格'],
+  ['single', '其他'],
 ];
 </script>
 
@@ -45,6 +45,7 @@ const modes = [
       <button type="button" class="btn btn-outline-secondary me-2" @click="pending = ''">繼續編輯</button>
       <button type="button" class="btn btn-danger" @click="discardMode">放棄草稿並切換</button>
     </section>
+    <p class="small text-secondary">計算欄在表格表頭的「＋」建立；加總、筆數在上層表單的子表格下方加。</p>
     <BatchFieldForm ref="editor" :busy="busy" v-if="mode === 'batch'" :table="table" :has-records="hasRecords" @save="$emit('save', $event)" @close="$emit('close')" />
     <RelationWizard ref="editor" :busy="busy" v-else-if="mode === 'relation'" :table="table" :has-records="hasRecords" @save="$emit('save', $event)" @close="$emit('close')" />
     <DetailWizard ref="editor" v-else-if="mode === 'detail'" :table="table" @created="$emit('detail-created', $event)" @close="$emit('close')" />

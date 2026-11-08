@@ -165,7 +165,7 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 前端不自己算公式：
 
 - `POST /api/tables/{id}/records/preview`：表單輸入時，伺服器用 `FormulaApplier.ApplyAsync` 試算，不寫入。
-- `POST /api/tables/{id}/formulas/preview`：設計公式時檢查語法與引用，用前幾筆資料試算。
+- `POST /api/tables/{id}/formulas/preview`：設計計算欄時檢查語法與引用，用前幾筆資料或請求帶的 `recordIds`（最多 100）試算。回傳 `columns`（可引用的欄位：數字、公式、帶出數字的帶入欄）與每筆 `inputs`，語法錯誤時也回傳，供編輯畫面排試算表；引用不在 `columns` 的欄位（如文字帶入）視為錯誤。
 
 ### 5.5 修改公式
 
@@ -233,7 +233,8 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 | 殼層 | `App.vue`、`store.js`、`api.js`、`fieldTypes.js` | 登入、工作區、對話框與提示（錯誤提示較久且可關閉）、帶 token 的 HTTP、欄位類型白話名稱 |
 | 格線 | `RecordList`、`DataGrid`、`GridEditor`、`PastePreview`；純邏輯 `grid.js` | 選取、鍵盤、格子編輯、同筆依序儲存、衝突處理、貼上預覽、欄寬 |
 | 結構 | `AddFieldDialog`、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldForm`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js` | 批次建欄、關聯精靈、明細精靈、欄位設定 |
-| 公式 | `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、呼叫伺服器預覽 |
+| 計算欄 | `RecordList` 持有計算狀態 → `GridFormulaBar`（格線上方「名稱 = 算式」）與 `DataGrid`（`calc` prop：可點表頭、結果欄）；欄位設定仍用 `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、× ÷ 與 * / 互轉、代入過程文字、呼叫伺服器預覽（帶目前頁面 recordIds） |
+| 子表格工具 | `RecordForm` → `SubtablePanel`（`parentTable`／`parentValues`：欄位下方合計、Σ 加總、＋ 筆數欄）、`DetailWizard`（＋ 加子表格） | 一鍵建上層加總／筆數欄走一般新增欄位 API；更新後 `schema-changed` → `RecordDetailEntry`，`App` 依 `store.tableCache` 版本同步目前資料表 |
 | 單筆 | `RecordDetailPanel`、`RecordDetailEntry`、`RecordForm`、`SubtablePanel`、`LinkPicker` | 完整表單、明細區、連結選擇 |
 | 建立 | `CreatePanel`、`TableForm`、`ImportForm`、`TemplateCenter`、`PresetsPanel`；純邏輯 `templatePreview.js` | 共用建立入口、Excel 匯入、應用範本、常用欄位 |
 | 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
@@ -308,7 +309,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **歷程與復原（第 8 階段第一批）**：
   - **記錄**：migration 20261108090000_AddRecordChanges 新增 `record_changes`（TenantId、TableId、RecordId、Kind created／updated／deleted／restored、Source、ActorId、ActorName、At、Version、Changes jsonb `[{field,before,after}]`），另加 records 已刪除資料的部分索引。寫入點只有 `PostgresRecordRepository.AddAsync／UpdateAsync`：與資料同一交易寫一列，UpdateAsync 先讀出舊 Data／DeletedAt，以 `RecordDiff.Compute` 逐欄比較（null 與缺少同義；公式欄變動也記），沒有實際變動且不是刪除／還原時不記。因為所有寫入都經 repository，格線、批次、匯入、範本、規則、母表重算、欄位設定變更與還原都會留下紀錄；簽核狀態不在這裡記（ApprovalInfo 已有歷史，前端合併顯示）。直接 SQL 的欄位刪除清鍵（PostgresTableRepository）不另記，Application 層先逐筆移除的那次會記為「欄位設定變更」。
   - **來源與操作者**：`Application/History/RecordHistory.cs` 的 `ChangeAmbient` 以 AsyncLocal 保存。Program.cs 在 UseAuthentication 之後以中介程式設定操作者（sub、name 或 email；免登入為空）。來源由各服務以 `using var source = ChangeAmbient.Use(...)` 標示，內層優先：FormulaApplier.RefreshParentsAsync＝formula、AutomationEngine.CommitAsync 與簽核觸發規則＝automation、TransferExecution 匯入／關聯＝import、TemplateCenter.BuildAsync＝template、TableManagement 改公式重算與刪欄位＝schema、RecordManagement.BatchAsync＝batch（`UseIfUnset`，被匯入呼叫時保持 import）、RestoreAsync＝restore，其餘為 manual。
-  - **回收區與還原**：`RecordHistoryManagement` 檢查表屬於本工作區後呼叫 `PostgresRecordHistoryStore`（ListAsync、ListDeletedAsync；刪除者以「刪除後版本」對到這一次的 deleted 紀錄）。`RecordManagement.RestoreAsync` 在交易與工作區鎖內：`IRecordRepository.GetDeletedAsync` 取已刪除資料（未刪除回 409 `record_not_deleted`，版本不符 409 `record_version_conflict`）→ 只留目前存在的非計算欄位 → DynamicValidator（以自身為 existing，停用選項等舊值保留；新的必填仍檢查）＋ LinkTargetValidator（existing＝null，連結舊值也重查目標是否存在）→ FormulaApplier → `Record.Restore` → UpdateAsync（ApprovalGuard 檢查祖先簽核鎖）→ RefreshParentsAsync。不執行自動化規則。任何錯誤整筆拒絕，資料留在回收區。
+  - **回收區與還原**：`RecordHistoryManagement` 檢查表屬於本工作區後呼叫 `PostgresRecordHistoryStore`（ListAsync、ListDeletedAsync；刪除者以「刪除後版本」對到這一次的 deleted 紀錄）。`RecordManagement.DeleteAsync` 在交易內先沿啟用中的子表格連結（`IsDetail`）收集要一起刪的資料（子先於母，最多 2000 列），對每筆檢查是否被範圍外的資料以連結引用（有則 409 `record_referenced`），再以同一個 `DeletedAt`（截到微秒）逐筆刪除並重算母表。`RecordManagement.RestoreAsync` 在交易與工作區鎖內：`IRecordRepository.GetDeletedAsync` 取已刪除資料（未刪除回 409 `record_not_deleted`，版本不符 409 `record_version_conflict`）→ 只留目前存在的非計算欄位 → DynamicValidator（以自身為 existing，停用選項等舊值保留；新的必填仍檢查）＋ LinkTargetValidator（existing＝null，連結舊值也重查目標是否存在）→ FormulaApplier → `Record.Restore` → UpdateAsync（ApprovalGuard 檢查祖先簽核鎖）→ RefreshParentsAsync；接著以 `IRecordRepository.ListDeletedLinkedAsync` 找出同一刪除時間、連到它的子表格資料，依序同樣還原。不執行自動化規則。任何錯誤整筆拒絕，資料留在回收區。
   - **前端**：RecordDetailEntry 底部 `RecordHistory`（`<details>` 展開才讀取；record.version 變動時若已展開就重讀；`timeline` 合併 approval.history；連結值以 `historyLabels.loadLinkLabels` 查名稱）。資料表「⋯」選單的「回收區」（TableWorkspace，canEditRecords）呼叫 RecordList.openRecycle 開 `RecycleBin` 側邊面板：後端分頁、還原後 emit restored 讓 RecordList 重新載入並更新報表；422／403 就近顯示 `restoreFailure` 白話原因，409／404 重新整理清單並以提示說明。刪除確認框標題寫出資料名稱、內文「可從回收區還原。」；被其他資料連到時回 `record_referenced`（附 referencingTableId／Name／FieldLabel／Count／RecordId），前端提示附「查看」。修改紀錄的系統自動重算（source formula／schema 的 updated）預設收起；連到已刪除資料時顯示「（已刪除的資料 #…）」。
 
 ## 16. 程式追讀路徑

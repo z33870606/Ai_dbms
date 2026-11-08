@@ -55,7 +55,7 @@ async function save(payload, reapply = false) {
     await saveChildren(payload.childDrafts || []);
     failures.value = [...retained, ...failures.value];
     await refreshSaved();
-    notice.value = failures.value.length ? '主筆已儲存；以下明細尚未儲存，內容已保留。' : '資料已儲存';
+    notice.value = failures.value.length ? '主筆已儲存；以下子表格資料尚未儲存，內容已保留。' : '資料已儲存';
   } catch (caught) {
     error.value = caught.message;
     conflict.value = caught.body?.code === 'record_version_conflict';
@@ -69,9 +69,9 @@ async function retryChildren() {
     await saveChildren(failures.value);
     // Preserve any parent edits made since the previous save.
     try { form.value?.syncRecord(await api(`${path()}/${record.value.id}`)); }
-    catch (caught) { error.value = `明細已處理，但更新主筆畫面失敗：${caught.message}`; }
+    catch (caught) { error.value = `子表格已處理，但更新主筆畫面失敗：${caught.message}`; }
     emit('changed');
-    notice.value = failures.value.length ? '仍有明細未儲存，請查看原因。' : '保留的明細已儲存';
+    notice.value = failures.value.length ? '仍有子表格資料未儲存，請查看原因。' : '保留的子表格資料已儲存';
   } finally { busy.value = false; }
 }
 function synced(row) { record.value = row; emit('changed'); }
@@ -93,12 +93,12 @@ onMounted(load);
         </template>
       </div>
       <p v-if="notice" role="status" class="alert" :class="failures.length ? 'alert-warning' : 'alert-success'">{{ notice }}</p>
-      <section v-if="failures.length" class="alert alert-warning" aria-label="未儲存明細">
+      <section v-if="failures.length" class="alert alert-warning" aria-label="未儲存的子表格資料">
         <ul><li v-for="(failure, index) in failures" :key="index">{{ Object.values(failure.data).join(' · ') }}：{{ failure.error }}</li></ul>
-        <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="retryChildren">重試未儲存明細</button>
+        <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="retryChildren">重試未儲存的子表格資料</button>
       </section>
       <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy"
-        @save="save" @synced="synced" @open-source="emit('open-source', $event)" @close="emit('close')" />
+        @save="save" @synced="synced" @schema-changed="table = $event" @open-source="emit('open-source', $event)" @close="emit('close')" />
       <RecordHistory v-if="table && record" :table="table" :record="record" />
     </template>
   </div>

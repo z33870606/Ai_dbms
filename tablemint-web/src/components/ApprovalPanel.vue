@@ -39,9 +39,9 @@ defineExpose({ hasDraft: () => !!comment.value.trim(), isBusy: () => busy.value 
 <template>
   <section class="wide border rounded p-3 approval-panel">
     <h3 class="h6">簽核：{{ names[state] }}</h3>
-    <p v-if="['pending', 'approved'].includes(state)" class="small text-secondary">此筆資料與明細已鎖定，無法修改。</p>
+    <p v-if="['pending', 'approved'].includes(state)" class="small text-secondary">此筆資料與子表格已鎖定，無法修改。</p>
     <details class="context-help"><summary>簽核說明</summary><p>送出已儲存的版本；管理者可審核，包含自己提交的資料。核准後不能重新編輯。</p></details>
-    <p v-if="dirty" class="text-warning">欄位有未儲存變更，請先儲存再送審；明細草稿也請先存檔。</p>
+    <p v-if="dirty" class="text-warning">欄位有未儲存變更，請先儲存再送審；子表格草稿也請先存檔。</p>
     <p v-if="error" class="text-danger" role="alert">{{ error }}</p>
     <p v-if="message" role="status">{{ message }}</p>
     <button v-if="refreshRequired" type="button" class="btn btn-outline-secondary mb-2" :disabled="busy" @click="refresh">載入最新簽核狀態</button>

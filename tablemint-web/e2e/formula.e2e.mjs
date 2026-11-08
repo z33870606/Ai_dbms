@@ -57,30 +57,49 @@ try {
     await api(`/api/tables/${table.id}/records`, { method: 'POST', body: { data: { qty: 12, price: 10 } } });
   });
 
-  await step('點欄位與符號組公式，伺服器即時試算', async () => {
+  await step('格線計算欄：＋ → 計算欄，點表頭組算式，每列即時顯示', async () => {
     await page.goto(base);
     await page.getByRole('link', { name }).first().click();
     await page.locator('.grid-table').waitFor();
     await page.locator('.grid-addcol button').click();
-    await modal().getByRole('button', { name: /進階/ }).click();
-    await modal().locator('input.form-control').first().fill('小計');
-    await modal().locator('select').first().selectOption('formula');
-    await modal().locator('.formula-palette button', { hasText: '數量' }).click();
-    await modal().locator('.formula-palette button[title="乘"]').click();
-    await modal().locator('.formula-palette button', { hasText: '單價' }).click();
-    assert.equal(await modal().locator('textarea.formula-input').inputValue(), '[數量] * [單價]');
-    await modal().locator('.formula-preview', { hasText: '第 2 筆 → 120' }).waitFor();
-    assert.equal(await modal().getByText(/fqty|\{qty\}/).count(), 0);
-    await page.screenshot({ path: `${shots}/c-01-editor.png` });
+    await page.getByRole('menuitem', { name: /^計算欄/ }).click();
+    const bar = page.locator('.grid-formula-bar');
+    await bar.getByLabel('計算欄名稱').fill('小計');
+    await page.locator('.grid-th-pick', { hasText: '數量' }).click();
+    await bar.getByRole('button', { name: '乘' }).click();
+    await page.locator('.grid-th-pick', { hasText: '單價' }).click();
+    assert.equal(await bar.getByLabel('算式').inputValue(), '[數量] × [單價]');
+    assert.equal(await page.locator('th.calc-new-col').innerText(), '小計');
+    await page.locator('td.calc-new-col', { hasText: '12 × 10 = 120' }).waitFor();
+    assert.equal(await page.getByText(/fqty|\{qty\}/).count(), 0);
+    await page.screenshot({ path: `${shots}/c-01-grid-calc.png` });
   });
 
-  await step('寫錯時顯示中文提示，不能送出', async () => {
-    await modal().locator('textarea.formula-input').fill('IF([數量] > 1, 2)');
-    await modal().locator('.formula-preview.invalid', { hasText: 'IF 要寫成' }).waitFor();
-    await modal().locator('textarea.formula-input').fill('IF([數量] > 10, [數量] * [單價] * 0.9, [數量] * [單價])');
-    await modal().locator('.formula-preview', { hasText: '第 2 筆 → 108' }).waitFor();
-    await modal().getByRole('button', { name: '新增欄位', exact: true }).click();
-    await page.locator('.side-panel').waitFor({ state: 'detached' });
+  await step('寫錯時顯示中文提示、除以零標紅，不能建立；Enter 建立', async () => {
+    const bar = page.locator('.grid-formula-bar');
+    await bar.getByLabel('算式').fill('IF([數量] > 1, 2)');
+    await bar.locator('.gfb-status.invalid', { hasText: 'IF 要寫成' }).waitFor();
+    assert.equal(await bar.getByRole('button', { name: '建立' }).isDisabled(), true);
+    await bar.getByLabel('算式').fill('[單價] ÷ ([數量] - 2)');
+    await page.locator('td.calc-new-col .calc-cell.bad', { hasText: '除以零' }).waitFor();
+    await bar.getByLabel('算式').fill('IF([數量] > 10, [數量] × [單價] × 0.9, [數量] × [單價])');
+    await page.locator('td.calc-new-col', { hasText: '108' }).waitFor();
+    await bar.getByLabel('算式').press('Enter');
+    await page.locator('.toast', { hasText: '已新增計算欄「小計」' }).waitFor();
+    await bar.waitFor({ state: 'detached' });
+    await page.locator('.grid-table thead th', { hasText: '小計' }).waitFor();
+    assert.deepEqual((await totals()).map(Number), [6, 108]);
+  });
+
+  await step('修改算式時 Esc 取消不改', async () => {
+    const header = page.locator('.grid-table thead th').filter({ hasText: /^小計/ });
+    await header.hover();
+    await header.locator('.grid-th-menu').click();
+    const bar = page.locator('.grid-formula-bar');
+    await bar.getByLabel('算式').fill('[單價] × 3');
+    await page.locator('td', { hasText: '10 × 3 = 30' }).waitFor();
+    await bar.getByLabel('算式').press('Escape');
+    await bar.waitFor({ state: 'detached' });
     assert.deepEqual((await totals()).map(Number), [6, 108]);
   });
 
@@ -98,15 +117,15 @@ try {
 
   await step('從表頭修改公式並重算既有資料', async () => {
     await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
-    const header = page.locator('.grid-table thead th', { hasText: '小計' });
+    const header = page.locator('.grid-table thead th').filter({ hasText: /^小計/ });
     await header.hover();
     await header.locator('.grid-th-menu').click();
-    const editor = modal().locator('textarea.formula-input');
+    const editor = page.locator('.grid-formula-bar').getByLabel('算式');
     assert.match(await editor.inputValue(), /\[數量\]/);
-    await editor.fill('ROUND([數量] * [單價] * 1.05, 1)');
-    await modal().locator('.formula-preview', { hasText: '第 1 筆 → 6.3' }).waitFor();
-    await modal().getByRole('button', { name: '儲存並重算' }).click();
-    await page.locator('.toast', { hasText: '重算了 2 筆' }).waitFor();
+    await editor.fill('ROUND([數量] × [單價] × 1.05, 1)');
+    await page.locator('td', { hasText: '= 6.3' }).first().waitFor();
+    await page.locator('.grid-formula-bar').getByRole('button', { name: '套用' }).click();
+    await page.locator('.toast', { hasText: '重算 2 筆' }).waitFor();
     assert.deepEqual((await totals()).map(Number), [6.3, 126]);
     await page.screenshot({ path: `${shots}/c-03-recomputed.png` });
   });

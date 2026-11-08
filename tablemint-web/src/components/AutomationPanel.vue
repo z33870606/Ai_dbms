@@ -35,7 +35,7 @@ const pipeline = computed(() => [
   { title: '簽核鎖定', detail: '待審、已核准不能改' },
   { title: '寫入', detail: '版本不同會提示衝突' },
   { title: '新增其他表資料', detail: '規則要求時，本筆寫入後才新增' },
-  { title: '更新母表', detail: '明細加總與計數' },
+  { title: '更新母表', detail: '子表格加總與筆數' },
 ]);
 const approvalSteps = computed(() => {
   const lanes = approvalFlow(rules.value);
@@ -189,7 +189,7 @@ onBeforeUnmount(()=>{++loadSeq;});
           </div>
         </li>
       </ol>
-      <p class="flow-hint">待審與已核准的資料及其明細都不能修改。送審、核准、退回時觸發的規則屬於那一步，會在同一次處理中寫入（例如核准日期、新增出貨紀錄），之後照常鎖定。目前每張表都可送審，沒有指定審核人或多關卡。</p>
+      <p class="flow-hint">待審與已核准的資料及其子表格都不能修改。送審、核准、退回時觸發的規則屬於那一步，會在同一次處理中寫入（例如核准日期、新增出貨紀錄），之後照常鎖定。目前每張表都可送審，沒有指定審核人或多關卡。</p>
     </section>
     <section v-if="!loadError" class="flow-block" aria-labelledby="flow-rules-title">
       <h4 id="flow-rules-title" class="h6">自動化規則（依執行順序）</h4>

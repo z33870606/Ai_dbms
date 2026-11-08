@@ -4,6 +4,7 @@ import { api, buildQuery } from '../api';
 import { canInlineEdit, parseInlineValue } from '../inlineValue';
 import {
   canEditRecords,
+  canManageSchema,
   confirmAction,
   getTable,
   lookupDisplay,
@@ -24,8 +25,29 @@ const props = defineProps({
   readonly: { type: Boolean, default: false },
   // 一般連結的反向清單：只顯示、可開啟，不在這裡新增／修改／刪除。
   reference: { type: Boolean, default: false },
+  // 上層資料表與目前值：顯示欄位下方的合計，以及一鍵在上層加「加總／筆數」欄。
+  parentTable: { type: Object, default: null },
+  parentValues: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(['open-link', 'changed']);
+const emit = defineEmits(['open-link', 'changed', 'add-rollup']);
+const canDesign = computed(() => !props.reference && !!props.parentTable && canManageSchema());
+const parentRollups = computed(() => (props.parentTable?.fields || []).filter(field =>
+  field.isActive && field.type === 'formula' && field.rollupLinkFieldId === props.linkField.id));
+const countField = computed(() => parentRollups.value.find(field => field.rollupSourceFieldId === props.linkField.id) || null);
+const summable = field => field.type === 'number' || (field.type === 'formula' && !!field.expression);
+const sumOf = field => parentRollups.value.find(item => item.rollupSourceFieldId === field.id) || null;
+const showFooter = computed(() => columns.value.some(field => sumOf(field) || (canDesign.value && summable(field))));
+const shortLabel = text => String(text || '').replace(/\s*\([^)]*\)\s*$/, '');
+function addSum(field) {
+  emit('add-rollup', { linkField: props.linkField, sourceFieldId: field.id, label: `${shortLabel(field.label)}加總` });
+}
+function addCount() {
+  emit('add-rollup', { linkField: props.linkField, sourceFieldId: props.linkField.id, label: `${props.table.name}筆數` });
+}
+function parentValue(field) {
+  const value = props.parentValues?.[field.fieldKey];
+  return value == null || value === '' ? '0' : String(value);
+}
 const editingKey = ref('');
 const inlineIssues = reactive({});
 const inlineBusy = ref(false);
@@ -162,13 +184,13 @@ async function commit(reapply = false) {
           method: 'PATCH',
           body: { data: patch, expectedVersion: latest.version },
         });
-        showToast('明細已更新');
+        showToast('已更新');
       } else {
         await api(`/api/tables/${props.table.id}/records`, {
           method: 'POST',
           body: { data },
         });
-        showToast('明細已新增');
+        showToast('已新增');
       }
       closeEditor();
       editorConflict.value = false;
@@ -195,13 +217,13 @@ async function commit(reapply = false) {
 
 async function remove(row, index) {
   if (live.value) {
-    if (!await confirmAction('刪除這筆明細？', `這筆明細會移到「${props.table.name}」的回收區，之後可以還原。`)) return;
+    if (!await confirmAction('刪除這一列？', `會移到「${props.table.name}」的回收區，之後可以還原。`)) return;
     try {
       await api(
         `/api/tables/${props.table.id}/records/${row.id}?expectedVersion=${row.version}`,
         { method: 'DELETE' },
       );
-      showToast('明細已移到回收區');
+      showToast('已移到回收區');
       if (editing.value?.kind === 'server' && editing.value.record.id === row.id) closeEditor();
       await load();
       emit('changed');
@@ -418,7 +440,7 @@ async function pendingDrafts() {
 }
 
 async function saveOpenEditor() {
-  if (inlineBusy.value || Object.keys(inlineIssues).length) { showToast('請先處理明細格子的未儲存輸入。', 'error'); return false; }
+  if (inlineBusy.value || Object.keys(inlineIssues).length) { showToast('請先處理子表格裡未儲存的輸入。', 'error'); return false; }
   if (!editorOpen.value || !live.value) return true;
   if (editing.value?.kind !== 'server' && !editorHasInput()) {
     closeEditor();
@@ -467,18 +489,21 @@ watch(() => store.linkedRevision, () => {
       <button type="button" class="btn btn-sm btn-link" :disabled="inlineBusy" @click="startInline(issue.row,issue.field)">修改保留輸入</button>
       <button type="button" class="btn btn-sm btn-link" :disabled="inlineBusy" @click="discardInline(key)">放棄此格輸入</button>
     </div>
-    <div v-if="editorConflict && editorOpen" class="alert alert-warning">明細版本衝突，表單輸入仍保留。
-      <button type="button" class="btn btn-sm btn-outline-primary" :disabled="editorBusy" @click="commit(true)">載入最新版本並重新套用明細變更</button>
+    <div v-if="editorConflict && editorOpen" class="alert alert-warning">這一列已被別人修改，你的輸入仍保留。
+      <button type="button" class="btn btn-sm btn-outline-primary" :disabled="editorBusy" @click="commit(true)">載入最新版本並重新套用我的修改</button>
     </div>
     <header class="subtable-head">
       <div>
-        <h3>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span></h3>
+        <h3>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span>
+          <button v-if="canDesign && !countField" class="btn btn-sm btn-link subtable-add-count" type="button"
+            :title="`在「${parentTable.name}」加一欄顯示筆數`" @click="addCount">＋ 筆數欄</button>
+        </h3>
         <p v-if="!live" class="subtable-note">儲存後一起建立</p>
       </div>
       <button v-if="editable" class="btn btn-sm btn-mint" type="button" @click="openCreate">＋ 新增</button>
     </header>
     <div v-if="error" class="alert alert-danger">{{ error }}</div>
-    <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取明細…</p>
+    <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取…</p>
     <p v-else-if="!rows.length && !editorOpen" class="subtable-note">還沒有資料</p>
     <div v-if="rows.length" class="table-responsive">
       <table class="table data-table mb-0">
@@ -527,6 +552,17 @@ watch(() => store.linkedRevision, () => {
             </td>
           </tr>
         </tbody>
+        <tfoot v-if="showFooter" class="subtable-foot">
+          <tr>
+            <td v-for="field in columns" :key="field.id">
+              <span v-if="sumOf(field)" class="subtable-total" :title="`「${parentTable.name}」的「${sumOf(field).label}」`">合計 {{ parentValue(sumOf(field)) }}</span>
+              <button v-else-if="canDesign && summable(field)" class="btn btn-sm btn-link subtable-add-sum" type="button"
+                :title="`在「${parentTable.name}」加一欄：${shortLabel(field.label)}加總`" @click="addSum(field)">Σ 加總</button>
+            </td>
+            <td v-if="reference" class="cell-actions"></td>
+            <td v-if="editable" class="cell-actions"></td>
+          </tr>
+        </tfoot>
       </table>
     </div>
     <div v-if="live && total > pageSize" class="d-flex justify-content-between align-items-center pt-2">
@@ -572,7 +608,7 @@ watch(() => store.linkedRevision, () => {
       </label>
       <div class="wide d-flex justify-content-end gap-2">
         <button class="btn btn-link" type="button" :disabled="editorBusy" @click="closeEditor">取消</button>
-        <button class="btn btn-mint" type="button" :disabled="editorBusy" @click="commit">{{ editing ? '儲存明細' : '加入明細' }}</button>
+        <button class="btn btn-mint" type="button" :disabled="editorBusy" @click="commit">{{ editing ? '儲存這一列' : '加入這一列' }}</button>
       </div>
     </div>
   </section>

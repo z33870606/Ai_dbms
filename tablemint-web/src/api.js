@@ -9,7 +9,7 @@ export function useWorkspace(id) { workspaceId = id; }
 // 後端 Problem Details 的 code 對應成使用者看得懂的訊息；未列出的沿用後端 detail。
 const codeMessages = {
   approval_locked: '資料待審或已核准，不能修改或刪除。',
-  approval_parent_locked: '連結的母資料待審或已核准，明細不能修改、移動或刪除。',
+  approval_parent_locked: '上層資料待審或已核准，子表格不能修改、移動或刪除。',
   approval_schema_locked: '工作區有待審或已核准資料，目前不能修改會影響資料的欄位結構。',
   invalid_approval_transition: '狀態已改變，或目前角色不能執行此簽核動作。請重新開啟資料。',
   approval_comment_required: '退回時請填寫意見。',
@@ -46,11 +46,11 @@ const codeMessages = {
   invalid_formula: '公式寫法有誤，或用到了不能計算的欄位。',
   formula_overflow: '公式算出的數字太大，沒有寫入。',
   formula_recompute_failed: '新公式套用到既有資料時有一筆算不出來（例如除以零），已全部維持原狀。',
-  formula_not_editable: '只有「用欄位計算」的公式可以修改；統計明細表請刪除後重建。',
+  formula_not_editable: '加總、筆數欄不能改，請刪除後重建。',
   invalid_display_field: '這個欄位不能用來代表一筆資料。',
   too_many_fields: '一次最多新增 50 個欄位。',
   formula_cycle: '公式不能循環引用彼此。',
-  invalid_rollup: '子表加總要指定明細的連結，以及要相加的數字欄。',
+  invalid_rollup: '加總要指定子表格，以及要相加的數字欄。',
   formula_source_in_use: '還有公式用到這個欄位。請先刪掉那些公式。',
   rollup_source_in_use: '還有子表加總用到這個欄位。請先刪掉那些加總。',
   import_formula_not_supported: '匯入時不能建立公式欄位。',

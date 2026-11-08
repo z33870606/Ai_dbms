@@ -54,10 +54,10 @@ try {
   await detail().locator('.subtable-editor input').fill('失敗後保留');
   await close();await page.getByRole('button',{name:'繼續編輯',exact:true}).click();
   await page.route(`**/api/tables/${child.id}/records`,route=>route.request().method()==='POST'?route.fulfill({status:503,json:{detail:'驗收模擬暫時失敗'}}):route.continue());
-  await detail().getByRole('button',{name:'儲存資料',exact:true}).click();await detail().getByLabel('未儲存明細').waitFor();
+  await detail().getByRole('button',{name:'儲存資料',exact:true}).click();await detail().getByLabel('未儲存的子表格資料').waitFor();
   let parents=await api(`/api/tables/${table.id}/records?page=1&pageSize=50`);assert.equal(parents.totalCount,2);
   await page.unroute(`**/api/tables/${child.id}/records`);
-  await detail().getByRole('button',{name:'重試未儲存明細'}).click();await detail().getByText('保留的明細已儲存',{exact:true}).waitFor();
+  await detail().getByRole('button',{name:'重試未儲存的子表格資料'}).click();await detail().getByText('保留的子表格資料已儲存',{exact:true}).waitFor();
   assert.equal((await api(`/api/tables/${child.id}/records?page=1&pageSize=50`)).totalCount,1);
   assert.equal((await api(`/api/tables/${table.id}/records?page=1&pageSize=50`)).totalCount,2);
   await close();await page.locator('.side-panel').waitFor({state:'detached'});

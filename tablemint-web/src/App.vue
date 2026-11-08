@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import authgear from '@authgear/web';
 import { api, useAuthClient, useWorkspace, WORKSPACE_STORAGE_KEY } from './api';
 import {
@@ -29,6 +29,10 @@ import WelcomePanel from './components/WelcomePanel.vue';
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.vue';
 
 const selectedTable = ref(null);
+// 其他地方（例如詳情表單的子表格一鍵加總）改了這張表的結構時，同步目前開著的表。
+watch(() => selectedTable.value && store.tableCache[selectedTable.value.id], cached => {
+  if (cached && cached.version > selectedTable.value.version) selectedTable.value = cached;
+});
 const workspaceRef = ref(null);
 const sidebarOpen = ref(false);
 const authBusy = ref(false);
@@ -380,7 +384,7 @@ async function setDetailLink(isDetail) {
     store.tableCache[table.id] = selectedTable.value;
     dialog.value = null;
     editingField.value = null;
-    showToast(isDetail ? '已改為明細' : '已改為關聯');
+    showToast(isDetail ? '已改為子表格' : '已改為關聯');
     await loadTables();
   } catch (error) {
     schemaFailure(error);
@@ -681,7 +685,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           ref="workspaceRef"
           :table="selectedTable"
           :reorder-busy="reorderBusy"
-            @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event"
+            @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event; loadTables()"
           @create-record="openRecord()"
           @edit-record="openRecord"
           @create-field="openField"

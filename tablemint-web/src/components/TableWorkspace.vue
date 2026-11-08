@@ -71,6 +71,7 @@ defineExpose({
       @changed="$emit('records-changed')"
       @open-link="$emit('open-link', $event)"
       @add-field="$emit('create-field')"
+      @table-updated="$emit('table-updated', $event)"
       @field-menu="$emit('rename-field', $event)" />
     <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="資料表設計">
       <nav class="workspace-subnav" aria-label="設計工具">

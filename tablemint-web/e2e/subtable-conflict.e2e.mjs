@@ -20,10 +20,10 @@ try{
  await panel.getByRole('button',{name:'編輯',exact:true}).click();
  await panel.locator('.subtable-editor input[type="text"]').fill('明細表單輸入');
  c=await api(`/api/tables/${child.id}/records/${c.id}`,'PATCH',{data:{n:9},expectedVersion:c.version});
- await panel.getByRole('button',{name:'儲存明細',exact:true}).click();
- await panel.getByRole('button',{name:'載入最新版本並重新套用明細變更'}).waitFor();
+ await panel.getByRole('button',{name:'儲存這一列',exact:true}).click();
+ await panel.getByRole('button',{name:'載入最新版本並重新套用我的修改'}).waitFor();
  assert.equal(await panel.locator('.subtable-editor input[type="text"]').inputValue(),'明細表單輸入');
- await panel.getByRole('button',{name:'載入最新版本並重新套用明細變更'}).click();
+ await panel.getByRole('button',{name:'載入最新版本並重新套用我的修改'}).click();
  await page.waitForFunction(()=>!document.querySelector('.subtable-editor'));
  c=await api(`/api/tables/${child.id}/records/${c.id}`);assert.equal(c.data.name,'明細表單輸入');assert.equal(c.data.n,9);
  console.log('PASS full detail form conflict preserves edits without overwriting other fields');

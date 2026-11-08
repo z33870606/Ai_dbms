@@ -6,13 +6,13 @@ export const fieldTypeNames = {
   singleSelect: '單選',
   link: '連結其他資料表',
   lookup: '自動帶入',
-  formula: '公式',
+  formula: '計算',
 };
 
-/** 欄位清單用的類型名稱：統計明細表的公式欄依設定顯示「加總明細」或「明細筆數」。 */
+/** 欄位清單用的類型名稱：統計其他表的計算欄依設定顯示「加總」或「筆數」。 */
 export function fieldTypeLabel(field) {
   if (field.type === 'formula' && field.rollupLinkFieldId) {
-    return field.rollupSourceFieldId === field.rollupLinkFieldId ? '明細筆數' : '加總明細';
+    return field.rollupSourceFieldId === field.rollupLinkFieldId ? '筆數' : '加總';
   }
   return fieldTypeNames[field.type] || field.type;
 }

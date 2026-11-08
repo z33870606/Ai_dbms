@@ -44,6 +44,9 @@ export function buildRelations(tables) {
     fieldCount: (table.fields || []).filter(field => field.isActive).length,
     outgoing: edges.filter(edge => edge.sourceId === table.id),
     incoming: edges.filter(edge => edge.targetId === table.id && !edge.selfLink),
+    // 這張表是哪些表的子表格（子表格連結指向的上層）。
+    parentIds: edges.filter(edge => edge.sourceId === table.id && edge.field.isDetail && !edge.missingTarget && !edge.selfLink)
+      .map(edge => edge.targetId),
   }));
   return { nodes, edges };
 }
@@ -59,9 +62,13 @@ export function neighborIds(relations, tableId) {
   return ids;
 }
 
-/** 卡片上逐列顯示：本表的每個連結，以及統計明細的欄位。 */
+/** 卡片上逐列顯示：本表的每個連結、底下的子表格，以及加總／筆數欄位。 */
 export function cardRows(node, relations) {
   const rows = node.outgoing.map(edge => ({ kind: 'link', edge }));
+  for (const edge of relations.edges) {
+    if (edge.missingTarget || edge.selfLink || edge.targetId !== node.id || !edge.field.isDetail) continue;
+    rows.push({ kind: 'child', edge });
+  }
   for (const edge of relations.edges) {
     if (edge.missingTarget || edge.targetId !== node.id) continue;
     for (const rollup of edge.rollups) rows.push({ kind: 'rollup', edge, field: rollup });
@@ -203,5 +210,8 @@ export function layoutRelations(relations, visibleIds) {
 export function describeRelation(edge, nameOf) {
   const source = nameOf(edge.sourceId), target = edge.missingTarget ? '（已不存在的資料表）' : nameOf(edge.targetId);
   if (edge.selfLink) return `每筆「${source}」可以在「${edge.field.label}」選另一筆「${source}」。`;
+  if (edge.field.isDetail && !edge.missingTarget) {
+    return `「${source}」是「${target}」的子表格：每筆「${target}」底下有多列，在它的表單裡直接填；刪除「${target}」時一起移到回收區。`;
+  }
   return `每筆「${source}」在「${edge.field.label}」選一筆「${target}」；一筆「${target}」可以被多筆「${source}」連到，並在它的詳情下方列出。`;
 }

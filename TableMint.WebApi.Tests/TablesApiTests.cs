@@ -1948,6 +1948,64 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Formula_preview_lists_numeric_columns_and_their_values_even_with_a_syntax_error()
+    {
+        await using var factory = new ApiFactory();
+        using var client = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.NoContent, (await client.PostAsync("/api/demo/orders", null)).StatusCode);
+        var tables = await client.GetFromJsonAsync<JsonElement>("/api/tables");
+        var lines = tables.EnumerateArray().Single(table => table.GetProperty("name").GetString() == "訂單明細");
+        var lineId = lines.GetProperty("id").GetGuid();
+        var subtotalId = lines.GetProperty("fields").EnumerateArray()
+            .Single(field => field.GetProperty("fieldKey").GetString() == "subtotal").GetProperty("id").GetGuid();
+
+        var valid = await (await client.PostAsJsonAsync(
+            $"/api/tables/{lineId}/formulas/preview",
+            new { expression = "{quantity} * 2", fieldId = subtotalId, sampleSize = 3 }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.True(valid.GetProperty("valid").GetBoolean());
+        var columns = valid.GetProperty("columns").EnumerateArray().Select(item => item.GetString()).ToArray();
+        Assert.Contains("quantity", columns);
+        Assert.Contains("unit_price", columns);
+        Assert.DoesNotContain("product_name", columns);
+        Assert.DoesNotContain("subtotal", columns);
+        foreach (var sample in valid.GetProperty("samples").EnumerateArray())
+        {
+            var inputs = sample.GetProperty("inputs");
+            Assert.Equal(inputs.GetProperty("quantity").GetDecimal() * 2, sample.GetProperty("value").GetDecimal());
+            Assert.Equal(JsonValueKind.Number, inputs.GetProperty("unit_price").ValueKind);
+        }
+
+        var lineRecords = await client.GetFromJsonAsync<JsonElement>($"/api/tables/{lineId}/records?pageSize=50");
+        var lastIds = lineRecords.GetProperty("items").EnumerateArray().Take(2).Select(item => item.GetProperty("id").GetGuid()).ToArray();
+        var forPage = await (await client.PostAsJsonAsync(
+            $"/api/tables/{lineId}/formulas/preview",
+            new { expression = "{quantity} * 2", recordIds = lastIds }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(
+            lastIds.OrderBy(id => id),
+            forPage.GetProperty("samples").EnumerateArray().Select(item => item.GetProperty("recordId").GetGuid()).OrderBy(id => id));
+
+        var textLookup = await (await client.PostAsJsonAsync(
+            $"/api/tables/{lineId}/formulas/preview",
+            new { expression = "{product_name} * 2", sampleSize = 1 }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(textLookup.GetProperty("valid").GetBoolean());
+
+        var broken = await (await client.PostAsJsonAsync(
+            $"/api/tables/{lineId}/formulas/preview",
+            new { expression = "({quantity} * 2", sampleSize = 3 }))
+            .Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.False(broken.GetProperty("valid").GetBoolean());
+        Assert.Contains("subtotal", broken.GetProperty("columns").EnumerateArray().Select(item => item.GetString()));
+        Assert.Equal(3, broken.GetProperty("samples").GetArrayLength());
+        Assert.All(broken.GetProperty("samples").EnumerateArray(), sample =>
+            Assert.Equal(JsonValueKind.Null, sample.GetProperty("value").ValueKind));
+    }
+
+    [Fact]
     public async Task Viewer_cannot_change_a_formula()
     {
         await using var factory = new WorkspaceApiFactory();
