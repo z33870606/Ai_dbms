@@ -94,7 +94,7 @@ try {
   await step('修改算式時 Esc 取消不改', async () => {
     const header = page.locator('.grid-table thead th').filter({ hasText: /^小計/ });
     await header.hover();
-    await header.locator('.grid-th-menu').click();
+    await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
     const bar = page.locator('.grid-formula-bar');
     await bar.getByLabel('算式').fill('[單價] × 3');
     await page.locator('td', { hasText: '10 × 3 = 30' }).waitFor();
@@ -119,7 +119,7 @@ try {
     await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
     const header = page.locator('.grid-table thead th').filter({ hasText: /^小計/ });
     await header.hover();
-    await header.locator('.grid-th-menu').click();
+    await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
     const editor = page.locator('.grid-formula-bar').getByLabel('算式');
     assert.match(await editor.inputValue(), /\[數量\]/);
     await editor.fill('ROUND([數量] × [單價] × 1.05, 1)');

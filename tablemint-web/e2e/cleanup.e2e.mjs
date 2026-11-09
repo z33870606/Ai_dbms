@@ -102,7 +102,7 @@ try {
     await page.goto(`${base}/#table-${parent.id}`);
     const header = page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: /^客戶$/ }) });
     await header.hover();
-    await header.locator('.grid-th-menu').click();
+    await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
     const dialog = page.locator('.side-panel, [role=dialog]').last();
     await dialog.locator('.field-relation', { hasText: `連到${name}客戶` }).waitFor();
     assert.equal(await dialog.getByRole('button', { name: /往左移|往右移/ }).count(), 0);
@@ -217,7 +217,7 @@ try {
     const openSettings = async label => {
       const header = page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: new RegExp(`^${label}$`) }) });
       await header.hover();
-      await header.locator('.grid-th-menu').click();
+      await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
       return page.locator('.side-panel').last();
     };
     let dialog = await openSettings('電話');

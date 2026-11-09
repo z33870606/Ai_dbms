@@ -1,26 +1,45 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api';
-import { canEditRecords } from '../store';
+import { canEditRecords, confirmAction } from '../store';
+import LinkPicker from './LinkPicker.vue';
 import SidePanel from './SidePanel.vue';
-import { operators, operatorNames, queryDefinition } from '../viewQuery';
-const props = defineProps({ table: { type: Object, required: true } });
-const emit = defineEmits(['apply']);
-const views = ref([]), selected = ref(''), name = ref(''), version = ref(0);
-const filters = ref([]), sorts = ref([]), ids = ref([]);
-const formats = ref([]);
-const expanded = ref(false), busy = ref(false), error = ref(''), notice = ref('');
-const conflict = ref(false), pending = ref(null), baseline = ref('');
-const appliedSummary = ref('預設列表');
-let unloadAllowed = false;
-const snapshot = () => JSON.stringify({ name: name.value, filters: filters.value, sorts: sorts.value, ids: ids.value, formats: formats.value });
-const dirty = computed(() => baseline.value !== snapshot());
+import { operators, operatorNames, readyDefinition } from '../viewQuery';
+
+// 檢視：篩選、排序、醒目顯示與顯示欄位。改了畫面立刻跟著變（像 Excel 的篩選），要留給大家用才「存成檢視」。
+// 「全部資料」的顯示欄位是個人設定（存此瀏覽器，改了就存）；選了已存的檢視時，欄位跟著檢視走。
+const props = defineProps({
+  table: { type: Object, required: true },
+  defaultIds: { type: Array, default: () => [] }, // 「全部資料」時的個人顯示欄位（依順序）
+});
+const emit = defineEmits(['apply', 'personal-ids']);
+const views = ref([]), selected = ref(''), version = ref(0);
+const filters = ref([]), sorts = ref([]), ids = ref([]), formats = ref([]);
+const expanded = ref(false), busy = ref(false), error = ref(''), conflict = ref(false);
+const naming = ref(false), newName = ref(''), nameInput = ref(null);
+const baseline = ref('');
 const fields = computed(() => props.table.fields.filter(f => f.isActive));
 const queryFields = computed(() => fields.value.filter(f => f.type !== 'lookup'));
+const numberFields = computed(() => queryFields.value.filter(f => ['number', 'formula'].includes(f.type)));
 const field = id => fields.value.find(f => f.id === id);
-const ordered = computed(() => ids.value.map(field).filter(Boolean));
-function reset() {
-  filters.value = []; sorts.value = []; formats.value = []; ids.value = fields.value.map(f => f.id); name.value = ''; version.value = 0;
+const current = computed(() => views.value.find(v => v.id === selected.value) || null);
+const canSave = computed(() => canEditRecords());
+
+// 只有條件（與已存檢視的欄位）算「改過」；「全部資料」的個人欄位不算。
+const readyFormats = () => formats.value.filter(f => f.threshold !== '' && f.threshold != null && Number.isFinite(Number(f.threshold)))
+  .map(f => ({ fieldId: f.fieldId, operator: f.operator, threshold: Number(f.threshold) }));
+const snapshot = () => {
+  const ready = readyDefinition(filters.value, sorts.value, ids.value, fields.value);
+  return JSON.stringify({ filters: ready.filters, sorts: ready.sorts, formats: readyFormats(), ids: selected.value ? ready.visibleFieldIds : null });
+};
+const changed = computed(() => baseline.value !== snapshot());
+const activeCount = computed(() => readyDefinition(filters.value, [], [], fields.value).filters.length + sorts.value.length);
+
+function setState(view) {
+  filters.value = JSON.parse(JSON.stringify(view?.definition.filters || []));
+  sorts.value = JSON.parse(JSON.stringify(view?.definition.sorts || []));
+  formats.value = JSON.parse(JSON.stringify(view?.definition.formats || []));
+  ids.value = view ? [...(view.definition.visibleFieldIds || fields.value.map(f => f.id))] : [...props.defaultIds];
   baseline.value = snapshot();
 }
 async function load() {
@@ -30,165 +49,201 @@ async function load() {
   finally { busy.value = false; }
 }
 function choose(id) {
-  selected.value = id;
-  error.value = ''; notice.value = ''; conflict.value = false; pending.value = null;
-  const view = views.value.find(v => v.id === selected.value);
-  if (!view) { selected.value = ''; reset(); appliedSummary.value = '預設列表'; emit('apply', null); return; }
-  name.value = view.name; version.value = view.version;
-  filters.value = JSON.parse(JSON.stringify(view.definition.filters || []));
-  sorts.value = JSON.parse(JSON.stringify(view.definition.sorts || []));
-  ids.value = [...(view.definition.visibleFieldIds || fields.value.map(f => f.id))];
-  formats.value = JSON.parse(JSON.stringify(view.definition.formats || []));
-  baseline.value = snapshot();
-  apply();
+  selected.value = views.value.some(v => v.id === id) ? id : '';
+  error.value = ''; conflict.value = false; naming.value = false;
+  setState(current.value);
+  applyNow();
 }
-function requestChoose(event) {
-  const id = event.target.value;
-  event.target.value = selected.value;
-  if (id === selected.value) return;
-  if (dirty.value) pending.value = { kind: 'choose', id };
-  else choose(id);
+
+// 套用：不完整的條件（還沒填值）先略過，填好就生效。
+function applyNow() {
+  clearTimeout(timer);
+  const definition = readyDefinition(filters.value, sorts.value, ids.value, fields.value);
+  const highlights = readyFormats();
+  const plain = !selected.value && !definition.filters.length && !definition.sorts.length && !highlights.length;
+  emit('apply', plain ? null : { ...definition, formats: highlights });
 }
-async function confirmPending() {
-  const action = pending.value;
-  if (!action) return;
-  pending.value = null;
-  if (action.kind === 'choose') choose(action.id);
-  if (action.kind === 'reset') choose('');
-  if (action.kind === 'reload' && await load()) choose(selected.value);
-  if (action.kind === 'delete') await remove();
+let timer = 0;
+watch([filters, sorts, formats], () => { clearTimeout(timer); timer = setTimeout(applyNow, 300); }, { deep: true });
+watch(ids, () => {
+  if (!selected.value) emit('personal-ids', [...ids.value]);
+  applyNow();
+}, { deep: true });
+watch(() => props.defaultIds.join(','), () => {
+  if (selected.value || props.defaultIds.join(',') === ids.value.join(',')) return;
+  ids.value = [...props.defaultIds];
+});
+onBeforeUnmount(() => clearTimeout(timer));
+
+function revert() { setState(current.value); applyNow(); }
+function startNaming() {
+  naming.value = true; newName.value = ''; error.value = '';
+  setTimeout(() => nameInput.value?.focus());
 }
-function beforeUnload(event) {
-  if (dirty.value && !unloadAllowed) { event.preventDefault(); event.returnValue = ''; }
+function definitionToSave() {
+  const definition = readyDefinition(filters.value, sorts.value, ids.value, fields.value);
+  if (definition.filters.length !== filters.value.length) throw new Error('有條件還沒填好');
+  return { ...definition, formats: readyFormats() };
 }
-window.addEventListener('beforeunload', beforeUnload);
-onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
-function definition() {
-  if (formats.value.some(f => f.threshold === '' || !Number.isFinite(Number(f.threshold)))) throw new Error('請填入條件格式的數字門檻');
-  return { ...queryDefinition(filters.value, sorts.value, ids.value, fields.value), formats: formats.value.map(f => ({ ...f, threshold: Number(f.threshold) })) };
-}
-function apply() {
-  error.value = ''; notice.value = '';
-  try {
-    if (!ids.value.length) throw new Error('至少顯示一欄');
-    emit('apply', definition());
-    appliedSummary.value = `${filters.value.length} 個篩選 · ${sorts.value.length} 個排序 · ${ids.value.length} 欄 · ${formats.value.length} 個格式`;
-    return true;
-  }
-  catch (caught) { error.value = caught.message; }
-}
-async function save(copy = false) {
+async function save(asNew) {
   if (busy.value) return;
-  error.value = ''; notice.value = '';
-  if (!name.value.trim()) { error.value = '請填寫檢視名稱'; return; }
-  if (!ids.value.length) { error.value = '至少顯示一欄'; return; }
+  error.value = '';
+  const name = asNew ? newName.value.trim() : current.value?.name;
+  if (!name) { error.value = '請填檢視名稱'; return; }
   busy.value = true;
   try {
-    const id = !copy && selected.value;
+    const id = !asNew && selected.value;
     const saved = await api(`/api/tables/${props.table.id}/views${id ? '/' + id : ''}`, {
-      method: id ? 'PUT' : 'POST', body: { name: name.value.trim(), definition: definition(), expectedVersion: version.value },
+      method: id ? 'PUT' : 'POST', body: { name, definition: definitionToSave(), expectedVersion: id ? version.value : 0 },
     });
     views.value = [...views.value.filter(view => view.id !== saved.id), saved];
     selected.value = saved.id; version.value = saved.version;
-    baseline.value = snapshot(); conflict.value = false;
-    apply(); notice.value = '共用檢視已儲存';
+    baseline.value = snapshot(); conflict.value = false; naming.value = false;
+    applyNow();
   } catch (caught) {
     conflict.value = caught.status === 409;
-    error.value = conflict.value ? '檢視已被其他人修改。你的草稿保留，可另存新檢視，或放棄草稿載入最新版本。' : caught.message;
-  }
-  finally { busy.value = false; }
+    error.value = conflict.value ? '這個檢視剛被別人改過' : caught.message;
+  } finally { busy.value = false; }
+}
+async function loadLatest() {
+  if (await load()) choose(selected.value);
 }
 async function remove() {
-  if (!selected.value || busy.value) return;
+  const view = current.value;
+  if (!view || busy.value || !await confirmAction(`刪除檢視「${view.name}」？`, '資料不會刪除。', '刪除檢視')) return;
   busy.value = true;
   try {
-    await api(`/api/tables/${props.table.id}/views/${selected.value}?expectedVersion=${version.value}`, { method: 'DELETE' });
-    views.value = views.value.filter(view => view.id !== selected.value);
-    choose(''); notice.value = '共用檢視已刪除，資料保留';
-  }
-  catch (caught) { error.value = caught.message; }
+    await api(`/api/tables/${props.table.id}/views/${view.id}?expectedVersion=${view.version}`, { method: 'DELETE' });
+    views.value = views.value.filter(item => item.id !== view.id);
+    choose('');
+  } catch (caught) { error.value = caught.status === 409 ? '這個檢視剛被別人改過' : caught.message; }
   finally { busy.value = false; }
 }
-function toggle(id) { ids.value = ids.value.includes(id) ? ids.value.filter(x => x !== id) : [...ids.value, id]; }
-function move(i, delta) { const j = i + delta; if (j < 0 || j >= ids.value.length) return; [ids.value[i], ids.value[j]] = [ids.value[j], ids.value[i]]; }
-watch(() => props.table.id, () => { selected.value = ''; reset(); load(); }, { immediate: true });
-defineExpose({ openSettings: () => { expanded.value = true; }, hasDraft: () => dirty.value, allowUnload: value => { unloadAllowed = value; } });
+watch(current, view => { version.value = view?.version || 0; });
+
+// 顯示欄位：勾選顯示，拖拉（或在 ⠿ 上按上下鍵）調整順序。
+const columns = computed(() => [...ids.value.map(field).filter(Boolean), ...fields.value.filter(f => !ids.value.includes(f.id))]);
+function toggle(id) {
+  if (ids.value.includes(id)) { if (ids.value.length > 1) ids.value = ids.value.filter(x => x !== id); }
+  else {
+    const order = columns.value.map(f => f.id);
+    ids.value = order.filter(x => x === id || ids.value.includes(x));
+  }
+}
+function moveColumn(from, to) {
+  const order = columns.value.map(f => f.id);
+  if (to < 0 || to >= order.length || from === to) return;
+  const [item] = order.splice(from, 1);
+  order.splice(to, 0, item);
+  ids.value = order.filter(x => ids.value.includes(x));
+}
+const dragging = ref(-1);
+function onHandleKey(event, index) {
+  if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    const target = index + (event.key === 'ArrowUp' ? -1 : 1);
+    moveColumn(index, target);
+    nextTick(() => document.querySelectorAll('.view-column-handle')[target]?.focus());
+  }
+}
+
+// 表頭選單用：直接排序或加一個篩選。
+function sortBy(fieldId, direction) {
+  sorts.value = [{ fieldId, direction }];
+}
+function filterBy(fieldId) {
+  const target = field(fieldId);
+  if (!target) return;
+  filters.value.push({ fieldId, operator: target.type === 'text' ? 'contains' : 'eq', value: '' });
+  expanded.value = true;
+  setTimeout(() => document.querySelector('.view-filter:last-of-type [aria-label="篩選值"], .view-filter:last-of-type input')?.focus(), 50);
+}
+const sortState = computed(() => sorts.value[0] || null);
+
+watch(() => props.table.id, async () => {
+  selected.value = ''; naming.value = false; conflict.value = false;
+  setState(null);
+  await load();
+}, { immediate: true });
+defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy, sortState, hasDraft: () => false, allowUnload: () => {} });
 </script>
 
 <template>
   <section class="view-panel">
     <div class="table-toolbar" aria-label="資料表工具列">
-      <label class="toolbar-view">共用檢視 <select :value="selected" class="form-select" aria-label="共用檢視" :disabled="busy" @change="requestChoose"><option value="">預設列表</option><option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option></select></label>
-      <button class="btn btn-outline-secondary" type="button" :aria-expanded="expanded" @click="expanded = true">檢視設定<span v-if="dirty"> · 草稿</span></button>
+      <label class="toolbar-view">檢視 <select :value="selected" class="form-select" aria-label="檢視" :disabled="busy" @change="choose($event.target.value)"><option value="">全部資料</option><option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option></select></label>
+      <button class="btn btn-outline-secondary" type="button" :aria-expanded="expanded" @click="expanded = true">篩選與排序<span v-if="activeCount" class="view-count">{{ activeCount }}</span></button>
       <slot name="search" />
       <div class="table-toolbar-actions"><slot name="actions" /></div>
     </div>
-    <div v-if="appliedSummary !== '預設列表' || busy || dirty || notice" class="view-summary" aria-live="polite">
-      <span v-if="appliedSummary !== '預設列表'">{{ appliedSummary }}</span>
-      <span v-if="busy">處理中…</span>
-      <span v-if="dirty">設定草稿尚未儲存為共用檢視</span>
-      <span v-if="notice">{{ notice }}</span>
+    <div v-if="changed && !expanded" class="view-changed" role="status">
+      <span>{{ selected ? `已改「${current?.name}」` : '已套用條件' }}</span>
+      <template v-if="canSave">
+        <button v-if="selected" type="button" class="btn btn-link btn-sm" :disabled="busy || conflict" @click="save(false)">更新檢視</button>
+        <button type="button" class="btn btn-link btn-sm" :disabled="busy" @click="expanded = true; startNaming()">{{ selected ? '另存新檢視' : '存成檢視' }}</button>
+      </template>
+      <button type="button" class="btn btn-link btn-sm" @click="revert">{{ selected ? '還原' : '清除條件' }}</button>
+      <span v-if="error" class="text-danger">{{ error }} <button v-if="conflict" type="button" class="btn btn-link btn-sm" @click="loadLatest">載入最新</button></span>
     </div>
-    <div v-if="pending && !expanded" class="view-pending" role="alert">
-      <p>切換檢視會放棄目前的設定草稿。</p>
-      <button type="button" class="btn btn-outline-danger btn-sm" @click="confirmPending">放棄草稿並切換</button>
-      <button type="button" class="btn btn-outline-secondary btn-sm" @click="pending = null">保留草稿</button>
-    </div>
-    <div v-if="error && !expanded" class="view-feedback" role="alert">{{ error }} <button type="button" class="btn btn-link btn-sm" @click="expanded = true">開啟設定處理</button></div>
-    <SidePanel v-if="expanded" title="檢視設定" @close="expanded = false; pending = null">
-      <p class="small text-secondary">關閉後保留本表設定草稿。套用只影響目前畫面；儲存共用檢視會影響工作區成員。</p>
-      <p v-if="error" class="text-danger" role="alert">{{ error }}</p>
-      <p v-if="notice" role="status">{{ notice }}</p>
-      <div v-if="pending" class="view-pending" role="alert">
-        <p>{{ pending.kind === 'delete' ? '刪除後所有成員都無法再使用這個檢視；資料不會刪除。' : '這會放棄目前草稿，改用最新保存的設定。' }}</p>
-        <button type="button" class="btn btn-outline-danger btn-sm" @click="confirmPending">{{ pending.kind === 'delete' ? '確認刪除檢視' : '確認放棄草稿' }}</button>
-        <button type="button" class="btn btn-outline-secondary btn-sm" @click="pending = null">取消</button>
-      </div>
-      <div class="d-flex flex-wrap gap-2 mb-3">
-        <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="busy" @click="load">重新載入檢視清單</button>
-        <button class="btn btn-outline-secondary btn-sm" type="button" :disabled="busy" @click="pending = { kind: 'reset' }">重設為預設列表</button>
-        <button v-if="selected" class="btn btn-outline-secondary btn-sm" type="button" :disabled="busy" @click="pending = { kind: 'reload' }">放棄草稿並載入最新版本</button>
-      </div>
-      <slot name="personal-columns" />
-    <fieldset :disabled="busy" class="view-settings">
-      <h3 class="h6">全部條件都符合（AND）</h3>
-      <div v-for="(filter, i) in filters" :key="i" class="d-flex gap-2 mb-2 view-filter">
-        <select v-model="filter.fieldId" aria-label="篩選欄位" class="form-select" @change="filter.operator = 'eq'; filter.value = ''"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-        <select v-model="filter.operator" aria-label="比較方式" class="form-select"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
-        <template v-if="!['empty', 'notEmpty'].includes(filter.operator)">
-          <select v-if="field(filter.fieldId)?.type === 'singleSelect'" v-model="filter.value" aria-label="篩選值" class="form-select"><option v-for="o in field(filter.fieldId).options" :value="o.value" :key="o.value">{{ o.label }}</option></select>
-          <input v-else v-model="filter.value" aria-label="篩選值" class="form-control" :type="field(filter.fieldId)?.type === 'date' ? 'date' : ['number','formula'].includes(field(filter.fieldId)?.type) ? 'number' : 'text'" :placeholder="field(filter.fieldId)?.type === 'link' ? '連結資料的 Id' : '比較值'">
-        </template>
-        <button class="btn btn-outline-secondary" type="button" @click="filters.splice(i, 1)">移除</button>
-      </div>
-      <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!queryFields.length || filters.length >= 20" @click="filters.push({ fieldId: queryFields[0].id, operator: 'eq', value: '' })">新增篩選條件</button>
-      <h3 class="h6 mt-3">欄位排序（由上而下優先）</h3>
-      <div v-for="(sort, i) in sorts" :key="i" class="d-flex gap-2 mb-2">
-        <select v-model="sort.fieldId" aria-label="排序欄位" class="form-select"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-        <select v-model="sort.direction" aria-label="排序方向" class="form-select"><option value="asc">遞增</option><option value="desc">遞減</option></select>
-        <button class="btn btn-outline-secondary" type="button" @click="sorts.splice(i, 1)">移除</button>
-      </div>
-      <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!queryFields.length || sorts.length >= 10" @click="sorts.push({ fieldId: queryFields[0].id, direction: 'asc' })">新增排序</button>
-      <p class="small text-secondary mt-2">空值排最後。帶入欄位可顯示，但不支援篩選與排序。</p>
-      <h3 class="h6">條件格式（符合時以黃色醒目顯示）</h3>
-      <div v-for="(format,i) in formats" :key="i" class="d-flex gap-2 mb-2">
-        <select v-model="format.fieldId" class="form-select" aria-label="醒目欄位"><option v-for="f in queryFields.filter(f => ['number','formula'].includes(f.type))" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-        <select v-model="format.operator" class="form-select" aria-label="醒目條件"><option value="lt">低於</option><option value="gt">高於</option></select>
-        <input v-model="format.threshold" type="number" step="any" class="form-control" aria-label="醒目門檻">
-        <button type="button" class="btn btn-outline-secondary" @click="formats.splice(i,1)">移除</button>
-      </div>
-      <button type="button" class="btn btn-sm btn-outline-secondary mb-3" :disabled="!queryFields.some(f => ['number','formula'].includes(f.type)) || formats.length >= 20" @click="formats.push({fieldId:queryFields.find(f => ['number','formula'].includes(f.type)).id,operator:'lt',threshold:0})">新增條件格式</button>
-      <h3 class="h6">顯示欄位與順序</h3>
-      <div class="d-flex flex-wrap gap-3"><label v-for="f in fields" :key="f.id"><input type="checkbox" :checked="ids.includes(f.id)" @change="toggle(f.id)"> {{ f.label }}</label></div>
-      <div class="d-flex flex-wrap gap-2 mt-2"><span v-for="(f,i) in ordered" :key="f.id" class="border rounded p-1">{{ f.label }} <button type="button" :aria-label="`將${f.label}往左移`" :disabled="i===0" @click="move(i,-1)">←</button> <button type="button" :aria-label="`將${f.label}往右移`" :disabled="i===ordered.length-1" @click="move(i,1)">→</button></span></div>
+
+    <SidePanel v-if="expanded" title="篩選與排序" @close="expanded = false; naming = false">
+      <fieldset :disabled="busy" class="view-settings">
+        <h3 class="h6">篩選</h3>
+        <div v-for="(filter, i) in filters" :key="i" class="view-filter">
+          <select v-model="filter.fieldId" aria-label="篩選欄位" class="form-select" @change="filter.operator = 'eq'; filter.value = ''"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+          <select v-model="filter.operator" aria-label="比較方式" class="form-select view-narrow"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
+          <template v-if="!['empty', 'notEmpty'].includes(filter.operator)">
+            <select v-if="field(filter.fieldId)?.type === 'singleSelect'" v-model="filter.value" aria-label="篩選值" class="form-select"><option value="" disabled>選擇</option><option v-for="o in field(filter.fieldId).options" :value="o.value" :key="o.value">{{ o.label }}</option></select>
+            <LinkPicker v-else-if="field(filter.fieldId)?.type === 'link'" v-model="filter.value" class="view-filter-link" :linked-table-id="field(filter.fieldId).linkedTableId" />
+            <input v-else v-model="filter.value" aria-label="篩選值" class="form-control" :type="field(filter.fieldId)?.type === 'date' ? 'date' : ['number','formula'].includes(field(filter.fieldId)?.type) ? 'number' : 'text'">
+          </template>
+          <button class="btn btn-link btn-sm view-remove" type="button" :aria-label="`移除第 ${i + 1} 個篩選`" @click="filters.splice(i, 1)">×</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-light" :disabled="!queryFields.length || filters.length >= 20" @click="filterBy(queryFields[0].id)">＋ 篩選</button>
+
+        <h3 class="h6 mt-4">排序</h3>
+        <div v-for="(sort, i) in sorts" :key="i" class="view-filter">
+          <select v-model="sort.fieldId" aria-label="排序欄位" class="form-select"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+          <select v-model="sort.direction" aria-label="排序方向" class="form-select view-narrow"><option value="asc">由小到大</option><option value="desc">由大到小</option></select>
+          <button class="btn btn-link btn-sm view-remove" type="button" :aria-label="`移除第 ${i + 1} 個排序`" @click="sorts.splice(i, 1)">×</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-light" :disabled="!queryFields.length || sorts.length >= 10" @click="sorts.push({ fieldId: queryFields[0].id, direction: 'asc' })">＋ 排序</button>
+
+        <h3 class="h6 mt-4">醒目顯示</h3>
+        <div v-for="(format, i) in formats" :key="i" class="view-filter">
+          <select v-model="format.fieldId" class="form-select" aria-label="醒目欄位"><option v-for="f in numberFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+          <select v-model="format.operator" class="form-select view-narrow" aria-label="醒目條件"><option value="lt">低於</option><option value="gt">高於</option></select>
+          <input v-model="format.threshold" type="number" step="any" class="form-control" aria-label="醒目門檻">
+          <button type="button" class="btn btn-link btn-sm view-remove" :aria-label="`移除第 ${i + 1} 個醒目顯示`" @click="formats.splice(i, 1)">×</button>
+        </div>
+        <button type="button" class="btn btn-sm btn-light" :disabled="!numberFields.length || formats.length >= 20" @click="formats.push({ fieldId: numberFields[0].id, operator: 'lt', threshold: '' })">＋ 醒目顯示</button>
+
+        <h3 class="h6 mt-4">顯示欄位</h3>
+        <ul class="view-columns">
+          <li v-for="(f, i) in columns" :key="f.id" :class="{ dragging: dragging === i }" draggable="true"
+            @dragstart="dragging = i" @dragend="dragging = -1" @dragover.prevent @drop.prevent="moveColumn(dragging, i); dragging = -1">
+            <button type="button" class="view-column-handle" :aria-label="`移動「${f.label}」`" title="拖拉或按上下鍵移動" @keydown="onHandleKey($event, i)">⠿</button>
+            <label><input type="checkbox" :checked="ids.includes(f.id)" :disabled="ids.length === 1 && ids.includes(f.id)" @change="toggle(f.id)"> {{ f.label }}</label>
+          </li>
+        </ul>
+      </fieldset>
+
       <div class="view-settings-footer">
-        <button type="button" class="btn btn-mint" @click="apply">套用條件</button>
-        <template v-if="canEditRecords()"><input v-model="name" aria-label="檢視名稱" placeholder="檢視名稱" maxlength="200" class="form-control w-auto">
-          <button type="button" class="btn btn-outline-secondary" :disabled="conflict" @click="save(false)">儲存共用檢視</button>
-          <button v-if="selected" type="button" class="btn btn-outline-secondary" @click="save(true)">另存新檢視</button>
-          <button v-if="selected" type="button" class="btn btn-outline-danger" @click="pending = { kind: 'delete' }">刪除檢視</button></template>
+        <p v-if="error" class="text-danger mb-2" role="alert">{{ error }} <button v-if="conflict" type="button" class="btn btn-link btn-sm" @click="loadLatest">載入最新</button></p>
+        <form v-if="naming" class="d-flex gap-2" @submit.prevent="save(true)">
+          <input ref="nameInput" v-model="newName" aria-label="檢視名稱" placeholder="檢視名稱" maxlength="200" class="form-control">
+          <button type="submit" class="btn btn-mint" :disabled="busy">儲存</button>
+          <button type="button" class="btn btn-link" @click="naming = false">取消</button>
+        </form>
+        <div v-else class="d-flex flex-wrap gap-2 align-items-center">
+          <template v-if="canSave">
+            <button v-if="selected && changed" type="button" class="btn btn-mint" :disabled="busy || conflict" @click="save(false)">更新「{{ current?.name }}」</button>
+            <button v-if="changed || selected" type="button" class="btn" :class="selected && changed ? 'btn-outline-secondary' : 'btn-mint'" :disabled="busy" @click="startNaming">{{ selected ? '另存新檢視' : '存成檢視' }}</button>
+          </template>
+          <button v-if="changed" type="button" class="btn btn-link" @click="revert">{{ selected ? '還原' : '清除條件' }}</button>
+          <button v-if="selected && canSave" type="button" class="btn btn-link text-danger ms-auto" :disabled="busy" @click="remove">刪除檢視</button>
+        </div>
       </div>
-    </fieldset>
     </SidePanel>
   </section>
 </template>

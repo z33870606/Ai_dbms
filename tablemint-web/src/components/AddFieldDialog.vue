@@ -19,7 +19,7 @@ async function changeMode(next) {
 }
 function discardMode() { if (!props.busy && !editor.value?.isBusy?.()) { mode.value = pending.value; pending.value = ''; } }
 defineExpose({ hasDraft: () => !!editor.value?.hasDraft?.(), isBusy: () => !!editor.value?.isBusy?.() });
-// 子表格從表頭「＋」→ 子表格、上層表單「＋ 加子表格」或關聯圖建立；這時只顯示子表格精靈。
+// 子表格從表頭「＋」→ 子表格或關聯圖建立；這時只顯示子表格精靈。
 // 計算欄在格線上建；對既有連結加自動帶入在該連結欄的「欄位設定」。
 const modes = [
   ['batch', '一般欄位'],

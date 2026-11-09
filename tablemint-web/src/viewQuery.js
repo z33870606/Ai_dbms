@@ -9,19 +9,26 @@ export function matchesFormat(field, value, formats) {
   if (typeof value !== 'number' || !Number.isFinite(value)) return false;
   return formats.some(f => f.fieldId === field.id && (f.operator === 'lt' ? value < f.threshold : f.operator === 'gt' && value > f.threshold));
 }
-export function queryDefinition(filters, sorts, ids, fields) {
+/**
+ * 畫面即時套用用：還沒填好的條件（沒有值、數字不合法、欄位已刪）先略過，不擋其他條件。
+ * 已存檢視的欄位順序照 ids；找不到的欄位與排序也略過。
+ */
+export function readyDefinition(filters, sorts, ids, fields) {
+  const byId = id => fields.find(field => field.id === id);
+  const ready = (filters || []).flatMap(f => {
+    const field = byId(f.fieldId);
+    if (!field || !operators(field).includes(f.operator)) return [];
+    if (['empty', 'notEmpty'].includes(f.operator)) return [{ fieldId: f.fieldId, operator: f.operator }];
+    if (f.value === '' || f.value == null) return [];
+    if (['number', 'formula'].includes(field.type)) {
+      const value = Number(f.value);
+      return Number.isFinite(value) ? [{ fieldId: f.fieldId, operator: f.operator, value }] : [];
+    }
+    return [{ fieldId: f.fieldId, operator: f.operator, value: f.value }];
+  });
   return {
-    filters: filters.map(f => {
-      const field = fields.find(x => x.id === f.fieldId);
-      if (!field || !operators(field).includes(f.operator)) throw new Error('請選擇有效欄位與比較方式');
-      if (['empty', 'notEmpty'].includes(f.operator)) return { fieldId: f.fieldId, operator: f.operator };
-      let value = f.value;
-      if (['number', 'formula'].includes(field.type)) {
-        if (value === '' || value == null || !Number.isFinite(Number(value))) throw new Error('請填入有效數字');
-        value = Number(value);
-      }
-      return { fieldId: f.fieldId, operator: f.operator, value };
-    }),
-    sorts: sorts.map(s => ({ ...s })), visibleFieldIds: [...ids],
+    filters: ready,
+    sorts: (sorts || []).filter(s => byId(s.fieldId)).map(s => ({ ...s })),
+    visibleFieldIds: (ids || []).filter(id => byId(id)),
   };
 }

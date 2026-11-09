@@ -1,5 +1,6 @@
 using System.Text.Json;
 using TableMint.Application.Abstractions;
+using TableMint.Application.Dashboards;
 using TableMint.Application.Errors;
 using TableMint.Application.History;
 using TableMint.Application.Imports;
@@ -33,6 +34,7 @@ public sealed class TemplateCenter(
     TableManagement tables,
     RecordManagement records,
     SavedViewManagement views,
+    DashboardManagement dashboards,
     TransferExecution execution,
     IRecordRepository repository,
     ITenantContext tenant,
@@ -69,6 +71,10 @@ public sealed class TemplateCenter(
             if (!template.Tables.Any(table => existing.Contains(table.Name + suffix))) return suffix;
         }
     }
+
+    /// <summary>「訂單管理」→「訂單總覽」；名稱不是「○○管理」時加「總覽」。</summary>
+    public static string DashboardName(AppTemplate template) =>
+        (template.Name.EndsWith("管理", StringComparison.Ordinal) ? template.Name[..^2] : template.Name) + "總覽";
 
     private async Task<IReadOnlySet<string>> ExistingNamesAsync(CancellationToken token) =>
         (await tables.ListAsync(token)).Select(table => table.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -118,6 +124,22 @@ public sealed class TemplateCenter(
                 saved.Sorts?.Select(sort => new ViewSort(Field(table, sort.Field).Id, sort.Direction)).ToArray(),
                 Formats: saved.Formats?.Select(format => new ViewFormat(Field(table, format.Field).Id, format.Operator, format.Threshold)).ToArray());
             await views.SaveAsync(table.Id, null, new SaveViewRequest(saved.Name, definition), token);
+        }
+
+        if (template.Dashboard is { Count: > 0 } widgets)
+        {
+            var cards = widgets.Select(widget =>
+            {
+                var table = created[widget.Table];
+                return new DashboardWidget(Guid.NewGuid(), widget.Type, widget.Title, table.Id,
+                    widget.Filters?.Select(filter => new ViewFilter(Field(table, filter.Field).Id, filter.Operator,
+                        filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
+                    widget.Metric,
+                    widget.Value is null ? null : Field(table, widget.Value).Id,
+                    widget.Group is null ? null : Field(table, widget.Group).Id,
+                    widget.Size);
+            }).ToArray();
+            await dashboards.SaveAsync(null, new SaveDashboardRequest(DashboardName(template) + suffix, cards), token);
         }
 
         if (includeSampleData)

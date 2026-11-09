@@ -661,7 +661,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         <DashboardPage v-if="showDashboard" ref="dashboardRef" @create-table="openCreation" />
         <RelationGraph v-else-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
           @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" />
-        <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" @relations="openRelations()" @dashboard="openDashboard()" />
+        <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" />
         <TableWorkspace
           v-else
           ref="workspaceRef"
@@ -676,6 +676,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           @reorder-fields="reorderFields"
           @delete-table="deleteTable"
           @open-relations="openRelations(selectedTable.id)"
+          @open-dashboard="openDashboard()"
           @open-table="selectTable($event).catch(error => showToast(error.message, 'error'))"
           @records-changed="hasRecords = true" />
       </div>

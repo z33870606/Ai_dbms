@@ -2,7 +2,6 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { allocateFieldKey, canManageSchema, getTable, loadTables, lookupDisplay, showToast, store } from '../store';
-import DetailWizard from './DetailWizard.vue';
 import { listWorkspaceTables, subtableTitle, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
@@ -221,13 +220,6 @@ async function addRollup({ linkField, sourceFieldId, label }) {
     schemaBusy.value = false;
   }
 }
-const addingChild = ref(false);
-async function onChildTableCreated(child) {
-  addingChild.value = false;
-  store.tableCache[child.id] = child;
-  await loadTables();
-  showToast(`已建立子表格「${child.name}」`);
-}
 
 async function onChildChanged() {
   if (!props.record?.id) return;
@@ -399,12 +391,6 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
       @add-rollup="addRollup"
       @open-link="emit('open-source', $event)"
       @changed="onChildChanged" />
-    <div v-if="!preview && !readonly && canManageSchema()" class="wide">
-      <button v-if="!addingChild" class="btn btn-sm btn-outline-secondary" type="button" @click="addingChild = true">＋ 加子表格</button>
-      <section v-else class="subtable-adder" aria-label="加子表格">
-        <DetailWizard :table="table" @created="onChildTableCreated" @close="addingChild = false" />
-      </section>
-    </div>
     <div v-if="!preview" class="wide d-flex justify-content-end gap-2 mt-2">
       <button class="btn btn-link" type="button" @click="$emit('close')">{{ readonly ? '關閉' : '取消' }}</button>
       <button v-if="!readonly && !locked" class="btn btn-mint" :disabled="busy || preparing || (record && !hasDataDraft())" type="submit">{{ record ? '儲存變更' : '儲存資料' }}</button>

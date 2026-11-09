@@ -77,13 +77,18 @@ try {
     assert.ok(fresh.fields.some(field => field.label === `${name}項目筆數` && field.rollupSourceFieldId === field.rollupLinkFieldId));
   });
 
-  await step('「＋ 加子表格」在表單內建立新的子表格', async () => {
-    await panel().getByRole('button', { name: '＋ 加子表格' }).click();
-    const adder = panel().locator('.subtable-adder');
-    await adder.locator('input.form-control').first().fill(`${name}附件`);
-    await adder.getByLabel('第 1 個欄位名稱').fill('檔名');
-    await adder.locator('button[type="submit"]').click();
+  await step('表單裡不再有「＋ 加子表格」；從表頭「＋ → 子表格…」建立後，打開上層就出現', async () => {
+    assert.equal(await panel().getByRole('button', { name: '＋ 加子表格' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.locator('.side-panel').waitFor({ state: 'detached' });
+    await page.locator('.grid-addcol button[title="新增欄位"]').click();
+    await page.getByRole('menuitem', { name: /子表格/ }).click();
+    await panel().getByLabel('子表格名稱').fill(`${name}附件`);
+    await panel().getByLabel('第 1 個欄位名稱').fill('檔名');
+    await panel().getByRole('button', { name: '建立子表格', exact: true }).click();
     await page.locator('.toast', { hasText: `已建立子表格「${name}附件」` }).waitFor();
+    await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
+    await page.locator('.grid-table tbody tr').first().locator('.grid-open').click();
     await panel().locator('.subtable', { hasText: `${name}附件` }).waitFor();
     await page.screenshot({ path: `${shots}/st-02-added.png` });
   });

@@ -29,4 +29,6 @@ internal sealed class FixedReportRepository : IReportRepository
 {
     public Task<ReportResult> AggregateAsync(Guid tenantId, Guid tableId, ValidatedQuery query, string? sumKey, string? groupKey, CancellationToken token) =>
         Task.FromResult(new ReportResult(3, sumKey is null ? null : 30, groupKey is null ? [] : [new ReportGroup { Key = "a", Count = 3, Sum = 30 }]));
+    public Task<ReportTotals> TotalsAsync(Guid tenantId, Guid tableId, ValidatedQuery query, IReadOnlyList<string> sumKeys, CancellationToken token) =>
+        Task.FromResult(new ReportTotals(3, sumKeys.Select(_ => 30m).ToList()));
 }

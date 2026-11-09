@@ -95,12 +95,13 @@ try {
   assert.equal(await card(order.name).locator('.rg-card-head').getAttribute('aria-pressed'), 'false');
   await detail().getByRole('heading', { name: '關聯詳情' }).waitFor();
 
-  // 開啟資料表 → 設計 →「在關聯圖查看」回到圖並選取該表；刷新仍在關聯圖。
+  // 開啟資料表 → 側欄「關聯圖」回到圖並自動選取該表（設計頁不再有「在關聯圖查看」）；刷新仍在關聯圖。
   await card(customer.name).locator('.rg-card-head').click();
   await detail().getByRole('button', { name: '開啟資料表', exact: true }).click();
   await page.waitForURL(`**#table-${customer.id}`);
   await page.getByRole('navigation', { name: '工作模式' }).getByRole('button', { name: '設計', exact: true }).click();
-  await page.getByRole('button', { name: '在關聯圖查看', exact: true }).click();
+  assert.equal(await page.getByRole('button', { name: '在關聯圖查看', exact: true }).count(), 0);
+  await page.locator('.sidebar').getByRole('button', { name: '關聯圖', exact: true }).click();
   await page.locator('.rg').waitFor();
   assert.equal(await card(customer.name).locator('.rg-card-head').getAttribute('aria-pressed'), 'true');
   await page.reload(); await page.locator('.rg').waitFor(); await card(customer.name).waitFor();
@@ -108,8 +109,8 @@ try {
   await page.locator('.grid-table').waitFor();
   console.log('PASS keyboard select/clear, open table, back from design mode with focus, refresh keeps graph, sidebar leaves graph');
 
-  // 首頁入口與窄畫面：頁面不水平溢出，圖在自己的容器內捲動。
-  await page.goto(base); await page.locator('.home').getByRole('button', { name: '關聯圖', exact: true }).click(); await page.locator('.rg').waitFor();
+  // 側欄入口與窄畫面：頁面不水平溢出，圖在自己的容器內捲動。
+  await page.goto(base); await page.locator('.sidebar').getByRole('button', { name: '關聯圖', exact: true }).click(); await page.locator('.rg').waitFor();
   await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await page.locator('.rg').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'graph overflows mobile page');
   if (shots) await page.screenshot({ path: `${shots}/relations-390.png` });

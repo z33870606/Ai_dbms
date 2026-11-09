@@ -13,7 +13,8 @@ public sealed record AppTemplate(
     string MainTable,
     IReadOnlyList<TemplateTable> Tables,
     IReadOnlyList<TemplateView> Views,
-    IReadOnlyList<TemplateRow> SampleRows);
+    IReadOnlyList<TemplateRow> SampleRows,
+    IReadOnlyList<TemplateWidget>? Dashboard = null);
 
 /// <param name="Key">範本內部代號，只用來互相引用。</param>
 /// <param name="Name">預設資料表名稱；與工作區衝突時整組加相同編號。</param>
@@ -64,6 +65,17 @@ public sealed record TemplateView(
     IReadOnlyList<TemplateFilter>? Filters = null,
     IReadOnlyList<TemplateSort>? Sorts = null,
     IReadOnlyList<TemplateFormat>? Formats = null);
+
+/// <summary>範本附帶的「○○總覽」儀表板卡片；欄位以範本欄位代號表示，套用時換成實際 Id，經儀表板相同驗證。</summary>
+public sealed record TemplateWidget(
+    string Table,
+    string Type,
+    string Title,
+    string Metric,
+    string? Value = null,
+    string? Group = null,
+    IReadOnlyList<TemplateFilter>? Filters = null,
+    string Size = "small");
 
 /// <summary>範例資料中的連結值，指向同一範本裡先建立的另一筆範例資料。</summary>
 public sealed record TemplateRef(string Table, string Row);

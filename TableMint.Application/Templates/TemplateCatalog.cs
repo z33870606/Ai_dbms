@@ -92,6 +92,11 @@ public static class TemplateCatalog
             Row("lines", null, ("order_id", Ref("orders", "o098")), ("product_id", Ref("products", "cable")), ("quantity", 2)),
             Row("lines", null, ("order_id", Ref("orders", "o097")), ("product_id", Ref("products", "webcam")), ("quantity", 1)),
             Row("lines", null, ("order_id", Ref("orders", "o097")), ("product_id", Ref("products", "stand")), ("quantity", 2)),
+        ],
+        [
+            new("orders", "kpi", "待付款訂單", "count", Filters: [new("status", "eq", "pending")]),
+            new("orders", "kpi", "訂單金額合計", "sum", "total_amount"),
+            new("orders", "bar", "各客戶的訂單金額", "sum", "total_amount", "customer_id", Size: "medium"),
         ]);
 
     private static AppTemplate Repairs() => new(
@@ -160,6 +165,11 @@ public static class TemplateCatalog
             Row("items", null, ("ticket_id", Ref("tickets", "t2")), ("item", "維修工資"), ("kind", "labor"), ("quantity", 1), ("unit_price", 600)),
             Row("items", null, ("ticket_id", Ref("tickets", "t4")), ("item", "控制面板"), ("kind", "part"), ("quantity", 1), ("unit_price", 2400)),
             Row("items", null, ("ticket_id", Ref("tickets", "t4")), ("item", "維修工資"), ("kind", "labor"), ("quantity", 1), ("unit_price", 600)),
+        ],
+        [
+            new("tickets", "kpi", "待派工", "count", Filters: [new("status", "eq", "new")]),
+            new("tickets", "bar", "各技師未完修工單", "count", Group: "technician", Filters: [new("status", "ne", "done")], Size: "medium"),
+            new("tickets", "bar", "各客戶的維修費用", "sum", "total_cost", "customer_id", Size: "medium"),
         ]);
 
     private static AppTemplate Events() => new(
@@ -218,5 +228,10 @@ public static class TemplateCatalog
             Row("registrations", null, ("reg_no", "REG-003"), ("event_id", Ref("events", "workshop")), ("attendee_id", Ref("attendees", "a3")), ("registered_on", "2026-11-03"), ("paid", 500), ("payment_status", "paid"), ("check_in", "no")),
             Row("registrations", null, ("reg_no", "REG-004"), ("event_id", Ref("events", "talk")), ("attendee_id", Ref("attendees", "a1")), ("registered_on", "2026-11-03"), ("paid", 0), ("payment_status", "free"), ("check_in", "yes")),
             Row("registrations", null, ("reg_no", "REG-005"), ("event_id", Ref("events", "talk")), ("attendee_id", Ref("attendees", "a4")), ("registered_on", "2026-11-04"), ("paid", 0), ("payment_status", "free"), ("check_in", "no")),
+        ],
+        [
+            new("registrations", "kpi", "未繳費", "count", Filters: [new("payment_status", "eq", "unpaid")]),
+            new("events", "kpi", "已收金額合計", "sum", "paid_total"),
+            new("events", "bar", "各活動的報名人數", "sum", "registered", "title", Size: "medium"),
         ]);
 }

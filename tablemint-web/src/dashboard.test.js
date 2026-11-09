@@ -22,12 +22,12 @@ test('new widgets pick sensible defaults', () => {
 
 test('titles are suggested from the settings when left blank', () => {
   const widget = { ...newWidget('bar', table), metric: 'sum', valueFieldId: 'f-fee' };
-  assert.equal(suggestTitle(widget, table), '各狀態的維修費用加總');
-  assert.equal(widgetPayload(widget, table).title, '各狀態的維修費用加總');
+  assert.equal(suggestTitle(widget, table), '各狀態的維修費用合計');
+  assert.equal(widgetPayload(widget, table).title, '各狀態的維修費用合計');
   assert.equal(suggestTitle(newWidget('kpi', table), table), '維修工單筆數');
   assert.equal(suggestTitle({ ...newWidget('bar', table) }, table), '各狀態的維修工單筆數');
   const priced = { ...table, fields: table.fields.map(f => f.id === 'f-fee' ? { ...f, label: '維修費用 (NT$)' } : f) };
-  assert.equal(suggestTitle({ ...widget, type: 'kpi', groupFieldId: null }, priced), '維修費用加總');
+  assert.equal(suggestTitle({ ...widget, type: 'kpi', groupFieldId: null }, priced), '維修費用合計');
   assert.equal(widgetPayload({ ...widget, title: '  費用  ' }, table).title, '費用');
 });
 
@@ -59,7 +59,9 @@ test('values format without pretending blanks are zero', () => {
   assert.equal(formatValue(2.34567, 'avg'), '2.35');
   assert.equal(groupLabel('open', table.fields[1]), '處理中');
   assert.equal(groupLabel(null, table.fields[1]), '（空白）');
-  assert.equal(groupLabel('0f8b9c3e-1111-2222-3333-444444444444', { type: 'link' }), '資料 0f8b9c3e');
+  assert.equal(groupLabel('0f8b9c3e-1111-2222-3333-444444444444', { type: 'link' }), '…');
+  assert.equal(groupLabel('0f8b9c3e-1111-2222-3333-444444444444', { type: 'link' }, { '0f8b9c3e-1111-2222-3333-444444444444': '林記餐飲' }), '林記餐飲');
+  assert.equal(chartRows([{ key: 'a', value: 2, count: 2 }], { type: 'link' }, 'count', 10, { a: '王小明' }).rows[0].label, '王小明');
 });
 
 test('chart rows sort by value and merge the rest into an exact other bucket', () => {
