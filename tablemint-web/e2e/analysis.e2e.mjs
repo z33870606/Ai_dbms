@@ -22,7 +22,7 @@ try{
  await api(`/api/tables/${table.id}/records/batch`,'POST',{operations:values.slice(200)});
  await page.goto(`${base}/#table-${table.id}`);await page.getByRole('button',{name:'下一頁',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.grid-table tbody')?.textContent.includes('項目50'));
- await mode('分析').click();await page.getByLabel('報表加總欄位').selectOption(table.fields[1].id);await page.getByLabel('報表分組欄位').selectOption(table.fields[2].id);await sum(216);
+ await mode('分析').click();await page.getByLabel('合計欄位').selectOption(table.fields[1].id);await page.getByLabel('分組欄位').selectOption(table.fields[2].id);await sum(216);
  assert.equal(await total().locator('dd').first().innerText(),'205');
  const negative=page.locator('.report-panel tbody tr').filter({hasText:'支出'});
  assert.equal(await negative.locator('.report-bar').evaluate(e=>e.classList.contains('negative')),true);
@@ -33,19 +33,19 @@ try{
  await mode('資料').click();assert.match(await page.locator('.grid-table tbody').innerText(),/項目50/);await mode('分析').click();await sum(216);
  console.log('PASS all 205 rows, server sum 216, single-select labels, blank/zero/negative groups, page retention');
 
- await page.getByLabel('報表分組欄位').selectOption(table.fields[0].id);
- await page.getByRole('alert').getByText(/分類超過 200 組/).waitFor();assert.equal(await total().count(),0);
- await page.getByRole('button',{name:'調整篩選',exact:true}).click();await page.getByRole('dialog',{name:'檢視設定'}).waitFor();await page.getByRole('button',{name:'關閉檢視設定'}).click();
- await page.getByLabel('報表分組欄位').selectOption(table.fields[2].id);await sum(216);
+ await page.getByLabel('分組欄位').selectOption(table.fields[0].id);
+ await page.getByRole('alert').getByText(/分組超過 200 組/).waitFor();assert.equal(await total().count(),0);
+ await page.getByRole('button',{name:'調整篩選',exact:true}).click();await page.getByRole('dialog',{name:'篩選與排序'}).waitFor();await page.getByRole('button',{name:'關閉篩選與排序'}).click();
+ await page.getByLabel('分組欄位').selectOption(table.fields[2].id);await sum(216);
  console.log('PASS real 200-group limit, no truncated totals, open existing filter panel and recover');
 
  const url=`**/api/tables/${table.id}/reports`;
  await page.route(url,r=>r.fulfill({status:403,json:{detail:'Denied'}}));
- await page.getByRole('button',{name:'更新報表',exact:true}).click();await page.getByText('你目前沒有讀取這份報表的權限。',{exact:true}).waitFor();assert.equal(await total().count(),0);
- assert.equal(await page.getByLabel('報表分組欄位').inputValue(),table.fields[2].id);
- await page.unroute(url);await page.getByRole('button',{name:'重試報表'}).click();await sum(216);
- await page.route(url,r=>r.abort());await page.getByRole('button',{name:'更新報表',exact:true}).click();await page.getByRole('button',{name:'重試報表'}).waitFor();
- await page.unroute(url);await page.getByRole('button',{name:'重試報表'}).click();await sum(216);
+ await page.getByLabel('分組欄位').selectOption('');await page.getByText('你沒有讀取這份資料的權限。',{exact:true}).waitFor();assert.equal(await total().count(),0);
+ assert.equal(await page.getByLabel('分組欄位').inputValue(),'');
+ await page.unroute(url);await page.getByRole('button',{name:'重試',exact:true}).click();await sum(216);
+ await page.route(url,r=>r.abort());await page.getByLabel('分組欄位').selectOption(table.fields[2].id);await page.getByRole('button',{name:'重試',exact:true}).waitFor();
+ await page.unroute(url);await page.getByRole('button',{name:'重試',exact:true}).click();await sum(216);
  console.log('PASS injected permission/network failures clear old results, retain selectors and retry');
 
  let release, reached;
@@ -54,25 +54,25 @@ try{
    if(route.request().postDataJSON().sumFieldId===null){reached();await gate;await route.fulfill({json:{count:999,sum:null,groups:[]}});}
    else await route.continue();
  });
- await page.getByLabel('報表加總欄位').selectOption('');await started;
- assert.equal(await total().count(),0);await page.getByText('報表載入中…',{exact:true}).waitFor();
- await page.getByLabel('報表加總欄位').selectOption(table.fields[1].id);await sum(216);
+ await page.getByLabel('合計欄位').selectOption('');await started;
+ assert.equal(await total().count(),0);await page.getByText('計算中…',{exact:true}).waitFor();
+ await page.getByLabel('合計欄位').selectOption(table.fields[1].id);await sum(216);
  const staleResponse=page.waitForResponse(r=>r.url().endsWith('/reports')&&r.request().postDataJSON().sumFieldId===null);
  release();await staleResponse;await page.waitForTimeout(200);assert.equal(await metric().innerText(),'216');assert.equal(await total().locator('dd').first().innerText(),'205');
  await page.unroute(url);
  console.log('PASS out-of-order response cannot replace latest report');
 
  await page.getByRole('searchbox').fill('不存在的項目');await page.getByText('沒有符合條件的資料。',{exact:true}).waitFor();assert.equal(await total().locator('dd').first().innerText(),'0');
- await page.getByRole('button',{name:'調整篩選',exact:true}).click();await page.getByRole('button',{name:'關閉檢視設定'}).click();
+ await page.getByRole('button',{name:'調整篩選',exact:true}).click();await page.getByRole('button',{name:'關閉篩選與排序'}).click();
  await page.getByRole('searchbox').fill('');await sum(216);
  await page.setViewportSize({width:390,height:844});await page.waitForFunction(()=>getComputedStyle(document.querySelector('.sidebar')).transform==='matrix(1, 0, 0, 1, -236, 0)');assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await page.getByRole('region',{name:'分類統計結果'}).focus();assert.ok(await page.getByRole('region',{name:'分類統計結果'}).evaluate(e=>e===document.activeElement));
+ await page.getByRole('region',{name:'分組結果'}).focus();assert.ok(await page.getByRole('region',{name:'分組結果'}).evaluate(e=>e===document.activeElement));
  await page.keyboard.press('ArrowRight');
  if(shots)await page.screenshot({path:`${shots}/batch5-groups-390.png`});
  await page.reload();await mode('分析').click();await total().waitFor();assert.equal(await total().locator('dd').first().innerText(),'205');
- assert.equal(await page.getByLabel('報表加總欄位').inputValue(),'');
+ assert.equal(await page.getByLabel('合計欄位').inputValue(),'');
  const empty=await api('/api/tables','POST',{name:`空分析${Date.now()}`,fields:[{fieldKey:'name',label:'名稱',type:'text'}]});
- await page.goto(`${base}/#table-${empty.id}`);await mode('分析').click();await page.getByText('還沒有資料可供統計。',{exact:true}).waitFor();
+ await page.goto(`${base}/#table-${empty.id}`);await mode('分析').click();await page.getByText('還沒有資料。',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);
  console.log('PASS search no-match/clear, mobile horizontal result region, refresh data and explicit unsaved report choices, empty table');
 }catch(e){if(shots)await page.screenshot({path:`${shots}/batch5-failure.png`});throw e;}finally{await browser.close();}

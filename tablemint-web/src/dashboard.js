@@ -2,7 +2,7 @@
 import { operators } from './viewQuery.js';
 
 export const MAX_WIDGETS = 24;
-export const metricNames = { count: '筆數', sum: '加總', avg: '平均' };
+export const metricNames = { count: '筆數', sum: '合計', avg: '平均' };
 export const sizeNames = { small: '小', medium: '中', large: '大' };
 export const typeNames = { kpi: '數字卡', bar: '長條圖' };
 const numericTypes = ['number', 'formula'];
@@ -93,16 +93,17 @@ export function formatValue(value, metric) {
   return Number(value).toLocaleString('zh-TW', { maximumFractionDigits: digits });
 }
 
-export function groupLabel(key, field) {
+// names：連結欄分組時，資料 Id → 名稱（由畫面另外讀取）；還沒讀到時先顯示「…」。
+export function groupLabel(key, field, names = null) {
   if (key == null || key === '') return '（空白）';
   if (field?.type === 'singleSelect') return field.options?.find(o => o.value === key)?.label || key;
-  if (field?.type === 'link') return `資料 ${key.slice(0, 8)}`;
+  if (field?.type === 'link') return names?.[key] || '…';
   return key;
 }
 
 // 長條依數值由大到小；超過 limit 組時，筆數與加總把其餘合併成「其他」，平均不能直接相加所以只註明未顯示組數。
-export function chartRows(groups, field, metric, limit = 10) {
-  const rows = (groups || []).map(g => ({ key: g.key, label: groupLabel(g.key, field), value: g.value, count: g.count }))
+export function chartRows(groups, field, metric, limit = 10, names = null) {
+  const rows = (groups || []).map(g => ({ key: g.key, label: groupLabel(g.key, field, names), value: g.value, count: g.count }))
     .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity) || a.label.localeCompare(b.label, 'zh-TW'));
   const shown = rows.slice(0, limit), rest = rows.slice(limit);
   let hidden = 0;
@@ -127,5 +128,3 @@ export function moveItem(list, index, delta) {
   [next[index], next[target]] = [next[target], next[index]];
   return next;
 }
-
-export const draftSnapshot = draft => JSON.stringify(draft ? { name: draft.name, widgets: draft.widgets } : null);

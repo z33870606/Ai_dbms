@@ -1,11 +1,13 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
-import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, toggleVisibleField, visibleFieldKeys } from '../columns';
-import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, recordLabel, showToast, store } from '../store';
+import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, visibleFieldKeys } from '../columns';
+import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, loadTables, recordLabel, showToast, store } from '../store';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
+import { fieldSource } from '../fieldSource';
 import DataGrid from './DataGrid.vue';
 import GridFormulaBar from './GridFormulaBar.vue';
+import GridSourceBar from './GridSourceBar.vue';
 import ViewPanel from './ViewPanel.vue';
 import ReportPanel from './ReportPanel.vue';
 import RecycleBin from './RecycleBin.vue';
@@ -14,7 +16,7 @@ const props = defineProps({
   analysis: Boolean,
   table: { type: Object, required: true },
 });
-const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'field-menu', 'table-updated']);
+const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'field-menu', 'table-updated', 'open-dashboard']);
 
 const page = ref(1);
 const pageSize = 50;
@@ -41,9 +43,21 @@ const reportDefinition = computed(() => ({ filters: [
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const shownFields = computed(() => {
   if (viewDefinition.value?.visibleFieldIds) return viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean);
-  const keys = new Set(visibleFieldKeys(props.table.fields, storedKeys.value));
-  return fields.value.filter(field => keys.has(field.fieldKey));
+  return personalIds.value.map(id => fields.value.find(field => field.id === id)).filter(Boolean);
 });
+// 「全部資料」用個人顯示欄位，順序照個人設定（沒存過照欄位順序）。
+const personalIds = computed(() => {
+  const keys = visibleFieldKeys(props.table.fields, storedKeys.value);
+  const order = Array.isArray(storedKeys.value) ? storedKeys.value : [];
+  const rank = key => { const index = order.indexOf(key); return index < 0 ? order.length + keys.indexOf(key) : index; };
+  return [...keys].sort((a, b) => rank(a) - rank(b)).map(key => fields.value.find(field => field.fieldKey === key)?.id).filter(Boolean);
+});
+function savePersonalIds(ids) {
+  const keys = ids.map(id => fields.value.find(field => field.id === id)?.fieldKey).filter(Boolean);
+  if (!keys.length || keys.join(',') === personalIds.value.map(id => fields.value.find(field => field.id === id)?.fieldKey).join(',')) return;
+  storedKeys.value = keys;
+  try { localStorage.setItem(storageKey(), JSON.stringify(keys)); } catch { /* 只影響這次畫面 */ }
+}
 // 連結欄可收起它的自動帶入欄（只存此瀏覽器，與欄寬相同）；預設全部展開。
 const collapsedLinks = ref([]);
 const linkToggles = computed(() => collapsibleLinkIds(shownFields.value));
@@ -137,6 +151,56 @@ async function addRollupForCalc({ linkField, sourceFieldId, label }) {
 }
 watch(() => props.table.id, () => { calc.value = null; });
 
+// 點到自動計算的格子或底部合計：上方顯示它怎麼來的。只記 Id，資料重新讀取後仍對得上。
+const workspaceTables = computed(() => listWorkspaceTables(store.tables, store.tableCache));
+const inspected = ref(null); // { fieldId, recordId, total }
+function onInspect(target) {
+  inspected.value = target && fieldSource(target.field, props.table, workspaceTables.value)
+    ? { fieldId: target.field.id, recordId: target.record?.id || null, total: false } : null;
+}
+function inspectTotal(field) { inspected.value = { fieldId: field.id, recordId: null, total: true }; }
+const inspectedField = computed(() => inspected.value && fields.value.find(field => field.id === inspected.value.fieldId) || null);
+const inspectedRecord = computed(() => inspected.value?.recordId && items.value.find(record => record.id === inspected.value.recordId) || null);
+const inspectedSource = computed(() => inspectedField.value && !inspected.value.total ? fieldSource(inspectedField.value, props.table, workspaceTables.value) : null);
+watch(() => props.table.id, () => { inspected.value = null; });
+watch(calc, value => { if (value) inspected.value = null; });
+// 加總的子表格或帶入的來源表可能是別人剛建的：找不到時重新讀一次資料表清單，再判斷是否真的不存在。
+const refreshedFor = new Set();
+const sourceChecking = ref(false);
+watch(inspectedSource, source => {
+  const missing = source && (['sum', 'count'].includes(source.kind) ? !source.child : source.kind === 'lookup' && source.targetMissing);
+  const key = inspected.value?.fieldId;
+  if (!missing || !key || refreshedFor.has(key)) return;
+  refreshedFor.add(key);
+  sourceChecking.value = true;
+  loadTables().catch(() => {}).finally(() => { sourceChecking.value = false; });
+});
+
+// 有自動計算欄或數字合計時，格線上方固定留一行 ƒx（點格子時不會把格線往下推）。
+const hasSourceBar = computed(() => gridFields.value.some(field => ['formula', 'lookup', 'number'].includes(field.type)));
+
+// 底部合計列：數字欄的全部資料合計（跟著檢視條件與搜尋），由伺服器計算，不是只加目前這一頁。
+const totals = ref(null); // { count, sums: fieldId → 合計, filtered }
+const totalFields = computed(() => gridFields.value.filter(field => ['number', 'formula'].includes(field.type)));
+const isTotalField = field => totalFields.value.some(item => item.id === field.id);
+let totalsSeq = 0;
+async function loadTotals() {
+  const seq = ++totalsSeq;
+  if (!totalFields.value.length) { totals.value = null; return; }
+  const definition = reportDefinition.value;
+  try {
+    const result = await api(`/api/tables/${props.table.id}/reports/totals`, {
+      method: 'POST', body: { definition, fieldIds: totalFields.value.map(field => field.id) },
+    });
+    if (seq === totalsSeq) totals.value = { count: result.count, sums: result.sums || {}, filtered: definition.filters.length > 0 };
+  } catch {
+    if (seq === totalsSeq) totals.value = null; // 合計讀不到不影響資料，下次重新讀取時再試
+  }
+}
+const numberText = value => value == null ? '' : Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 }).replace(/,/g, '');
+watch(() => totalFields.value.map(field => field.id).join(','), () => loadTotals());
+watch(reportRevision, () => loadTotals());
+
 let loadSeq = 0;
 
 function storageKey() {
@@ -150,24 +214,6 @@ function readStored() {
   } catch {
     return null;
   }
-}
-
-function isShown(field) {
-  return shownFields.value.some(item => item.fieldKey === field.fieldKey);
-}
-
-function toggleColumn(field) {
-  const next = toggleVisibleField(
-    props.table.fields,
-    shownFields.value.map(item => item.fieldKey),
-    field.fieldKey,
-  );
-  if (next.rejected) {
-    showToast('至少要顯示一個欄位', 'error');
-    return;
-  }
-  storedKeys.value = next.keys;
-  localStorage.setItem(storageKey(), JSON.stringify(next.keys));
 }
 
 async function load() {
@@ -195,6 +241,7 @@ async function load() {
     if (seq !== loadSeq) return;
     items.value = result.items;
     total.value = result.totalCount;
+    loadTotals();
     await resolveLinks(result.items);
   } catch (caught) {
     if (seq !== loadSeq) return;
@@ -289,7 +336,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
 
 <template>
   <div class="panel-card record-workspace">
-    <ViewPanel ref="viewPanel" :key="table.id" :table="table" @apply="applyView">
+    <ViewPanel ref="viewPanel" :key="table.id" :table="table" :default-ids="personalIds" @apply="applyView" @personal-ids="savePersonalIds">
       <template #search>
         <label class="toolbar-search">
           <span class="visually-hidden">{{ textField ? `搜尋 ${textField.label}` : '搜尋資料' }}</span>
@@ -304,20 +351,9 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
       <template #actions>
         <button v-if="!analysis && canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
       </template>
-      <template #personal-columns>
-        <details v-if="!viewDefinition" class="personal-columns">
-          <summary>預設列表的個人顯示欄位</summary>
-          <div class="d-flex flex-wrap gap-3">
-            <label v-for="field in fields" :key="field.id">
-              <input type="checkbox" :checked="isShown(field)" @change="toggleColumn(field)">
-              <span>{{ field.label }}</span>
-            </label>
-          </div>
-        </details>
-      </template>
     </ViewPanel>
     <RecycleBin v-if="recycleOpen" :table="table" @close="recycleOpen = false" @restored="reportRevision++; load(); emit('changed')" />
-    <ReportPanel v-if="reportVisited" v-show="analysis" :active="analysis" :table="table" :definition="reportDefinition" :revision="reportRevision" @edit-filters="viewPanel?.openSettings()" />
+    <ReportPanel v-if="reportVisited" v-show="analysis" :active="analysis" :table="table" :definition="reportDefinition" :revision="reportRevision" @edit-filters="viewPanel?.openSettings()" @open-dashboard="emit('open-dashboard')" />
     <div v-show="!analysis">
     <div v-if="error" class="alert alert-danger m-3" role="alert">{{ error }} <button type="button" class="btn btn-outline-danger btn-sm" @click="load">重試載入資料</button></div>
     <div v-else-if="loading && !items.length" class="empty-state" role="status">正在讀取資料…</div>
@@ -341,6 +377,18 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @cancel="calc = null"
         @add-rollup="addRollupForCalc"
         @settings="calc = null; $emit('field-menu', $event)" />
+      <GridSourceBar
+        v-else-if="hasSourceBar"
+        :table="table"
+        :tables="workspaceTables"
+        :field="inspectedField && (inspected.total ? totals : inspectedSource) ? inspectedField : null"
+        :record="inspectedRecord"
+        :total="inspected?.total && totals ? { value: totals.sums[inspectedField?.id], count: totals.count, filtered: totals.filtered } : null"
+        :can-manage="canManageSchema()"
+        :checking="sourceChecking"
+        @edit="startCalc($event)"
+        @settings="$emit('field-menu', $event)"
+        @open-record="$emit('edit', $event)" />
       <DataGrid
         :table="table"
         :fields="gridFields"
@@ -364,7 +412,22 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @calc-pick="calcBar?.insert(`[${$event.label}]`)"
         @calc-edit="startCalc($event)"
         @field-menu="$emit('field-menu', $event)"
-        @toggle-link="toggleLink" />
+        @toggle-link="toggleLink"
+        :source-refs="inspectedSource?.refs || []"
+        :source-target="inspected && !inspected.total ? inspected.fieldId : ''"
+        can-sort-filter
+        :sort-state="viewDefinition?.sorts?.[0] || null"
+        @sort="viewPanel?.sortBy($event.field.id, $event.direction)"
+        @filter="viewPanel?.filterBy($event.id)"
+        @inspect="onInspect">
+        <template v-if="totals && items.length" #footer-head><span class="grid-total-head">合計</span></template>
+        <template v-if="totals && items.length" #footer-cell="{ field }">
+          <button v-if="isTotalField(field)" class="grid-total" type="button"
+            :class="{ active: inspected?.total && inspected.fieldId === field.id }"
+            :aria-label="`${field.label}合計 ${numberText(totals.sums[field.id])}`"
+            @click="inspectTotal(field)">{{ numberText(totals.sums[field.id]) }}</button>
+        </template>
+      </DataGrid>
       <div class="d-flex justify-content-between align-items-center px-3 py-2">
         <small class="text-secondary">共 {{ total }} 筆</small>
         <div class="btn-group btn-group-sm">

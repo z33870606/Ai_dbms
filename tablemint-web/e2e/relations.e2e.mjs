@@ -108,8 +108,8 @@ try {
   await page.locator('.grid-table').waitFor();
   console.log('PASS keyboard select/clear, open table, back from design mode with focus, refresh keeps graph, sidebar leaves graph');
 
-  // 首頁入口與窄畫面：頁面不水平溢出，圖在自己的容器內捲動。
-  await page.goto(base); await page.locator('.home').getByRole('button', { name: '關聯圖', exact: true }).click(); await page.locator('.rg').waitFor();
+  // 側欄入口與窄畫面：頁面不水平溢出，圖在自己的容器內捲動。
+  await page.goto(base); await page.locator('.sidebar').getByRole('button', { name: '關聯圖', exact: true }).click(); await page.locator('.rg').waitFor();
   await page.setViewportSize({ width: 390, height: 844 }); await page.reload(); await page.locator('.rg').waitFor();
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'graph overflows mobile page');
   if (shots) await page.screenshot({ path: `${shots}/relations-390.png` });

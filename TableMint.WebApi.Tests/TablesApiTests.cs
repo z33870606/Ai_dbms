@@ -927,6 +927,39 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Column_totals_are_readable_by_viewers_and_only_accept_number_fields_in_the_workspace()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        using var bob = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-erin");
+        bob.DefaultRequestHeaders.Add("X-Test-User", "bob");
+        await FirstWorkspaceIdAsync(viewer);
+        var customer = await CreateCustomerAsync(alice, "王小明", "台北市中山路");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "viewer" });
+        var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await viewer.PostAsJsonAsync("/api/invitations/accept", new { token })).StatusCode);
+        viewer.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        var table = await alice.GetFromJsonAsync<JsonElement>($"/api/tables/{customer.TableId}");
+        var textFieldId = table.GetProperty("fields")[0].GetProperty("id").GetGuid();
+        var url = $"/api/tables/{customer.TableId}/reports/totals";
+
+        var counted = await viewer.PostAsJsonAsync(url, new { definition = new { filters = Array.Empty<object>() }, fieldIds = Array.Empty<Guid>() });
+        Assert.Equal(HttpStatusCode.OK, counted.StatusCode);
+        var body = await counted.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(3, body.GetProperty("count").GetInt64());
+        Assert.Equal(0, body.GetProperty("sums").EnumerateObject().Count());
+
+        var text = await alice.PostAsJsonAsync(url, new { fieldIds = new[] { textFieldId } });
+        Assert.Equal(HttpStatusCode.BadRequest, text.StatusCode);
+        Assert.Equal("invalid_report_field", await ProblemCodeAsync(text));
+        Assert.Equal(HttpStatusCode.NotFound, (await bob.PostAsJsonAsync(url, new { fieldIds = Array.Empty<Guid>() })).StatusCode);
+    }
+
+    [Fact]
     public async Task Viewers_can_read_history_but_only_editors_can_open_the_recycle_bin_or_restore()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -1758,9 +1791,12 @@ public sealed class TablesApiTests
 
         var views = await client.GetFromJsonAsync<JsonElement>($"/api/tables/{main.GetProperty("id").GetGuid()}/views");
         Assert.Equal(2, views.GetArrayLength());
+        var boards = await client.GetFromJsonAsync<JsonElement>("/api/dashboards");
+        Assert.Equal("維修工單總覽", Assert.Single(boards.EnumerateArray()).GetProperty("name").GetString());
 
         var again = await client.PostAsJsonAsync("/api/templates/repairs/apply", new { operationId = Guid.NewGuid(), includeSampleData = false });
         Assert.Equal("維修工單 2", (await again.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("name").GetString());
+        Assert.Contains((await client.GetFromJsonAsync<JsonElement>("/api/dashboards")).EnumerateArray(), board => board.GetProperty("name").GetString() == "維修工單總覽 2");
 
         var missing = await client.PostAsJsonAsync("/api/templates/repairs/apply", new { includeSampleData = true });
         Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
@@ -2124,6 +2160,8 @@ public sealed class TablesApiTests
                 services.AddSingleton<IAutomationStore, InMemoryAutomationStore>();
                 services.RemoveAll<IViewRepository>();
                 services.AddSingleton<IViewRepository, InMemoryViewRepository>();
+                services.RemoveAll<TableMint.Application.Dashboards.IDashboardRepository>();
+                services.AddSingleton<TableMint.Application.Dashboards.IDashboardRepository, InMemoryDashboardRepository>();
                 services.RemoveAll<TableMint.Application.Imports.ITransferReceiptStore>();
                 services.AddSingleton<TableMint.Application.Imports.ITransferReceiptStore, InMemoryTransferReceiptStore>();
                 services.RemoveAll<IUnitOfWork>();

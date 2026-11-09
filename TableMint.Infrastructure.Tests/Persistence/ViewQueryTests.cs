@@ -75,6 +75,43 @@ public sealed class ViewQueryTests
     }
 
     [Fact]
+    public async Task Totals_sum_several_columns_over_all_filtered_rows_in_request_order()
+    {
+        var (tenant, _) = await Seed();
+        await using var db = Db();
+        var tables = new TableManagement(new PostgresTableRepository(db), new Tenant(tenant), new Clock());
+        var table = await tables.CreateAsync(new CreateTableRequest("Totals", [AddFieldRequest.Text("name", "Name", false, 1), AddFieldRequest.Number("qty", "Qty", false, 1, NumberMode.Integer), AddFieldRequest.Number("price", "Price", false, 1, NumberMode.Decimal)]));
+        var records = Records(db, tenant);
+        for (var i = 1; i <= 60; i++)
+            await records.CreateAsync(table.Id, new CreateRecordRequest(J(new { name = i % 3 == 0 ? "keep" : "skip", qty = i, price = 1.5m })));
+        await records.CreateAsync(table.Id, new CreateRecordRequest(J(new { name = "keep" })));
+        var (name, qty, price) = (table.Fields[0].Id, table.Fields[1].Id, table.Fields[2].Id);
+        var management = new ReportManagement(new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant));
+
+        // Rows beyond any list page (60+) are included; blanks count as rows but add nothing.
+        var all = await management.TotalsAsync(table.Id, new(null, [price, qty]), default);
+        Assert.Equal(61, all.Count);
+        Assert.Equal(1830, all.Sums[qty]);
+        Assert.Equal(90m, all.Sums[price]);
+
+        var kept = await management.TotalsAsync(table.Id, new(new([new(name, "eq", J("keep"))]), [qty, price, qty]), default);
+        Assert.Equal(21, kept.Count);
+        Assert.Equal(630, kept.Sums[qty]);
+        Assert.Equal(30m, kept.Sums[price]);
+        Assert.Equal(2, kept.Sums.Count);
+
+        var none = await management.TotalsAsync(table.Id, new(new([new(qty, "gt", J(999))]), [qty]), default);
+        Assert.Equal(0, none.Count); Assert.Equal(0, none.Sums[qty]);
+        var countOnly = await management.TotalsAsync(table.Id, new(null, []), default);
+        Assert.Equal(61, countOnly.Count); Assert.Empty(countOnly.Sums);
+
+        await Assert.ThrowsAsync<RequestValidationException>(() => management.TotalsAsync(table.Id, new(null, [name]), default));
+        await Assert.ThrowsAsync<RequestValidationException>(() => management.TotalsAsync(table.Id, new(null, [Guid.NewGuid()]), default));
+        await Assert.ThrowsAsync<RequestValidationException>(() => management.TotalsAsync(table.Id, new(null, Enumerable.Range(0, ReportManagement.MaxTotalFields + 1).Select(_ => Guid.NewGuid()).ToList()), default));
+        await Assert.ThrowsAsync<NotFoundException>(() => new ReportManagement(new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(Guid.NewGuid())).TotalsAsync(table.Id, new(null, [qty]), default));
+    }
+
+    [Fact]
     public async Task Invalid_conditions_are_rejected_before_query_and_saved_views_roundtrip_with_conflicts()
     {
         var (tenant, table) = await Seed();

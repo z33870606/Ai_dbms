@@ -34,8 +34,14 @@ const props = defineProps({
   calc: { type: Object, default: null },
   // 子表格：新增列固定帶入的值（指回上層的連結），不顯示成欄位。
   fixedData: { type: Object, default: null },
+  // 上方顯示數字來源時：要標亮的欄位（算式用到的欄、帶入欄的連結欄）與被查看的欄。
+  sourceRefs: { type: Array, default: () => [] },
+  sourceTarget: { type: String, default: '' },
+  // 表頭選單：可排序／篩選（主格線才有）與目前的排序（表頭顯示 ▲▼）。
+  canSortFilter: { type: Boolean, default: false },
+  sortState: { type: Object, default: null },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'calc-pick', 'calc-edit']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter']);
 const addMenu = ref(false);
 const addMenuStyle = ref({});
 const addButton = ref(null);
@@ -56,11 +62,39 @@ watch(addMenu, open => {
 onBeforeUnmount(() => window.removeEventListener('mousedown', closeAddMenu));
 const canPick = field => !!props.calc && (props.calc.columns || []).includes(field.fieldKey);
 const isCalcTarget = field => !!props.calc?.fieldId && props.calc.fieldId === field.id;
-function onHeaderClick(field) { if (canPick(field)) emit('calc-pick', field); }
-function headerMenu(field) {
+function onHeaderClick(field) {
+  if (canPick(field)) emit('calc-pick', field);
+  else if (!props.calc && isComputed(field)) emit('inspect', { field, record: null });
+}
+// 表頭「⋯」：排序、篩選這欄，管理者另有修改算式／欄位設定。沒有排序篩選時直接開設定（子表格）。
+const columnMenu = ref(null); // { field, style }
+const canQuery = field => props.canSortFilter && field.type !== 'lookup';
+function openSettings(field) {
   if (field.type === 'formula' && field.expression) emit('calc-edit', field);
   else emit('field-menu', field);
 }
+function headerMenu(field, event) {
+  if (!canQuery(field)) { openSettings(field); return; }
+  if (columnMenu.value?.field.id === field.id) { columnMenu.value = null; return; }
+  const rect = event.currentTarget.getBoundingClientRect();
+  columnMenu.value = { field, style: { top: `${rect.bottom + 4}px`, left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px` } };
+  nextTick(() => document.querySelector('.grid-column-menu button')?.focus());
+}
+function chooseColumn(action) {
+  const field = columnMenu.value?.field;
+  columnMenu.value = null;
+  if (!field) return;
+  if (action === 'asc' || action === 'desc') emit('sort', { field, direction: action });
+  else if (action === 'filter') emit('filter', field);
+  else openSettings(field);
+}
+function closeColumnMenu(event) { if (!event.target.closest?.('.grid-column-menu, .grid-th-menu')) columnMenu.value = null; }
+watch(columnMenu, open => {
+  if (open) window.addEventListener('mousedown', closeColumnMenu);
+  else window.removeEventListener('mousedown', closeColumnMenu);
+});
+onBeforeUnmount(() => window.removeEventListener('mousedown', closeColumnMenu));
+const showMenuButton = field => !props.calc && (props.canAddField || canQuery(field));
 // 開始計算欄時把結果欄捲進畫面：新欄在最右，修改既有欄則捲到那一欄。
 watch(() => props.calc && (props.calc.fieldId || 'new'), key => {
   if (!key) return;
@@ -81,6 +115,11 @@ const isCollapsed = field => props.collapsedLinks.includes(field.id);
 
 const root = ref(null);
 const selection = ref(null);
+// 選取格改變時告訴外層選到哪一筆的哪一欄（外層決定要不要顯示數字來源）。
+watch(selection, value => {
+  const field = value ? props.fields[value.col] : null;
+  emit('inspect', field ? { field, record: recordAt(value.row) } : null);
+});
 // 收起帶入欄後欄位變少，選取格不能停在已不存在的欄。
 watch(() => props.fields.length, count => {
   if (selection.value && selection.value.col >= count) selection.value = count ? { ...selection.value, col: count - 1 } : null;
@@ -499,7 +538,7 @@ function cellClass(row, col) {
           <tr>
             <th class="grid-rowhead" scope="col">#</th>
             <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" scope="col"
-              :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field) }"
+              :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id }"
               :title="canPick(field) ? `放入「${field.label}」` : isComputed(field) ? (field.type === 'formula' ? '自動計算' : '自動帶入') : undefined"
               @click="onHeaderClick(field)">
               <span class="grid-th">
@@ -511,7 +550,8 @@ function cellClass(row, col) {
                 <button v-if="canPick(field)" class="grid-th-label grid-th-pick" type="button" draggable="true" @dragstart="$event.dataTransfer.setData('text/plain', `[${field.label}]`)" @click.stop="onHeaderClick(field)">{{ field.label }}</button>
                 <span v-else class="grid-th-label" :title="field.label">{{ field.label }}</span>
                 <span v-if="!isComputed(field) && field.required" class="grid-th-required" title="必填">*</span>
-                <button v-if="canAddField && !calc" class="grid-th-menu" type="button" :title="field.type === 'formula' && field.expression ? '修改算式' : '欄位設定'" @click.stop="headerMenu(field)">⋯</button>
+                <span v-if="sortState?.fieldId === field.id" class="grid-th-sort" :aria-label="sortState.direction === 'asc' ? '由小到大' : '由大到小'">{{ sortState.direction === 'asc' ? '▲' : '▼' }}</span>
+                <button v-if="showMenuButton(field)" class="grid-th-menu" type="button" :aria-label="`「${field.label}」選單`" :aria-haspopup="canQuery(field) ? 'menu' : undefined" :title="canQuery(field) ? '排序、篩選' : field.type === 'formula' && field.expression ? '修改算式' : '欄位設定'" @click.stop="headerMenu(field, $event)">⋯</button>
               </span>
               <span class="grid-resize" title="拖曳調整欄寬" @mousedown="startResize($event, field)"></span>
             </th>
@@ -600,7 +640,7 @@ function cellClass(row, col) {
         </tbody>
         <tfoot v-if="$slots['footer-cell']" class="grid-foot">
           <tr>
-            <th class="grid-rowhead" scope="row"></th>
+            <th class="grid-rowhead" scope="row"><slot name="footer-head" /></th>
             <td v-for="field in fields" :key="field.id" :style="columnStyle(field)" :class="{ 'is-number': ['number', 'formula'].includes(field.type) }"><slot name="footer-cell" :field="field" /></td>
             <td v-if="calc && !calc.fieldId"></td>
             <td v-if="canAddField" class="grid-addcol"></td>
@@ -616,6 +656,12 @@ function cellClass(row, col) {
         <button class="btn btn-sm btn-outline-secondary" type="button" @click="clearDraft">清除草稿</button>
         <button class="btn btn-sm btn-mint" type="button" :disabled="creating" @click="createDraft">建立這一列</button>
       </span>
+    </div>
+    <div v-if="columnMenu" class="grid-add-menu grid-column-menu" :style="columnMenu.style" role="menu" :aria-label="`「${columnMenu.field.label}」選單`" @keydown.esc="columnMenu = null">
+      <button type="button" role="menuitem" @click="chooseColumn('asc')">由小到大排序</button>
+      <button type="button" role="menuitem" @click="chooseColumn('desc')">由大到小排序</button>
+      <button type="button" role="menuitem" @click="chooseColumn('filter')">篩選這欄…</button>
+      <button v-if="canAddField" type="button" role="menuitem" @click="chooseColumn('settings')">{{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定' }}</button>
     </div>
     <PastePreview
       v-if="pastePlan"

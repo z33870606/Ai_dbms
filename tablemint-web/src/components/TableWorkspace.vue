@@ -10,7 +10,7 @@ const props = defineProps({
   table: { type: Object, required: true },
   reorderBusy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations', 'open-table']);
+const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations', 'open-table', 'open-dashboard']);
 const tab = ref('records');
 const designTab = ref('fields');
 const records = ref(null);
@@ -80,6 +80,7 @@ defineExpose({
       @edit="$emit('edit-record', $event)"
       @changed="$emit('records-changed')"
       @open-link="$emit('open-link', $event)"
+      @open-dashboard="$emit('open-dashboard')"
       @add-field="$emit('create-field')"
       @add-detail="$emit('create-field', 'detail')"
       @table-updated="$emit('table-updated', $event)"

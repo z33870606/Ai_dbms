@@ -1,6 +1,7 @@
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { chartRows, describeWidget, formatValue, metricNames } from '../dashboard';
+import { fetchRecordNames } from '../linkNames';
 // 單一元件的呈現：數字卡或長條圖。資料、載入與錯誤狀態都由上層傳入，這裡不打 API。
 const props = defineProps({
   widget: { type: Object, required: true }, table: { type: Object, default: null },
@@ -8,9 +9,21 @@ const props = defineProps({
 });
 const emit = defineEmits(['retry']);
 const field = id => props.table?.fields.find(f => f.id === id);
-const valueLabel = computed(() => props.widget.metric === 'count' ? '筆數' : `${field(props.widget.valueFieldId)?.label || '數值'}${metricNames[props.widget.metric]}`);
+const plain = label => String(label || '').replace(/\s*[（(][^（）()]*[)）]\s*$/, '');
+const valueLabel = computed(() => props.widget.metric === 'count' ? '筆數' : `${plain(field(props.widget.valueFieldId)?.label) || '數值'}${metricNames[props.widget.metric]}`);
 const groupField = computed(() => field(props.widget.groupFieldId));
-const chart = computed(() => chartRows(props.result?.groups, groupField.value, props.widget.metric));
+// 依連結欄分組：把資料 Id 換成名稱。
+const names = ref({});
+watch(() => [groupField.value?.type === 'link' ? groupField.value.linkedTableId : '', (props.result?.groups || []).map(g => g.key).join(',')], async ([tableId], _old, onCleanup) => {
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  if (!tableId) { names.value = {}; return; }
+  try {
+    const found = await fetchRecordNames(tableId, (props.result?.groups || []).map(g => g.key));
+    if (!stale) names.value = found;
+  } catch { /* 讀不到名稱時維持「…」，數字不受影響 */ }
+}, { immediate: true });
+const chart = computed(() => chartRows(props.result?.groups, groupField.value, props.widget.metric, 10, names.value));
 const errorText = computed(() => {
   if (props.problem) return props.problem;
   const code = props.result?.errorCode;

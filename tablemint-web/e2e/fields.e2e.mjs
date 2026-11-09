@@ -137,13 +137,13 @@ try {
   await step('表頭「⋯」設定：改名稱；順序在設計頁 ↑↓ 調整（欄位設定不再有左右移）', async () => {
     const header = page.locator('.grid-table thead th', { hasText: '備註' });
     await header.hover();
-    await header.locator('.grid-th-menu').click();
+    await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
     await modal().locator('input').fill('說明');
     await modal().getByRole('button', { name: '改名稱' }).click();
     await page.locator('.side-panel').waitFor({ state: 'detached' });
     const reopened = page.locator('.grid-table thead th', { hasText: '說明' });
     await reopened.hover();
-    await reopened.locator('.grid-th-menu').click();
+    await reopened.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
     await modal().locator('form.field-rename').waitFor();
     assert.equal(await modal().getByRole('button', { name: /往左移|往右移/ }).count(), 0);
     await page.keyboard.press('Escape');

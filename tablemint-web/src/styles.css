@@ -421,7 +421,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .grid-addcol button { width: 28px; height: 28px; border: 1px dashed var(--line-strong); border-radius: 6px; background: white; color: var(--mint-dark); }
 .grid-table td { cursor: cell; position: relative; }
 .grid-table td.is-number { text-align: right; font-variant-numeric: tabular-nums; }
-.grid-table td.is-computed { background: #f3f5f4; color: #4f5a54; cursor: not-allowed; }
+.grid-table td.is-computed { background: #f3f5f4; color: #4f5a54; cursor: default; }
+.grid-table th.is-computed { cursor: pointer; }
 .grid-table th.is-computed { background: #edf1ee; }
 .grid-table td.is-selected { box-shadow: inset 0 0 0 2px var(--mint); }
 .grid-table td.is-editing { padding: 0; overflow: visible; z-index: 6; box-shadow: inset 0 0 0 2px var(--mint-dark); }
@@ -550,24 +551,16 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .toolbar-view .form-select { width: 180px; max-width: 100%; }
 .toolbar-search { flex: 1 1 160px; min-width: 0; max-width: 260px; }
 .table-toolbar-actions { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
-.view-summary { display: flex; flex-wrap: wrap; gap: 12px; padding: 0 16px 12px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
-.view-feedback { padding: 12px 16px; color: var(--danger); }
-.view-pending { margin: 12px 16px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-soft); }
-.view-pending p { margin: 0 0 8px; }
-.view-pending button + button { margin-left: 8px; }
 .side-panel-backdrop { position: fixed; inset: 0; z-index: 1050; display: flex; justify-content: flex-end; background: rgba(32, 38, 34, .18); }
 .side-panel { display: flex; flex-direction: column; width: min(600px, 100%); height: 100%; background: var(--surface); border-left: 1px solid var(--line-strong); color: var(--ink); }
 .side-panel-header { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 24px; border-bottom: 1px solid var(--line); }
 .side-panel-header h2 { margin: 0; font-size: 20px; }
 .side-panel-body { overflow-y: auto; min-height: 0; padding: 24px; }
-.side-panel .view-pending { margin: 12px 0; }
 .view-settings h3 { margin-top: 24px; }
 .view-settings > .d-flex { flex-wrap: wrap; }
 .view-settings .view-filter { display: grid !important; grid-template-columns: minmax(0, 1fr) 100px; }
 .view-settings .view-filter > * { min-width: 0; }
-.view-settings-footer { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
-.personal-columns { padding: 12px; margin: 16px 0; background: var(--surface-soft); border-radius: 8px; }
-.personal-columns summary { color: var(--mint-dark); font-weight: 600; cursor: pointer; }
+.view-settings-footer { display: block; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .view-panel button:focus-visible, .side-panel button:focus-visible, .side-panel input:focus-visible, .side-panel select:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: 2px; }
 @media (max-width: 560px) {
   .table-toolbar { gap: 8px; padding: 12px; }
@@ -638,7 +631,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 
 /* Analysis uses the shared query toolbar and one results surface. */
 .report-panel { padding: 20px; border-top: 1px solid var(--line); }
-.report-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; margin-bottom: 16px; }
+.report-scope { align-self: center; padding-top: 22px; font-size: 13px; color: var(--muted); }
 .report-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-bottom: 20px; }
 .report-controls label { min-width: 160px; flex: 0 1 220px; }
 .report-controls select { margin-top: 4px; }
@@ -892,7 +885,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .toast-action { flex: none; border: 1px solid rgba(255,255,255,.7); background: transparent; color: inherit; border-radius: 6px; padding: 0 10px; font-size: 14px; }
 
 /* 格線計算列（像 Excel 資料編輯列）與計算欄模式 */
-.grid-formula-bar { display: grid; gap: 6px; margin: 0 16px 8px; padding: 10px 12px; border: 1px solid var(--mint); border-radius: 10px; background: var(--mint-soft); }
+.grid-formula-bar, .grid-source-bar { display: grid; gap: 6px; margin: 0 16px 8px; padding: 10px 12px; border: 1px solid var(--mint); border-radius: 10px; background: var(--mint-soft); }
 .gfb-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .gfb-fx { font-style: italic; font-weight: 700; color: var(--mint-dark); }
 .gfb-name { width: 150px; }
@@ -909,6 +902,16 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .grid-table th.calc-pick .grid-th-pick { border: 0; padding: 0; background: transparent; color: var(--mint-dark); font-weight: 700; text-decoration: underline dotted; cursor: copy; text-align: left; }
 .grid-table th.calc-dim, .grid-table th.calc-dim .grid-th-label { color: #b3bab5; }
 .grid-table th.calc-target, .grid-table th.calc-new-col { background: var(--mint); color: white; }
+/* 數字來源：點到自動計算的格子時，上方一行說明它怎麼來的，用到的欄位表頭標亮（像 Excel 的參照框） */
+.grid-source-bar { padding: 6px 12px; }
+.gsb-text { font-family: ui-monospace, Consolas, monospace; }
+.gsb-steps { color: var(--muted); font-size: 13px; }
+.gsb-link { padding: 0; border: 0; background: none; color: var(--mint-dark); font: inherit; font-weight: 700; text-decoration: underline; }
+.grid-table th.src-ref { background: #fff4c2; box-shadow: inset 0 -3px 0 #e0b400; }
+.grid-table th.src-target { background: var(--mint); color: white; }
+.grid-total-head { font-size: 12px; font-weight: 700; color: var(--muted); }
+.grid-total { padding: 0; border: 0; background: none; font-weight: 700; color: var(--ink); cursor: pointer; }
+.grid-total:hover, .grid-total.active { color: var(--mint-dark); text-decoration: underline; }
 .calc-new-col { min-width: 140px; }
 .calc-cell { white-space: nowrap; font-weight: 700; }
 .calc-cell small { font-weight: 400; color: var(--muted); }
@@ -923,6 +926,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 /* 子表格沿用主格線：高度隨內容、合計列接在最下面。 */
 .subtable-grid .grid-scroll { max-height: 420px; border: 1px solid var(--line); border-radius: 8px; }
 .grid-foot td, .grid-foot th { border-top: 2px solid var(--line-strong); background: var(--surface-soft); white-space: nowrap; position: sticky; bottom: 0; z-index: 2; }
+.grid-table .grid-foot .grid-rowhead { left: 0; z-index: 4; }
 .subtable-foot td { border-top: 2px solid var(--line-strong); background: var(--surface-soft); white-space: nowrap; }
 .subtable-total { font-weight: 700; }
 .subtable-add-sum, .subtable-add-count { padding: 0 4px; font-size: 13px; text-decoration: none; }
@@ -950,3 +954,30 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .help-panel ul { padding-left: 20px; margin-bottom: 0; }
 .help-panel li { margin-bottom: 4px; }
 .help-kinds th[scope=row] { white-space: nowrap; }
+/* 儀表板：直接保存，管理者的「⋯」選單與卡片上的小按鈕 */
+.dash-more { position: relative; }
+.dash-menu { position: absolute; top: calc(100% + 4px); right: 0; }
+.dash-card-actions .btn { min-width: 30px; }
+/* 檢視：改了條件的提示列、篩選列、顯示欄位拖拉 */
+.view-changed { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 16px 8px; font-size: 13px; color: var(--muted); }
+.view-count { display: inline-block; min-width: 18px; margin-left: 6px; padding: 0 5px; border-radius: 9px; background: var(--mint); color: white; font-size: 12px; line-height: 18px; text-align: center; }
+.view-filter { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
+.view-filter > .form-select, .view-filter > .form-control { flex: 1 1 120px; min-width: 0; }
+.view-filter-link { flex: 1 1 200px; min-width: 0; }
+.view-remove { padding: 4px 8px; color: var(--muted); text-decoration: none; font-size: 18px; line-height: 1; }
+.view-columns { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.view-columns li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; background: var(--surface-soft); }
+.view-columns li.dragging { opacity: .5; }
+.view-columns label { flex: 1; margin: 0; }
+.view-column-handle { border: 0; background: none; color: var(--muted); cursor: grab; padding: 0 4px; }
+.grid-th-sort { font-size: 10px; color: var(--mint-dark); }
+.grid-source-bar { min-height: 38px; }
+.grid-source-bar.empty { border-color: var(--line); background: var(--surface); }
+.grid-source-bar.empty .gfb-fx { color: var(--line-strong); }
+.grid-source-bar .gfb-row { min-height: 31px; }
+/* 卡片上的 ✎ ↑ ↓ ×：有滑鼠時滑過或用鍵盤進入卡片才出現，浮在右上角，不擠標題；觸控裝置一直顯示 */
+.dash-card { position: relative; }
+@media (hover: hover) {
+  .dash-card .dash-card-actions { position: absolute; top: 8px; right: 8px; flex-wrap: nowrap; padding: 2px; border-radius: 8px; background: var(--surface); opacity: 0; transition: opacity .12s; }
+  .dash-card:hover .dash-card-actions, .dash-card:focus-within .dash-card-actions { opacity: 1; }
+}

@@ -1,204 +1,211 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api';
 import { canManageSchema, confirmAction, loadTables, showToast, store } from '../store';
-import { useDraftGuard } from '../useDraftGuard';
-import { draftSnapshot, MAX_WIDGETS, moveItem, widgetProblem } from '../dashboard';
+import { MAX_WIDGETS, widgetProblem } from '../dashboard';
+import { recalledDashboard, rememberDashboard, updateDashboard } from '../dashboardSave';
 import DashboardWidget from './DashboardWidget.vue';
 import DashboardWidgetEditor from './DashboardWidgetEditor.vue';
 
-// 工作區共用儀表板：所有成員可看；管理者在同一頁切換到編輯，改完按「儲存儀表板」才寫入。
+// 工作區共用儀表板：所有成員可看；管理者的每個動作（加卡片、修改、排序、移除、改名）都直接保存。
+// 別人剛改過時以最新版本重做一次（dashboardSave.updateDashboard）。
 const emit = defineEmits(['create-table']);
 const dashboards = ref([]), selectedId = ref(''), loading = ref(true), loadError = ref('');
 const results = ref({}), computing = ref(false), revision = ref(0);
-const draft = ref(null), saving = ref(false), saveError = ref(''), conflict = ref(''), editorTarget = ref(null);
+const saving = ref(false), editorTarget = ref(null), menuOpen = ref(false);
+const nameDraft = ref(''), renaming = ref(false), nameInput = ref(null);
 const canManage = computed(() => canManageSchema());
-const memoryKey = () => `tablemint_dashboard_${store.currentWorkspaceId || 'local'}`;
 const selected = computed(() => dashboards.value.find(d => d.id === selectedId.value) || null);
-const shown = computed(() => draft.value || selected.value);
 const tableOf = id => store.tables.find(t => t.id === id) || null;
-const guard = useDraftGuard(() => draftSnapshot(draft.value), saving);
-guard.markSaved();
-
-function remember(id) { try { localStorage.setItem(memoryKey(), id); } catch { /* 私密模式等情況下不記住，不影響使用 */ } }
-function recalled() { try { return localStorage.getItem(memoryKey()) || ''; } catch { return ''; } }
 
 async function load(preferId = selectedId.value) {
   loading.value = true; loadError.value = '';
   try {
     const [list] = await Promise.all([api('/api/dashboards'), loadTables()]);
     dashboards.value = list;
-    const wanted = preferId || recalled();
+    const wanted = preferId || recalledDashboard();
     selectedId.value = list.some(d => d.id === wanted) ? wanted : list[0]?.id || '';
-    revision.value++; // 重新整理時即使設定沒變也要重算
+    revision.value++;
   } catch (error) { loadError.value = error.message; }
   finally { loading.value = false; }
 }
 
 let seq = 0, timer;
-// 一次送出整頁元件；後端逐一計算，單一元件失效只影響自己。指向已刪表或欄位的元件不送出。
+// 一次送出整頁卡片；後端逐一計算，單一卡片失效只影響自己。指向已刪表或欄位的卡片不送出。
 async function compute() {
   clearTimeout(timer);
-  const current = ++seq, widgets = (shown.value?.widgets || []).filter(w => !widgetProblem(w, store.tables));
+  const current = ++seq, widgets = (selected.value?.widgets || []).filter(w => !widgetProblem(w, store.tables));
   if (!widgets.length) { results.value = {}; computing.value = false; return; }
   computing.value = true;
   try {
     const list = await api('/api/dashboards/data', { method: 'POST', body: { widgets } });
-    if (current === seq) results.value = Object.fromEntries(list.map(r => [r.widgetId, r]));
+    if (current === seq) results.value = { ...results.value, ...Object.fromEntries(list.map(r => [r.widgetId, r])) };
   } catch (error) {
     if (current !== seq) return;
     results.value = Object.fromEntries(widgets.map(w => [w.id, { widgetId: w.id, errorCode: 'request_failed', error: error.message }]));
-    showToast(`無法計算儀表板：${error.message}`, 'error');
   } finally { if (current === seq) computing.value = false; }
 }
-watch(() => [JSON.stringify(shown.value?.widgets || []), revision.value], () => {
+watch(() => [JSON.stringify(selected.value?.widgets || []), revision.value], () => {
   ++seq; clearTimeout(timer); computing.value = true;
-  timer = setTimeout(compute, draft.value ? 300 : 0);
+  timer = setTimeout(compute, 0);
 });
 onBeforeUnmount(() => { ++seq; clearTimeout(timer); });
 
 function choose(event) {
   selectedId.value = event.target.value;
-  remember(selectedId.value);
+  rememberDashboard(selectedId.value);
 }
-function startEdit() {
-  draft.value = JSON.parse(JSON.stringify({ id: selected.value.id, name: selected.value.name, widgets: selected.value.widgets, version: selected.value.version }));
-  guard.markSaved(); saveError.value = ''; conflict.value = '';
+function replace(saved) {
+  dashboards.value = [...dashboards.value.filter(d => d.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
+  selectedId.value = saved.id; rememberDashboard(saved.id);
 }
-function startNew() {
-  draft.value = { id: null, name: '新儀表板', widgets: [], version: 0 };
-  guard.markSaved(); saveError.value = ''; conflict.value = '';
-}
-async function cancelEdit() {
-  if (saving.value) return;
-  if (guard.hasDraft() && !await confirmAction('放棄儀表板的修改？', '尚未儲存的元件與排序都會放棄，已保存的儀表板不受影響。', '放棄修改')) return;
-  draft.value = null; guard.markSaved(); saveError.value = ''; conflict.value = '';
-}
-async function save(asNew = false) {
-  if (saving.value || !draft.value) return;
-  const name = draft.value.name.trim();
-  if (!name) { saveError.value = '請填寫儀表板名稱。'; return; }
-  saving.value = true; saveError.value = '';
-  const body = { name: asNew && draft.value.id ? `${name} 副本`.slice(0, 100) : name, widgets: draft.value.widgets, expectedVersion: draft.value.version };
-  try {
-    const saved = draft.value.id && !asNew
-      ? await api(`/api/dashboards/${draft.value.id}`, { method: 'PUT', body })
-      : await api('/api/dashboards', { method: 'POST', body });
-    draft.value = null; guard.markSaved(); conflict.value = '';
-    // 重新取清單：另存副本時，原儀表板可能剛被別人改名，不能沿用舊資料。
-    try { dashboards.value = await api('/api/dashboards'); }
-    catch { dashboards.value = [...dashboards.value.filter(d => d.id !== saved.id), saved].sort((a, b) => a.name.localeCompare(b.name, 'zh-TW')); }
-    selectedId.value = saved.id; remember(saved.id);
-    showToast(asNew ? `已另存為「${saved.name}」` : '已儲存儀表板');
-  } catch (error) {
-    if (error.status === 409 || error.body?.code === 'dashboard_not_found') {
-      conflict.value = error.status === 409 ? '其他管理者剛修改或刪除了這個儀表板。' : '這個儀表板已被刪除。';
-    } else saveError.value = error.message;
-  } finally { saving.value = false; }
-}
-async function reloadLatest() {
-  if (!await confirmAction('載入最新版本？', '你在這次編輯中的修改會放棄。', '放棄修改並載入')) return;
-  draft.value = null; guard.markSaved(); conflict.value = '';
-  await load();
-}
-async function remove() {
+// 直接保存：change 收到最新的儀表板，回傳新的 { name, widgets }。
+async function change(run, done = '') {
   const target = selected.value;
-  if (!target || !await confirmAction(`刪除「${target.name}」？`, '所有成員都將看不到這個儀表板。資料表與資料不受影響。', '刪除儀表板')) return;
+  if (!target || saving.value) return false;
   saving.value = true;
   try {
-    await api(`/api/dashboards/${target.id}?expectedVersion=${target.version}`, { method: 'DELETE' });
-    draft.value = null; guard.markSaved();
-    showToast('已刪除儀表板');
-    await load('');
+    replace(await updateDashboard(target.id, latest => run(latest)));
+    if (done) showToast(done);
+    return true;
   } catch (error) {
-    saveError.value = error.status === 409 ? '這個儀表板剛被其他管理者修改，請先載入最新版本再決定是否刪除。' : error.message;
+    if (error.status === 404) { showToast('這個儀表板已被刪除', 'error'); await load(''); }
+    else { showToast(error.status === 409 ? '別人剛改過這個儀表板，已載入最新版本' : error.message, 'error'); await load(); }
+    return false;
   } finally { saving.value = false; }
 }
 
-function applyWidget(widget) {
-  const list = draft.value.widgets, index = list.findIndex(w => w.id === widget.id);
-  if (index >= 0) list.splice(index, 1, widget); else list.push(widget);
-  editorTarget.value = null;
+async function create() {
+  if (saving.value) return;
+  saving.value = true; menuOpen.value = false;
+  try {
+    const taken = new Set(dashboards.value.map(d => d.name));
+    let name = dashboards.value.length ? '新儀表板' : '總覽';
+    for (let i = 2; taken.has(name); i++) name = `新儀表板 ${i}`;
+    replace(await api('/api/dashboards', { method: 'POST', body: { name, widgets: [] } }));
+    editorTarget.value = { widget: null };
+  } catch (error) { showToast(error.message, 'error'); }
+  finally { saving.value = false; }
 }
-function move(index, delta) { draft.value.widgets = moveItem(draft.value.widgets, index, delta); }
-async function removeWidget(index) {
-  const widget = draft.value.widgets[index];
-  if (await confirmAction(`移除「${widget.title}」？`, '儲存儀表板後才會生效。', '移除元件')) draft.value.widgets.splice(index, 1);
+async function removeDashboard() {
+  const target = selected.value;
+  menuOpen.value = false;
+  if (!target || !await confirmAction(`刪除「${target.name}」？`, '資料不受影響。', '刪除儀表板')) return;
+  saving.value = true;
+  try {
+    const latest = await api(`/api/dashboards/${target.id}`);
+    await api(`/api/dashboards/${target.id}?expectedVersion=${latest.version}`, { method: 'DELETE' });
+    showToast('已刪除儀表板');
+    await load('');
+  } catch (error) { showToast(error.message, 'error'); await load(); }
+  finally { saving.value = false; }
 }
 
-defineExpose({ hasDraft: guard.hasDraft, isBusy: () => saving.value, allowUnload: guard.allowUnload });
+function startRename() {
+  if (!canManage.value || !selected.value) return;
+  nameDraft.value = selected.value.name; renaming.value = true;
+  nextTick(() => nameInput.value?.select());
+}
+async function finishRename() {
+  if (!renaming.value) return;
+  renaming.value = false;
+  const name = nameDraft.value.trim();
+  if (!name || name === selected.value?.name) return;
+  await change(latest => ({ name, widgets: latest.widgets }));
+}
+
+async function saveWidget(widget) {
+  const ok = await change(latest => {
+    const widgets = [...latest.widgets];
+    const index = widgets.findIndex(w => w.id === widget.id);
+    if (index >= 0) widgets.splice(index, 1, widget);
+    else {
+      if (widgets.length >= MAX_WIDGETS) throw new Error(`最多 ${MAX_WIDGETS} 張卡片`);
+      widgets.push(widget);
+    }
+    return { name: latest.name, widgets };
+  });
+  if (ok) editorTarget.value = null;
+}
+function move(widget, delta) {
+  change(latest => {
+    const widgets = [...latest.widgets];
+    const index = widgets.findIndex(w => w.id === widget.id), target = index + delta;
+    if (index < 0 || target < 0 || target >= widgets.length) return { name: latest.name, widgets };
+    [widgets[index], widgets[target]] = [widgets[target], widgets[index]];
+    return { name: latest.name, widgets };
+  });
+}
+async function removeWidget(widget) {
+  if (!await confirmAction(`移除「${widget.title}」？`, '', '移除')) return;
+  change(latest => ({ name: latest.name, widgets: latest.widgets.filter(w => w.id !== widget.id) }));
+}
+
+function closeMenu(event) { if (!event.target.closest?.('.dash-more')) menuOpen.value = false; }
+watch(menuOpen, open => { if (open) window.addEventListener('mousedown', closeMenu); else window.removeEventListener('mousedown', closeMenu); });
+onBeforeUnmount(() => window.removeEventListener('mousedown', closeMenu));
+
+defineExpose({ hasDraft: () => false, isBusy: () => saving.value, allowUnload: () => {} });
 onMounted(() => load());
 </script>
 <template>
   <section class="dash" aria-label="儀表板">
     <header class="dash-toolbar">
-      <template v-if="draft">
-        <label class="dash-name">儀表板名稱 <input v-model="draft.name" class="form-control" maxlength="100" required :disabled="saving"></label>
-        <span class="dash-draft-note" role="status">{{ guard.hasDraft() ? '有未儲存的修改' : '編輯中' }}</span>
-        <div class="dash-toolbar-actions">
-          <button type="button" class="btn btn-outline-secondary" :disabled="saving || draft.widgets.length >= MAX_WIDGETS || !store.tables.length" @click="editorTarget = { widget: null }">新增元件</button>
-          <button type="button" class="btn btn-link" :disabled="saving" @click="cancelEdit">取消</button>
-          <button type="button" class="btn btn-mint" :disabled="saving || !!conflict" @click="save()">{{ saving ? '儲存中…' : '儲存儀表板' }}</button>
-        </div>
-      </template>
-      <template v-else>
-        <label v-if="dashboards.length > 1" class="dash-picker">儀表板
-          <select class="form-select" :value="selectedId" @change="choose"><option v-for="d in dashboards" :key="d.id" :value="d.id">{{ d.name }}</option></select>
-        </label>
-        <h2 v-else-if="selected" class="h5 mb-0">{{ selected.name }}</h2>
-        <div class="dash-toolbar-actions">
-          <button type="button" class="btn btn-outline-secondary" :disabled="loading || computing" @click="load()">{{ computing ? '計算中…' : '重新整理' }}</button>
-          <template v-if="canManage">
-            <button v-if="selected" type="button" class="btn btn-mint" :disabled="loading" @click="startEdit">編輯儀表板</button>
-            <button v-if="dashboards.length" type="button" class="btn btn-outline-secondary" :disabled="loading" @click="startNew">新增儀表板</button>
-          </template>
-        </div>
-      </template>
+      <label v-if="dashboards.length > 1 && !renaming" class="dash-picker"><span class="visually-hidden">儀表板</span>
+        <select class="form-select" :value="selectedId" aria-label="儀表板" @change="choose"><option v-for="d in dashboards" :key="d.id" :value="d.id">{{ d.name }}</option></select>
+      </label>
+      <h2 v-else-if="selected && !renaming" class="h5 mb-0">{{ selected.name }}</h2>
+      <form v-if="renaming" class="dash-name" @submit.prevent="finishRename">
+        <input ref="nameInput" v-model="nameDraft" class="form-control" maxlength="100" aria-label="儀表板名稱" @blur="finishRename" @keydown.esc="renaming = false">
+      </form>
+      <div class="dash-toolbar-actions">
+        <span v-if="saving" class="dash-draft-note" role="status">儲存中…</span>
+        <button type="button" class="btn btn-outline-secondary" :disabled="loading || computing" @click="load()">{{ computing ? '計算中…' : '重新整理' }}</button>
+        <template v-if="canManage && selected">
+          <button type="button" class="btn btn-mint" :disabled="saving || selected.widgets.length >= MAX_WIDGETS || !store.tables.length" @click="editorTarget = { widget: null }">＋ 新增卡片</button>
+          <div class="dash-more">
+            <button type="button" class="btn btn-outline-secondary" aria-haspopup="menu" :aria-expanded="String(menuOpen)" aria-label="儀表板選單" @click="menuOpen = !menuOpen">⋯</button>
+            <div v-if="menuOpen" class="grid-add-menu dash-menu" role="menu" @keydown.esc="menuOpen = false">
+              <button type="button" role="menuitem" @click="menuOpen = false; startRename()">改名稱</button>
+              <button type="button" role="menuitem" @click="create">新增儀表板</button>
+              <button type="button" role="menuitem" class="text-danger" @click="removeDashboard">刪除這個儀表板</button>
+            </div>
+          </div>
+        </template>
+      </div>
     </header>
 
-    <div v-if="conflict" class="alert alert-warning" role="alert">
-      <p class="mb-2">{{ conflict }}你的修改仍保留在畫面上，尚未儲存。</p>
-      <button type="button" class="btn btn-outline-secondary btn-sm me-2" :disabled="saving" @click="save(true)">另存為新儀表板</button>
-      <button type="button" class="btn btn-outline-danger btn-sm" :disabled="saving" @click="reloadLatest">放棄我的修改並載入最新</button>
-    </div>
-    <p v-if="saveError" class="alert alert-danger" role="alert">{{ saveError }}</p>
-
-    <p v-if="loading" class="dash-state" role="status">讀取儀表板…</p>
+    <p v-if="loading" class="dash-state" role="status">讀取中…</p>
     <div v-else-if="loadError" class="alert alert-danger" role="alert">
       無法讀取儀表板：{{ loadError }} <button type="button" class="btn btn-link" @click="load()">重試</button>
     </div>
-    <div v-else-if="!shown" class="home-panel dash-empty">
+    <div v-else-if="!selected" class="home-panel dash-empty">
       <template v-if="canManage">
-        <p>還沒有儀表板。把常看的數字（例如未完成工單、本月訂單金額）集中在一頁，所有成員打開就能看到。</p>
-        <button v-if="store.tables.length" type="button" class="btn btn-mint" @click="startNew">建立第一個儀表板</button>
+        <button v-if="store.tables.length" type="button" class="btn btn-mint" :disabled="saving" @click="create">建立儀表板</button>
         <template v-else><p>請先建立資料表。</p><button type="button" class="btn btn-mint" @click="emit('create-table')">建立與範本</button></template>
       </template>
-      <p v-else>管理者尚未建立儀表板。</p>
+      <p v-else>還沒有儀表板。</p>
     </div>
     <template v-else>
-      <p v-if="draft" class="small text-secondary mb-0">數字是目前全部資料的即時計算結果。用「上移／下移」調整順序，用「修改」換大小或條件。</p>
-      <div v-if="!shown.widgets.length" class="home-panel dash-empty">
-        <p v-if="draft">按「新增元件」加入第一個數字卡或長條圖。</p>
-        <p v-else>這個儀表板還沒有元件。<template v-if="canManage">按「編輯儀表板」開始加入。</template></p>
+      <div v-if="!selected.widgets.length" class="home-panel dash-empty">
+        <button v-if="canManage" type="button" class="btn btn-mint" @click="editorTarget = { widget: null }">＋ 新增卡片</button>
+        <p v-else>這個儀表板還沒有卡片。</p>
       </div>
       <div v-else class="dash-grid">
-        <DashboardWidget v-for="(widget, i) in shown.widgets" :key="widget.id" :widget="widget" :table="tableOf(widget.tableId)"
+        <DashboardWidget v-for="(widget, i) in selected.widgets" :key="widget.id" :widget="widget" :table="tableOf(widget.tableId)"
           :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" @retry="compute">
-          <template v-if="draft" #actions>
+          <template v-if="canManage" #actions>
             <div class="dash-card-actions">
-              <button type="button" class="btn btn-sm btn-outline-secondary" :aria-label="`修改「${widget.title}」`" @click="editorTarget = { widget }">修改</button>
-              <button type="button" class="btn btn-sm btn-outline-secondary" :aria-label="`將「${widget.title}」上移`" :disabled="i === 0" @click="move(i, -1)">↑</button>
-              <button type="button" class="btn btn-sm btn-outline-secondary" :aria-label="`將「${widget.title}」下移`" :disabled="i === shown.widgets.length - 1" @click="move(i, 1)">↓</button>
-              <button type="button" class="btn btn-sm btn-outline-danger" :aria-label="`移除「${widget.title}」`" @click="removeWidget(i)">移除</button>
+              <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }">✎</button>
+              <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往前移`" title="往前" :disabled="saving || i === 0" @click="move(widget, -1)">↑</button>
+              <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往後移`" title="往後" :disabled="saving || i === selected.widgets.length - 1" @click="move(widget, 1)">↓</button>
+              <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)">×</button>
             </div>
           </template>
         </DashboardWidget>
       </div>
-      <div v-if="draft && draft.id" class="dash-danger-zone">
-        <button type="button" class="btn btn-outline-danger btn-sm" :disabled="saving" @click="remove">刪除這個儀表板</button>
-      </div>
     </template>
 
-    <DashboardWidgetEditor v-if="editorTarget" :widget="editorTarget.widget" :default-table-id="draft?.widgets.at(-1)?.tableId || ''" @apply="applyWidget" @close="editorTarget = null" />
+    <DashboardWidgetEditor v-if="editorTarget" :widget="editorTarget.widget" :saving="saving" :default-table-id="selected?.widgets.at(-1)?.tableId || ''" @apply="saveWidget" @close="editorTarget = null" />
   </section>
 </template>

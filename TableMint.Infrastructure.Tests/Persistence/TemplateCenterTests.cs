@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using TableMint.Application.Errors;
+using TableMint.Application.Dashboards;
 using TableMint.Application.Imports;
 using TableMint.Application.Records;
 using TableMint.Application.Tables;
@@ -21,7 +22,8 @@ public sealed class TemplateCenterTests
             new(tables, records, repository, new Tenant(tenant), transaction),
             tables, store ?? new PostgresTransferReceiptStore(db), repository, new Tenant(tenant), transaction);
         var views = new SavedViewManagement(new PostgresViewRepository(db), new PostgresTableRepository(db), new Tenant(tenant));
-        return new(tables, records, views, execution, repository, new Tenant(tenant), transaction);
+        var dashboards = new DashboardManagement(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant));
+        return new(tables, records, views, dashboards, execution, repository, new Tenant(tenant), transaction);
     }
 
     private static Task<int> Count(AppDbContext db, string table, Guid tenant) => (table switch
@@ -29,6 +31,7 @@ public sealed class TemplateCenterTests
         "tables" => db.Database.SqlQuery<int>($"SELECT COUNT(*)::int AS \"Value\" FROM tables WHERE \"TenantId\" = {tenant}"),
         "records" => db.Database.SqlQuery<int>($"SELECT COUNT(*)::int AS \"Value\" FROM records WHERE \"TenantId\" = {tenant}"),
         "views" => db.Database.SqlQuery<int>($"SELECT COUNT(*)::int AS \"Value\" FROM views WHERE \"TenantId\" = {tenant}"),
+        "dashboards" => db.Database.SqlQuery<int>($"SELECT COUNT(*)::int AS \"Value\" FROM dashboards WHERE \"TenantId\" = {tenant}"),
         _ => throw new ArgumentOutOfRangeException(nameof(table)),
     }).SingleAsync();
 
@@ -97,6 +100,17 @@ public sealed class TemplateCenterTests
 
         var savedViews = await new SavedViewManagement(new PostgresViewRepository(db), new PostgresTableRepository(db), new Tenant(tenant)).ListAsync(tickets.Id, default);
         Assert.Equal(["未完修工單", "高優先待處理"], savedViews.Select(view => view.Name).Order());
+
+        // 每個範本附一個「○○總覽」儀表板，卡片指向剛建立的表與欄位，且能照常計算。
+        var management = new DashboardManagement(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant));
+        var boards = await management.ListAsync(default);
+        Assert.Equal(["活動報名總覽", "訂單總覽", "維修工單總覽"], boards.Select(board => board.Name).Order());
+        var repairs = boards.Single(board => board.Name == "維修工單總覽");
+        Assert.All(repairs.Widgets, widget => Assert.Equal(tickets.Id, widget.TableId));
+        var results = await management.ComputeAsync(new(repairs.Widgets), default);
+        Assert.All(results, result => Assert.Null(result.ErrorCode));
+        Assert.Equal(1, results[0].Value); // 待派工：WO-2026-003
+        Assert.Equal(6300m, results[2].Groups!.Sum(group => group.Value));
     }
 
     [Fact]
@@ -135,6 +149,7 @@ public sealed class TemplateCenterTests
         var results = await Task.WhenAll(Run(), Run());
         Assert.Equal(results[0].Id, results[1].Id);
         Assert.Equal(4, (await Tables(db, tenant).ListAsync()).Count);
+        Assert.Equal(1, await Count(db, "dashboards", tenant));
         var changed = await Assert.ThrowsAsync<ConflictException>(() => Center(db, tenant).ApplyAsync("repairs", new(key, false), default));
         Assert.Equal("transfer_operation_changed", changed.Code);
         var missing = await Assert.ThrowsAsync<RequestValidationException>(() => Center(db, tenant).ApplyAsync("repairs", new(null), default));
@@ -160,9 +175,11 @@ public sealed class TemplateCenterTests
         Assert.Equal(0, await Count(db, "tables", tenant));
         Assert.Equal(0, await Count(db, "records", tenant));
         Assert.Equal(0, await Count(db, "views", tenant));
+        Assert.Equal(0, await Count(db, "dashboards", tenant));
         var main = await Center(db, tenant).ApplyAsync("orders", new(key), default);
         Assert.Equal("訂單主檔", main.Name);
         Assert.Equal(4, await Count(db, "tables", tenant));
+        Assert.Equal(1, await Count(db, "dashboards", tenant));
     }
 
     [Fact]
@@ -177,5 +194,19 @@ public sealed class TemplateCenterTests
         Assert.Equal(0, await Count(db, "tables", tenant));
         Assert.Equal(0, await Count(db, "records", tenant));
         Assert.False(db.Database.HasPendingModelChanges());
+    }
+
+    [Fact]
+    public async Task Invalid_dashboard_card_rolls_back_the_whole_template()
+    {
+        await using var db = Db();
+        var tenant = await Seed(db);
+        var orders = TemplateCatalog.Find("orders")!;
+        var broken = orders with { Dashboard = [new("orders", "kpi", "壞掉的卡片", "sum", "order_no")] };
+        var error = await Assert.ThrowsAsync<RequestValidationException>(() => Center(db, tenant).CreateAsync(broken, true, default));
+        Assert.Equal("invalid_dashboard_widget", error.Code);
+        Assert.Equal(0, await Count(db, "tables", tenant));
+        Assert.Equal(0, await Count(db, "views", tenant));
+        Assert.Equal(0, await Count(db, "dashboards", tenant));
     }
 }
