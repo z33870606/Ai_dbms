@@ -257,7 +257,7 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 - **預設值**：`Application/Records/FormDefaults.Apply` 在新增時只補「沒有送」的鍵（送 null 視為清空）；CreateAsync（LoadValidTableAsync）與 BatchAsync 新增列在驗證前、寫入交易內各套一次，之後才跑自動化與公式。日期「今天」用 `FormRules.Today`（UTC+8）。已失效的預設值（例如選項停用）略過不阻擋新增，設計器以紅字提示。匯入與範本建立的是沒有表單設定的新表，不受影響。
 - **前端**：RecordForm 新增時以 `defaultValues` 預填（未改的預設值不算草稿）、以 `hiddenFieldIds` 決定顯示、群組標題是 `aria-expanded` 按鈕；收合群組內有未填必填欄位時先展開並提示，因為瀏覽器無法檢查未渲染的欄位。設計器以 `layoutProblems` 在保存前就近顯示中文問題，預覽是可試填但不保存的 RecordForm。
 
-Field.Position 仍控制列表；RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；狀態見 [PROGRESS.md](../PROGRESS.md)，展示見 [DEMO.md](DEMO.md)。
+Field.Position 仍控制列表；RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；狀態見 [PROGRESS.md](../PROGRESS.md)。
 
 ## 11. 共用檢視（D2，已驗證）
 
@@ -277,7 +277,7 @@ ReportPanel → POST /api/tables/{id}/reports（ReadData）→ ReportManagement 
 
 **數字來源（ƒx 列）**：表格有計算、帶入或數字欄時，格線上方固定一行 GridSourceBar（固定高度，點格子時格線不跳動）。DataGrid 選取改變或點計算欄表頭時 emit `inspect`；RecordList 只記 {fieldId, recordId, total}，由 `fieldSource.js` 描述：計算欄＝toDisplay 的算式＋用到的本表欄位（表頭標黃 src-ref）＋這一筆的代入（sourceSteps，數值取伺服器存好的結果，不在前端重算）；加總／筆數＝子表格名稱與欄位（點名稱開這一筆的詳情）；帶入＝從哪個連結欄帶入哪一欄。找不到子表格或來源表時先 loadTables 一次再判斷。點底部合計顯示「全部／符合條件的 N 筆『欄』相加」。
 
-ViewDefinition.Formats 保存 {fieldId,operator:lt|gt,threshold}；後端只准數字／公式欄，DataGrid 由 matchesFormat 判斷已保存數字值，null 不當成 0，不改資料。展示流程見 [DEMO.md](DEMO.md)。
+ViewDefinition.Formats 保存 {fieldId,operator:lt|gt,threshold}；後端只准數字／公式欄，DataGrid 由 matchesFormat 判斷已保存數字值，null 不當成 0，不改資料。
 
 ## 13. 單關卡簽核（E1）
 
@@ -339,4 +339,4 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 
-操作見 [DEMO.md](DEMO.md)，驗證、限制及待辦統一見 [PROGRESS.md](../PROGRESS.md)。
+驗證、限制及待辦統一見 [PROGRESS.md](../PROGRESS.md)。
