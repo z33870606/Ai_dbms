@@ -9,7 +9,7 @@ const shots=process.env.E2E_SHOTS;if(shots)mkdirSync(shots,{recursive:true});
 const errors=[];page.on('pageerror',e=>errors.push(e.message));
 async function api(path,method='GET',data){const r=await page.request.fetch(base+path,{method,data});assert.ok(r.ok(),await r.text());return r.json();}
 const panel=()=>page.locator('.side-panel');
-const open=async()=>{await page.locator('.grid-addcol button').click();await page.getByRole('menuitem',{name:/^其他欄位/}).click();};
+const open=async()=>{await page.locator('.grid-addcol button').click();await page.getByRole('menuitem',{name:/^一般欄位/}).click();};
 const close=()=>page.getByRole('button',{name:'關閉新增欄位',exact:true}).click();
 try{
  const stamp=Date.now();

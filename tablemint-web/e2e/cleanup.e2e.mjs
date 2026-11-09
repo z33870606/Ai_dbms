@@ -123,7 +123,7 @@ try {
 
   await step('建欄面板只有一般欄位與連結；已有資料時必填要填舊資料預設值', async () => {
     await page.locator('.grid-addcol button').click();
-    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
+    await page.getByRole('menuitem', { name: /^一般欄位/ }).click();
     const dialog = page.locator('.side-panel, [role=dialog]').last();
     await dialog.locator('.schema-modes .tab-button').first().waitFor();
     const tabs = await dialog.locator('.schema-modes .tab-button').allInnerTexts();

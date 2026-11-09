@@ -167,7 +167,7 @@ async function canLeaveView() {
   if (workspaceRef.value?.isBusy() || detailPanel.value?.isBusy()) { showToast('儲存中，請稍候。'); return false; }
   if (detailPanel.value?.hasDraft() && !await confirmAction('還沒儲存，確定離開？', '', '不儲存，離開')) return false;
   detailTarget.value = null;
-  return !workspaceRef.value?.hasViewDraft() || await confirmAction('離開目前資料表？', '有未儲存的檢視、排版或規則草稿，離開會放棄。已儲存資料不受影響。', '放棄草稿並離開');
+  return !workspaceRef.value?.hasViewDraft() || await confirmAction('離開目前資料表？', '還沒存的內容會放棄。', '放棄並離開');
 }
 async function goHome() {
   if (!await canLeaveView()) {

@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, ref, watch } from 'vue';
+import { nextTick, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { displayFieldOf, getTable, recordLabel, store } from '../store';
 
@@ -18,6 +18,9 @@ const selectedLabel = ref('');
 const truncated = ref(false);
 const loading = ref(false);
 const menuOpen = ref(!props.modelValue);
+// 清單只在搜尋框有焦點時展開，表單才不會被每個連結欄的選項撐長。
+const listing = ref(false), root = ref(null), input = ref(null);
+function leave(event) { if (!root.value?.contains(event.relatedTarget)) listing.value = false; }
 let timer = 0;
 
 async function labelOf(record) {
@@ -56,7 +59,7 @@ async function loadChoices() {
 
 function pick(record) {
   selectedLabel.value = labels.value[record.id] || record.id.slice(0, 8);
-  menuOpen.value = false;
+  menuOpen.value = false; listing.value = false;
   query.value = '';
   emit('update:modelValue', record.id);
 }
@@ -67,6 +70,7 @@ function clear() {
   query.value = '';
   menuOpen.value = true;
   loadChoices();
+  nextTick(() => input.value?.focus());
 }
 
 watch(() => props.modelValue, (value) => {
@@ -83,7 +87,7 @@ watch(() => store.linkedRevision, loadChoices);
 </script>
 
 <template>
-  <div>
+  <div ref="root" @focusout="leave" @keydown.esc="listing && ($event.stopPropagation(), listing = false)">
     <div v-if="modelValue" class="d-flex align-items-center gap-2 mb-2">
       <button
         class="badge rounded-pill bg-primary-subtle text-primary border border-primary-subtle px-2 py-1 link-badge"
@@ -95,11 +99,15 @@ watch(() => store.linkedRevision, loadChoices);
     </div>
     <input
       v-if="!disabled && menuOpen"
+      ref="input"
       v-model="query"
       class="form-control"
+      :aria-expanded="listing"
+      @focus="listing = true"
+      @click="listing = true"
       :required="required && !modelValue"
       placeholder="搜尋要連結的資料">
-    <div v-if="!disabled && menuOpen" class="link-menu mt-2">
+    <div v-if="!disabled && menuOpen && listing" class="link-menu mt-2">
       <div v-if="loading" class="px-3 py-2 text-secondary small">載入中…</div>
       <button v-for="record in choices" :key="record.id" type="button" @click="pick(record)">
         {{ labels[record.id] || record.id.slice(0, 8) }}

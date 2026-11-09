@@ -1,5 +1,5 @@
 <script setup>
-import { onMounted, reactive, ref } from 'vue';
+import { nextTick, onMounted, reactive, ref } from 'vue';
 import { api } from '../api';
 import { allocateFieldKey, emptyFieldDraft, fieldTypeNames, showToast, toFieldPayload } from '../store';
 
@@ -47,6 +47,14 @@ function importPreset(preset) {
 }
 
 function addRow() { drafts.push(emptyFieldDraft()); }
+// 在名稱框按 Enter 是「打下一個」，不是建立整張表（中文組字中的 Enter 不算）。
+const builder = ref(null);
+async function nextName(index, event) {
+  if (event.isComposing) return;
+  if (index === drafts.length - 1) addRow();
+  await nextTick();
+  builder.value?.querySelectorAll('.field-builder-row input[data-name]')[index + 1]?.focus();
+}
 function removeRow(index) {
   const draft = drafts[index];
   if (draft?.presetId) {
@@ -83,7 +91,8 @@ function submit() {
   <form @submit.prevent="submit"><fieldset :disabled="busy">
     <label class="form-field mb-3">
       <span>資料表名稱 <b>*</b></span>
-      <input v-model="name" class="form-control" required maxlength="200" placeholder="例如：客戶名單">
+      <input v-model="name" class="form-control" required maxlength="200" placeholder="例如：客戶名單"
+        @keydown.enter.prevent="!$event.isComposing && builder?.querySelector('input[data-name]')?.focus()">
     </label>
     <p v-if="presetsLoading" role="status">載入常用欄位中…</p>
     <p v-if="presetError" role="alert">{{presetError}} <button type="button" class="btn btn-link" @click="loadPresets">重試常用欄位</button></p>
@@ -98,14 +107,12 @@ function submit() {
         </li>
       </ul>
     </details>
-    <div class="d-flex justify-content-between align-items-center mb-2">
-      <strong>欄位</strong>
-      <button class="btn btn-outline-secondary btn-sm" type="button" @click="addRow">＋ 新增欄位</button>
-    </div>
-    <div class="field-builder">
+    <strong class="d-block mb-2">欄位</strong>
+    <div ref="builder" class="field-builder">
       <div v-for="(draft, index) in drafts" :key="index" class="field-builder-row">
         <label class="compact-field">欄位名稱
-          <input v-model="draft.label" class="form-control form-control-sm" maxlength="200" placeholder="例如：專案名稱">
+          <input v-model="draft.label" data-name class="form-control form-control-sm" maxlength="200" placeholder="例如：專案名稱"
+            @keydown.enter.prevent="nextName(index, $event)">
         </label>
         <label class="compact-field">類型
           <select v-model="draft.type" class="form-select form-select-sm">
@@ -125,6 +132,7 @@ function submit() {
         <label class="required-check"><input v-model="draft.required" type="checkbox"> 必填欄位</label>
       </div>
     </div>
+    <button class="btn btn-outline-secondary btn-sm mt-2" type="button" @click="addRow">＋ 再加一個欄位</button>
     <div class="d-flex justify-content-end gap-2 mt-3">
       <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>
       <button class="btn btn-mint" type="submit">建立資料表</button>

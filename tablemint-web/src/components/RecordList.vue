@@ -16,7 +16,7 @@ import RecycleBin from './RecycleBin.vue';
 const props = defineProps({
   table: { type: Object, required: true },
 });
-const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'field-menu', 'table-updated', 'open-dashboard']);
+const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'add-link', 'field-menu', 'table-updated', 'open-dashboard']);
 
 const page = ref(1);
 const pageSize = 50;
@@ -27,7 +27,7 @@ const labels = ref({});
 const error = ref('');
 const loading = ref(false);
 const viewDefinition = ref(null);
-const viewPanel = ref(null);
+const viewPanel = ref(null), mainGrid = ref(null);
 const reportRevision = ref(0);
 const recycleOpen = ref(false);
 // 分組統計：表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
@@ -338,7 +338,7 @@ onMounted(() => {
   collapsedLinks.value = readCollapsed();
   load();
 });
-defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
+defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || mainGrid.value?.hasPendingRow() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
 </script>
 
 <template>
@@ -401,6 +401,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @settings="$emit('field-menu', $event)"
         @open-record="$emit('edit', $event)" />
       <DataGrid
+        ref="mainGrid"
         :table="table"
         :fields="gridFields"
         :link-toggles="linkToggles"
@@ -419,6 +420,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         :calc="calc"
         @add-field="$emit('add-field')"
         @add-detail="$emit('add-detail')"
+        @add-link="$emit('add-link')"
         @add-calc="startCalc()"
         @calc-pick="calcBar?.insert(`[${$event.label}]`)"
         @calc-edit="startCalc($event)"

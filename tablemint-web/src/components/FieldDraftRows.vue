@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { batchFieldTypes, batchProblems, draftRow, MAX_BATCH_FIELDS, moveRow, namesFromPaste } from '../fieldBatch';
 import { fieldTypeNames } from '../store';
 
@@ -25,6 +25,14 @@ function patch(index, change) {
   update(props.modelValue.map((row, i) => (i === index ? { ...row, ...change } : row)));
 }
 function addRow() { update([...props.modelValue, draftRow()]); }
+// 名稱框按 Enter 跳到下一個名稱（最後一個就多加一列），不送出整個表單。
+const rowsBox = ref(null);
+async function nextName(index, event) {
+  if (event.isComposing) return;
+  if (index === props.modelValue.length - 1) addRow();
+  await nextTick();
+  rowsBox.value?.querySelectorAll('input[data-name]')[index + 1]?.focus();
+}
 function removeRow(index) { update(props.modelValue.filter((_, i) => i !== index)); }
 function addPasted() {
   const names = namesFromPaste(pasteText.value);
@@ -38,7 +46,7 @@ defineExpose({ hasDraft: () => !!pasteText.value.trim(), hasProblems: () => Obje
 </script>
 
 <template>
-  <div class="draft-rows">
+  <div ref="rowsBox" class="draft-rows">
     <details class="draft-paste">
       <summary>從 Excel 或文字貼上多個欄位名稱</summary>
       <textarea
@@ -57,6 +65,8 @@ defineExpose({ hasDraft: () => !!pasteText.value.trim(), hasProblems: () => Obje
         maxlength="200"
         placeholder="欄位名稱"
         :aria-label="`第 ${index + 1} 個欄位名稱`"
+        data-name
+        @keydown.enter.prevent="nextName(index, $event)"
         @input="patch(index, { label: $event.target.value })">
       <select
         class="form-select form-select-sm"

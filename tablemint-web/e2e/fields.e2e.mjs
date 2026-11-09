@@ -81,7 +81,7 @@ try {
   await step('從表頭「＋」一次新增多個欄位（貼上名稱、調整順序、移除）', async () => {
     await openTable(mainName);
     await page.locator('.grid-addcol button').click();
-    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
+    await page.getByRole('menuitem', { name: /^一般欄位/ }).click();
     await modal().locator('.draft-paste summary').click();
     await modal().locator('.draft-paste textarea').fill('數量\t單價\n備註\n暫時欄');
     await modal().getByRole('button', { name: '加入這些欄位' }).click();
@@ -103,8 +103,7 @@ try {
 
   await step('關聯精靈（一頁）：選表、顯示名稱、帶入欄位與預覽同一頁，一次建立', async () => {
     await page.locator('.grid-addcol button').click();
-    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
-    await modal().getByRole('button', { name: '連結其他資料表' }).click();
+    await page.getByRole('menuitem', { name: /^連結其他資料表/ }).click();
     await modal().locator('select').first().selectOption({ label: vendorName });
     await modal().getByLabel('欄位名稱').fill('供應商');
     await modal().getByLabel('選擇時顯示').selectOption({ label: '電話' });

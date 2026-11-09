@@ -84,6 +84,7 @@ defineExpose({
       @open-dashboard="$emit('open-dashboard')"
       @add-field="$emit('create-field')"
       @add-detail="$emit('create-field', 'detail')"
+      @add-link="$emit('create-field', 'relation')"
       @table-updated="$emit('table-updated', $event)"
       @field-menu="$emit('rename-field', $event)" />
     <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="資料表設計">
@@ -95,9 +96,10 @@ defineExpose({
           @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
           <summary class="btn btn-mint">＋ 新增欄位</summary>
           <div class="table-actions-menu add-field-choices">
+            <button class="btn btn-link" type="button" @click="addOther($event)"><b>一般欄位</b><small>文字、數字、日期、單選</small></button>
+            <button class="btn btn-link" type="button" @click="addOther($event, 'relation')"><b>連結其他資料表</b><small>例如訂單選客戶</small></button>
+            <button class="btn btn-link" type="button" @click="addOther($event, 'detail')"><b>子表格</b><small>每筆底下再列多筆，例如訂單明細</small></button>
             <button class="btn btn-link" type="button" @click="addCalc"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
-            <button class="btn btn-link" type="button" @click="addOther($event)"><b>其他欄位…</b><small>文字、數字、日期、連結等</small></button>
-            <button class="btn btn-link" type="button" @click="addOther($event, 'detail')"><b>子表格…</b><small>每筆底下再列多筆，例如訂單明細</small></button>
           </div>
         </details>
       </nav>

@@ -41,7 +41,7 @@ const props = defineProps({
   canSortFilter: { type: Boolean, default: false },
   sortState: { type: Object, default: null },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group']);
 const addMenu = ref(false);
 const addMenuStyle = ref({});
 const addButton = ref(null);
@@ -157,6 +157,10 @@ const draftMissing = computed(() => {
   return missingRequired(props.table.fields, effective).filter(field => !hidden.has(field.id));
 });
 const draftTouched = computed(() => Object.keys(draft).length > 0);
+const lastEditableCol = computed(() => {
+  for (let col = props.fields.length - 1; col >= 0; col--) if (!isComputed(props.fields[col]) && isCellEditable(props.fields[col])) return col;
+  return -1;
+});
 const issues = computed(() => Object.entries(cells)
   .filter(([, state]) => state.status === 'error' || state.status === 'conflict')
   .map(([key, state]) => ({ key, ...state })));
@@ -168,6 +172,7 @@ watch(() => props.table.id, () => {
   Object.keys(cells).forEach(key => delete cells[key]);
   Object.keys(draft).forEach(key => delete draft[key]);
   loadWidths();
+  nextTick(() => { if (root.value) root.value.scrollLeft = 0; }); // 換表從第一欄開始看
 }, { immediate: true });
 
 function widthKey() {
@@ -307,7 +312,7 @@ function startEdit(row, col, initial) {
   if (!isCellEditable(field)) return;
   selection.value = { row, col };
   editSeq.value++;
-  editing.value = { row, col, initial: initial ?? rawForEdit(row, col), error: '' };
+  editing.value = { row, col, initial: initial ?? rawForEdit(row, col), error: '', typed: initial != null && initial !== '' };
 }
 
 function afterMove(row, col, move) {
@@ -337,6 +342,12 @@ function onCommit(payload) {
     else draft[field.fieldKey] = parsed.value;
     if (field.type === 'link') draftLabels[field.fieldKey] = payload.label;
     createError.value = '';
+    // 新增列沒有「下一列」：Enter 跳到下一格，最後一格按 Enter 就建立這一列。
+    if (payload.move === 'down') {
+      if (col >= lastEditableCol.value) { select(row, col); createDraft(); }
+      else afterMove(row, col, 'next');
+      return;
+    }
     afterMove(row, col, payload.move);
     return;
   }
@@ -459,6 +470,8 @@ function onKeydown(event) {
     event.preventDefault();
     startEdit(row, col, '');
     nextTick(() => onCommit({ raw: '', move: null }));
+  } else if ((event.key === 'Process' || event.keyCode === 229) && ['text', 'number'].includes(props.fields[col]?.type)) {
+    startIme(row, col); // 不 preventDefault：輸入法的組字要進到接字框
   } else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
     const field = props.fields[col];
     if (['text', 'number'].includes(field?.type)) {
@@ -468,6 +481,31 @@ function onKeydown(event) {
   } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
     navigator.clipboard?.writeText(shownValue(row, col)).catch(() => {});
   }
+}
+
+// 選取格子後直接打中文：鍵盤事件是 Process，字還在輸入法裡。先把焦點移到蓋在格子上的接字框，
+// 組字完成後用那段文字打開格子編輯（同直接打英文字母）。
+const imeInput = ref(null), ime = ref(null); // { row, col, style }
+function startIme(row, col) {
+  const cell = root.value?.querySelector('td.is-selected');
+  const rect = cell?.getBoundingClientRect();
+  if (!rect || !imeInput.value) return;
+  ime.value = { row, col, style: { top: `${rect.top}px`, left: `${rect.left}px`, width: `${rect.width}px`, height: `${rect.height}px` } };
+  imeInput.value.value = '';
+  imeInput.value.focus({ preventScroll: true });
+}
+function endIme(blurred = false) {
+  const target = ime.value, text = imeInput.value?.value || '';
+  if (!target) return;
+  ime.value = null;
+  if (imeInput.value) imeInput.value.value = '';
+  if (text) startEdit(target.row, target.col, text);
+  else if (!blurred) focusGrid();
+}
+function imeInputEvent(event) { if (!event.isComposing) endIme(); }
+function imeKeydown(event) {
+  if (event.isComposing || event.keyCode === 229) return;
+  if (event.key === 'Escape') { event.preventDefault(); ime.value = null; imeInput.value.value = ''; focusGrid(); }
 }
 
 function onPaste(event) {
@@ -532,6 +570,8 @@ function cellClass(row, col) {
         </span>
       </div>
     </div>
+    <input ref="imeInput" class="grid-ime" :class="{ active: ime }" :style="ime?.style" tabindex="-1" aria-hidden="true"
+      @compositionend="endIme()" @input="imeInputEvent" @keydown="imeKeydown" @blur="ime && endIme(true)">
     <div
       ref="root"
       class="grid-scroll"
@@ -566,9 +606,10 @@ function cellClass(row, col) {
             <th v-if="canAddField" class="grid-addcol" scope="col">
               <button ref="addButton" type="button" title="新增欄位" aria-haspopup="menu" :aria-expanded="String(addMenu)" :disabled="!!calc" @click="toggleAddMenu">＋</button>
               <div v-if="addMenu" class="grid-add-menu" :style="addMenuStyle" role="menu" @keydown.esc="addMenu = false">
+                <button type="button" role="menuitem" @click="chooseAdd('add-field')"><b>一般欄位</b><small>文字、數字、日期、單選</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-link')"><b>連結其他資料表</b><small>例如訂單選客戶</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-detail')"><b>子表格</b><small>每筆底下再列多筆，例如訂單明細</small></button>
                 <button type="button" role="menuitem" @click="chooseAdd('add-calc')"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
-                <button type="button" role="menuitem" @click="chooseAdd('add-field')"><b>其他欄位…</b><small>文字、數字、日期、連結等</small></button>
-                <button type="button" role="menuitem" @click="chooseAdd('add-detail')"><b>子表格…</b><small>每筆底下再列多筆，例如訂單明細</small></button>
               </div>
             </th>
           </tr>
@@ -592,6 +633,7 @@ function cellClass(row, col) {
                 :key="editSeq"
                 :field="field"
                 :initial="editing.initial"
+                :typed="!!editing.typed"
                 :error="editing.error"
                 @commit="onCommit"
                 @cancel="editing = null; focusGrid()" />
@@ -634,6 +676,7 @@ function cellClass(row, col) {
                 :key="editSeq"
                 :field="field"
                 :initial="editing.initial"
+                :typed="!!editing.typed"
                 :error="editing.error"
                 @commit="onCommit"
                 @cancel="editing = null; focusGrid()" />

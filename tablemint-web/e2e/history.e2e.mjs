@@ -66,8 +66,8 @@ try {
   await detail().getByRole('button', { name: '儲存變更', exact: true }).click();
   await detail().getByText('資料已儲存', { exact: true }).waitFor();
   await page.waitForFunction(() => /狀態：\s*處理中\s*→\s*完成/.test(document.querySelector('.record-detail-entry .history-item')?.innerText || ''));
-  await detail().getByRole('button', { name: '提交已儲存版本', exact: true }).click();
-  await detail().getByText('簽核狀態已更新', { exact: true }).waitFor();
+  await detail().getByRole('button', { name: '送審', exact: true }).click();
+  await page.locator('.toast').getByText('已送審', { exact: true }).waitFor();
   await page.waitForFunction(() => /送審/.test(document.querySelector('.record-detail-entry .history-item')?.innerText || ''));
   if (shots) await page.screenshot({ path: `${shots}/history-detail.png`, fullPage: false });
   console.log('PASS saving refreshes the open history, approval submit merged into the timeline');

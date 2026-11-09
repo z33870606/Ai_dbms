@@ -26,7 +26,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **計算欄與加總**：表頭「＋ → 計算欄」在格線上組算式（點表頭放入欄位，支援 `+ - × ÷`、括號、比較、`IF`、`ROUND`），每列即時顯示代入結果；修改算式會在交易中重算所有資料。之後點任何灰底格子，上方 ƒx 列寫出它怎麼算的；數字欄底部的合計是全部資料（跟著篩選）的合計。上層表單的子表格欄位下方一鍵「Σ 加總」、標題旁「＋ 筆數欄」，子表格新增、修改、改連結、刪除時都會更新。
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
 - **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、應用範本中心（訂單管理、維修工單、活動報名：一鍵建立整組表、連結、公式、預設檢視、總覽儀表板與可選範例資料）、常用欄位範本。
-- **排版、檢視與分析**：表單設定（排版、群組、條件顯示、預設值）；篩選與排序立即生效、可存成工作區共用的檢視（後端 AND 篩選／型別排序／分頁，連結欄用搜尋選取）；表頭「⋯ → 分組統計…」看全部資料依某欄分組的筆數與合計，可一鍵加到儀表板；醒目顯示。
+- **排版、檢視與分組統計**：表單設定（排版、群組、條件顯示、預設值）；篩選與排序立即生效、可存成工作區共用的檢視（後端 AND 篩選／型別排序／分頁，連結欄用搜尋選取）；工具列「分組統計」或表頭「⋯ → 分組統計…」看全部資料依某欄分組的筆數與合計，可一鍵加到儀表板；醒目顯示。
 - **流程**：單關卡簽核；自動化規則（新增、修改、送審、核准、退回時觸發，可改同一筆或在另一張表新增一筆）；流程圖。
 - **歷程與復原**：單筆詳情的修改紀錄（誰、何時、哪個來源、逐欄前後值），刪除改為移到回收區（資料表「⋯」選單）並可還原。
 
@@ -126,7 +126,7 @@ node e2e/grid.e2e.mjs http://localhost:5090
 
 | 對象 | 腳本 |
 |---|---|
-| 5090 | grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、relations、flow、dashboard、form-designer、flow-designer、history、subtable-tools、cleanup、flow5 |
+| 5090 | grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、relations、flow、dashboard、form-designer、flow-designer、history、subtable-tools、cleanup、flow5、flow6 |
 | 5091 | creation、transfer、transfer-retry、templates |
 | 5175（Vite 轉 5091） | viewer |
 

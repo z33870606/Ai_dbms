@@ -8,6 +8,8 @@ const props = defineProps({
   field: { type: Object, required: true },
   initial: { type: String, default: '' },
   error: { type: String, default: '' },
+  // 直接打字（含中文輸入法）開始編輯時，游標放在最後，接著打不會蓋掉已打的字。
+  typed: { type: Boolean, default: false },
 });
 const emit = defineEmits(['commit', 'cancel']);
 
@@ -111,7 +113,8 @@ onMounted(() => {
     const box = input.value?.getBoundingClientRect();
     if (box) menuStyle.value = { top: `${box.bottom}px`, left: `${box.left}px`, minWidth: `${Math.max(box.width, 260)}px` };
     input.value?.focus();
-    if (props.field.type !== 'date' && props.field.type !== 'singleSelect' && props.initial.length > 1) {
+    if (props.typed) input.value?.setSelectionRange?.(props.initial.length, props.initial.length);
+    else if (props.field.type !== 'date' && props.field.type !== 'singleSelect' && props.initial.length > 1) {
       input.value?.select?.();
     }
   });
