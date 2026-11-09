@@ -113,11 +113,11 @@ public sealed class TableManagement
         UpdateTableRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField)
+        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField && request.ApprovalEnabled is null && request.HiddenTotalFieldIds is null)
         {
             throw new RequestValidationException(
                 "empty_table_update",
-                "Provide a new name or a display field.");
+                "Provide a new name, a display field or the approval setting.");
         }
 
         if (request.Name is not null)
@@ -140,10 +140,22 @@ public sealed class TableManagement
             }
         }
 
-        table.Configure(
-            request.Name ?? table.Name,
-            request.ClearDisplayField ? null : request.DisplayFieldId ?? table.DisplayFieldId,
-            clock.UtcNow);
+        if (request.HiddenTotalFieldIds is { } hidden)
+        {
+            if (hidden.Count > 100 || hidden.Any(id => !table.Fields.Any(field => field.Id == id && field.IsActive && field.Type is FieldType.Number or FieldType.Formula)))
+                throw new RequestValidationException("invalid_hidden_totals", "Hidden totals must be active number or formula fields of this table.");
+        }
+
+        var configure = request.Name is not null || request.DisplayFieldId is not null || request.ClearDisplayField;
+        if (configure)
+            table.Configure(
+                request.Name ?? table.Name,
+                request.ClearDisplayField ? null : request.DisplayFieldId ?? table.DisplayFieldId,
+                clock.UtcNow);
+        else
+            table.MarkChanged(clock.UtcNow);
+        if (request.ApprovalEnabled is bool approval) table.RestoreApproval(approval);
+        if (request.HiddenTotalFieldIds is { } hiddenTotals) table.RestoreHiddenTotals(hiddenTotals);
         await tables.UpdateAsync(table, cancellationToken);
 
         return ToView(table);
@@ -1340,7 +1352,9 @@ public sealed class TableManagement
                     field.IsDetail))
                 .ToArray(),
             table.DisplayFieldId,
-            table.FormLayout);
+            table.FormLayout,
+            table.ApprovalEnabled,
+            table.HiddenTotalFieldIds);
 
     private async Task EnsureFormulaAsync(
         Table table,

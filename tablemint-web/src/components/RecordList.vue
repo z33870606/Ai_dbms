@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, visibleFieldKeys } from '../columns';
 import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, loadTables, recordLabel, showToast, store } from '../store';
@@ -28,6 +28,13 @@ const error = ref('');
 const loading = ref(false);
 const viewDefinition = ref(null);
 const viewPanel = ref(null), mainGrid = ref(null);
+// 新增列填了還沒建立：重新整理或關分頁前也要提醒（離開資料表的確認由 App 透過 hasViewDraft 處理）。
+let unloadAllowed = false;
+function guardUnload(event) {
+  if (!unloadAllowed && mainGrid.value?.hasPendingRow()) { event.preventDefault(); event.returnValue = ''; }
+}
+onMounted(() => window.addEventListener('beforeunload', guardUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', guardUnload));
 const reportRevision = ref(0);
 const recycleOpen = ref(false);
 // 分組統計：表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
@@ -39,7 +46,14 @@ function openGroup(field) {
   groupStart.value = numeric ? { sumId: field.id, groupId: firstGroup?.id || '' } : { sumId: '', groupId: field?.id || firstGroup?.id || '' };
 }
 watch(() => props.table.id, () => { groupStart.value = null; });
-function applyView(definition) { viewDefinition.value = definition; page.value = 1; load(); }
+// 只換了欄位順序或顯示欄位時不重讀資料（拖拉表頭不會閃一下「正在讀取」）。
+function applyView(definition) {
+  const query = d => JSON.stringify(d ? { ...d, visibleFieldIds: undefined } : null);
+  const same = query(definition) === query(viewDefinition.value);
+  viewDefinition.value = definition;
+  if (same) return;
+  page.value = 1; load();
+}
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const storedKeys = ref(null);
 const textField = computed(() => firstTextField(props.table));
@@ -127,8 +141,24 @@ async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFie
     calcBusy.value = false;
   }
 }
+// 主格線最後的「▤ 子表格」欄：每個子表格一欄，表頭選單列出可加總的數字欄與筆數（已有的標出名稱）。
+const detailColumns = computed(() => subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
+  .filter(child => child.linkField.isDetail)
+  .map(child => {
+    const existing = sourceId => props.table.fields.find(field => field.isActive && field.type === 'formula'
+      && field.rollupLinkFieldId === child.linkField.id && field.rollupSourceFieldId === sourceId)?.label || '';
+    return {
+      ...child,
+      sources: [
+        ...child.table.fields.filter(field => field.isActive && ['number', 'formula'].includes(field.type))
+          .map(field => ({ id: field.id, label: field.label, existing: existing(field.id) })),
+        { id: child.linkField.id, label: '筆數', count: true, existing: existing(child.linkField.id) },
+      ],
+    };
+  }));
 // 計算列裡點子表格的「Σ」而算式已有內容時：先加一欄加總（同新增欄位 API），再把它放進算式。
-async function addRollupForCalc({ linkField, sourceFieldId, label }) {
+// 從「▤ 子表格」欄表頭加的不放進算式，只加欄位。
+async function addRollupForCalc({ linkField, sourceFieldId, label }, insert = true) {
   if (calcBusy.value) return;
   calcBusy.value = true;
   try {
@@ -147,9 +177,12 @@ async function addRollupForCalc({ linkField, sourceFieldId, label }) {
     }
     emit('table-updated', table);
     await nextTick();
-    calcBar.value?.insert(`[${name}]`);
+    if (insert) calcBar.value?.insert(`[${name}]`);
     showToast(`已加上「${name}」欄`);
-    load();
+    await load();
+    // 從「▤」欄加的：直接選第一筆的新欄，ƒx 列示範它是怎麼加出來的。
+    const created = table.fields.find(field => field.fieldKey === fieldKey);
+    if (!insert && created && items.value.length) inspected.value = { fieldId: created.id, recordId: items.value[0].id, total: false };
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
@@ -188,7 +221,21 @@ const hasSourceBar = computed(() => gridFields.value.some(field => ['formula', '
 
 // 底部合計列：數字欄的全部資料合計（跟著檢視條件與搜尋），由伺服器計算，不是只加目前這一頁。
 const totals = ref(null); // { count, sums: fieldId → 合計, filtered }
-const totalFields = computed(() => gridFields.value.filter(field => ['number', 'formula'].includes(field.type)));
+const hiddenTotals = computed(() => props.table.hiddenTotalFieldIds || []);
+const totalFields = computed(() => gridFields.value.filter(field => ['number', 'formula'].includes(field.type) && !hiddenTotals.value.includes(field.id)));
+// 表頭「⋯ → 不顯示合計／顯示合計」：存在資料表上，所有人看到的都一樣。
+async function toggleTotal(field) {
+  const hidden = hiddenTotals.value.includes(field.id);
+  const next = hidden ? hiddenTotals.value.filter(id => id !== field.id) : [...hiddenTotals.value, field.id];
+  try {
+    const table = await api(`/api/tables/${props.table.id}`, { method: 'PATCH', body: { expectedVersion: props.table.version, hiddenTotalFieldIds: next } });
+    emit('table-updated', table);
+    showToast(hidden ? `「${field.label}」顯示合計` : `「${field.label}」不顯示合計`);
+  } catch (caught) {
+    if (caught.status === 409) { emit('table-updated', await api(`/api/tables/${props.table.id}`)); showToast('資料表剛被改過，已重新載入，請再試一次。', 'error'); }
+    else showToast(caught.message, 'error');
+  }
+}
 const isTotalField = field => totalFields.value.some(item => item.id === field.id);
 let totalsSeq = 0;
 async function loadTotals() {
@@ -296,6 +343,15 @@ async function remove(record) {
   const children = subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
     .filter(child => child.linkField.isDetail).map(child => `「${child.table.name}」`);
   const note = children.length ? `底下${[...new Set(children)].join('、')}的資料會一起移到回收區，可一起還原。` : '可從回收區還原。';
+  const blocked = caught => {
+    const body = caught.body;
+    const target = body?.code === 'record_referenced' && body.referencingTableId && body.referencingRecordId
+      ? { tableId: body.referencingTableId, recordId: body.referencingRecordId } : null;
+    showToast(caught.message, 'error', target ? { label: '查看', run: () => emit('open-link', target) } : null);
+  };
+  // 先問能不能刪：被其他資料連到就直接說明，不先跳確認框。
+  try { await api(`/api/tables/${props.table.id}/records/${record.id}/delete-check`); }
+  catch (caught) { blocked(caught); return; }
   if (!await confirmAction(`刪除「${recordLabel(props.table, record, labels.value)}」？`, note)) return;
   try {
     await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
@@ -303,12 +359,7 @@ async function remove(record) {
     showToast('已移到回收區');
     emit('changed');
     await load();
-  } catch (caught) {
-    const body = caught.body;
-    const target = body?.code === 'record_referenced' && body.referencingTableId && body.referencingRecordId
-      ? { tableId: body.referencingTableId, recordId: body.referencingRecordId } : null;
-    showToast(caught.message, 'error', target ? { label: '查看', run: () => emit('open-link', target) } : null);
-  }
+  } catch (caught) { blocked(caught); }
 }
 
 async function onCreated() {
@@ -338,7 +389,7 @@ onMounted(() => {
   collapsedLinks.value = readCollapsed();
   load();
 });
-defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || mainGrid.value?.hasPendingRow() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
+defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || mainGrid.value?.hasPendingRow() || false, allowViewUnload: value => { unloadAllowed = value; viewPanel.value?.allowUnload(value); } });
 </script>
 
 <template>
@@ -346,7 +397,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
     <ViewPanel ref="viewPanel" :key="table.id" :table="table" :default-ids="personalIds" @apply="applyView" @personal-ids="savePersonalIds">
       <template #search>
         <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
-        <label class="toolbar-search">
+        <label v-if="textField" class="toolbar-search">
           <span class="visually-hidden">{{ textField ? `搜尋 ${textField.label}` : '搜尋資料' }}</span>
           <input
             v-model="search"
@@ -433,8 +484,14 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @sort="viewPanel?.sortBy($event.field.id, $event.direction)"
         @filter="viewPanel?.filterBy($event.id)"
         @group="openGroup"
+        :hidden-totals="hiddenTotals"
+        :can-reorder="true"
+        @reorder="viewPanel?.moveBefore($event.fieldId, $event.beforeId)"
+        :detail-columns="calc ? [] : detailColumns"
+        @add-rollup="addRollupForCalc($event, false)"
+        @toggle-total="toggleTotal"
         @inspect="onInspect">
-        <template v-if="totals && items.length" #footer-head><span class="grid-total-head">合計</span></template>
+        <template v-if="totals && items.length" #footer-head><span class="grid-total-head">合計（{{ totals.count }} 筆）</span></template>
         <template v-if="totals && items.length" #footer-cell="{ field }">
           <button v-if="isTotalField(field)" class="grid-total" type="button"
             :class="{ active: inspected?.total && inspected.fieldId === field.id }"

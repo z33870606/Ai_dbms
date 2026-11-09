@@ -1,9 +1,10 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
-import { canEditRecords, getTable, recordLabel } from '../store';
+import { canEditRecords, canManageSchema, confirmAction, getTable, loadTables, recordLabel, store } from '../store';
 import RecordForm from './RecordForm.vue';
 import RecordHistory from './RecordHistory.vue';
+import FormLayoutDesigner from './FormLayoutDesigner.vue';
 import { ruleFilledChanges, ruleFilledText } from '../ruleChanges';
 
 const props = defineProps({ target: { type: Object, required: true } });
@@ -11,6 +12,14 @@ const emit = defineEmits(['close', 'open-source', 'changed', 'titled']);
 const table = ref(null), record = ref(null), form = ref(null);
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
 const conflict = ref(false), failures = ref([]);
+// 調整版面：就在打開的這張表單上排版（原本設計頁的「表單設定」），存好回到表單。
+const layoutMode = ref(false), layout = ref(null);
+async function layoutSaved(saved) {
+  table.value = saved; store.tableCache[saved.id] = saved;
+  await loadTables();
+  emit('changed');
+}
+async function closeLayout() { if (!layout.value?.hasDraft() || await confirmAction('放棄版面的修改？', '', '放棄修改')) layoutMode.value = false; }
 let pendingData = null;
 const path = () => `/api/tables/${props.target.tableId}/records`;
 async function load() {
@@ -79,7 +88,7 @@ async function retryChildren() {
   } finally { busy.value = false; }
 }
 function synced(row) { record.value = row; notice.value = ''; emit('changed'); }
-defineExpose({ hasDraft: () => failures.value.length > 0 || !!form.value?.hasDraft(), isBusy: () => busy.value || !!form.value?.isBusy() });
+defineExpose({ hasDraft: () => failures.value.length > 0 || !!form.value?.hasDraft() || !!(layoutMode.value && layout.value?.hasDraft()), isBusy: () => busy.value || !!form.value?.isBusy() || !!layout.value?.isBusy() });
 onMounted(load);
 </script>
 
@@ -87,7 +96,10 @@ onMounted(load);
   <div class="record-detail-entry" :aria-busy="loading || busy">
     <p v-if="loading" role="status">正在讀取資料…</p>
     <template v-else>
-      <p v-if="table" class="text-secondary">{{ table.name }} › {{ record ? recordLabel(table, record) : '新增' }}<span v-if="!canEditRecords()"> · 唯讀</span></p>
+      <p v-if="table" class="text-secondary record-path">{{ table.name }} › {{ record ? recordLabel(table, record) : '新增' }}<span v-if="!canEditRecords()"> · 唯讀</span>
+        <button v-if="canManageSchema()" type="button" class="btn btn-sm btn-link ms-auto" :aria-pressed="layoutMode" @click="layoutMode ? closeLayout() : (layoutMode = true)">{{ layoutMode ? '回到表單' : '調整版面' }}</button></p>
+      <FormLayoutDesigner v-if="table && layoutMode" ref="layout" :table="table" @saved="layoutSaved" />
+      <template v-if="!layoutMode">
       <div v-if="error" class="alert alert-danger" role="alert">
         {{ error }}
         <button v-if="!table" class="btn btn-sm btn-outline-danger" type="button" @click="load">重新讀取</button>
@@ -104,6 +116,7 @@ onMounted(load);
       <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy"
         @save="save" @synced="synced" @schema-changed="table = $event" @open-source="emit('open-source', $event)" @close="emit('close')" />
       <RecordHistory v-if="table && record" :table="table" :record="record" />
+      </template>
     </template>
   </div>
 </template>

@@ -8,6 +8,7 @@ async function api(path,method='GET',data){const r=await page.request.fetch(base
 const button=name=>page.getByRole('button',{name,exact:true});
 try {
  const table=await api('/api/tables','POST',{name:`流程驗收${Date.now()}`,fields:[{fieldKey:'name',label:'名稱',type:'text'}]});
+ await api(`/api/tables/${table.id}`,'PATCH',{expectedVersion:table.version,approvalEnabled:true});
  const path=`/api/tables/${table.id}/automations`;
  const definition={trigger:'create',conditions:[],actions:[{fieldId:table.fields[0].id,value:'自動值'}]};
  const rule=await api(path,'POST',{name:'原規則',enabled:true,definition});

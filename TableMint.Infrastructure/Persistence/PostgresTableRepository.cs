@@ -55,6 +55,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             fieldRows.Select(ToDomain).ToArray());
         table.RestoreDisplayField(row.DisplayFieldId);
         table.RestoreFormLayout(row.FormLayout?.Deserialize<FormLayoutItem[]>());
+        table.RestoreApproval(row.ApprovalEnabled);
+        table.RestoreHiddenTotals(row.HiddenTotalFieldIds);
         return table;
     }
 
@@ -90,6 +92,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                     fieldsByTable[row.Id].Select(ToDomain).ToArray());
                 table.RestoreDisplayField(row.DisplayFieldId);
                 table.RestoreFormLayout(row.FormLayout?.Deserialize<FormLayoutItem[]>());
+        table.RestoreApproval(row.ApprovalEnabled);
+        table.RestoreHiddenTotals(row.HiddenTotalFieldIds);
                 return table;
             })
             .ToArray();
@@ -125,7 +129,9 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                     .SetProperty(stored => stored.UpdatedAt, table.UpdatedAt)
                     .SetProperty(stored => stored.DeletedAt, table.DeletedAt)
                     .SetProperty(stored => stored.DisplayFieldId, table.DisplayFieldId)
-                    .SetProperty(stored => stored.FormLayout, LayoutJson(table)),
+                    .SetProperty(stored => stored.FormLayout, LayoutJson(table))
+                    .SetProperty(stored => stored.ApprovalEnabled, table.ApprovalEnabled)
+                    .SetProperty(stored => stored.HiddenTotalFieldIds, table.HiddenTotalFieldIds.ToArray()),
                 cancellationToken);
 
         if (affected == 0)
@@ -208,6 +214,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             DeletedAt = table.DeletedAt,
             DisplayFieldId = table.DisplayFieldId,
             FormLayout = LayoutJson(table),
+            ApprovalEnabled = table.ApprovalEnabled,
+            HiddenTotalFieldIds = table.HiddenTotalFieldIds.ToArray(),
         };
 
     private static JsonElement? LayoutJson(Table table) => table.FormLayout is null

@@ -34,7 +34,7 @@ try{
 
  await page.getByRole('button',{name:'設計',exact:true}).click();await page.locator('.field-item').filter({hasText:'新欄一'}).getByRole('button',{name:'欄位設定',exact:true}).click();
  await page.getByLabel('欄位名稱',{exact:true}).fill('名稱草稿');
- await page.getByLabel('代表一筆資料的欄位').selectOption({label:'新欄一'});
+ await page.getByRole('button',{name:'刪除欄位',exact:true}).click();
  await page.getByText('名稱或算式還沒儲存，會被放棄。',{exact:true}).waitFor();
  await page.getByRole('button',{name:'繼續編輯',exact:true}).click();
  await page.keyboard.press('Escape');await page.getByRole('button',{name:'繼續編輯',exact:true}).click();

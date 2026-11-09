@@ -21,4 +21,8 @@ internal sealed class TableRow
     public Guid? DisplayFieldId { get; set; }
 
     public System.Text.Json.JsonElement? FormLayout { get; set; }
+
+    public bool ApprovalEnabled { get; set; }
+
+    public Guid[] HiddenTotalFieldIds { get; set; } = [];
 }

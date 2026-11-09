@@ -8,13 +8,14 @@ namespace TableMint.Application.Records;
 public sealed record ViewFilter(Guid FieldId, string Operator, JsonElement? Value = null);
 public sealed record ViewSort(Guid FieldId, string Direction = "asc");
 public sealed record ViewFormat(Guid FieldId, string Operator, decimal Threshold);
+/// <param name="ApprovalStates">只看這些簽核狀態（draft／pending／approved／rejected）；沒填就不限。</param>
 public sealed record ViewDefinition(IReadOnlyList<ViewFilter>? Filters = null,
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
-    IReadOnlyList<ViewFormat>? Formats = null);
+    IReadOnlyList<ViewFormat>? Formats = null, IReadOnlyList<string>? ApprovalStates = null);
 public sealed record ViewQueryRequest(ViewDefinition? Definition, int Page = 1, int PageSize = 50);
 public sealed record QueryFilter(string Key, FieldType Type, string Operator, object? Value);
 public sealed record QuerySort(string Key, FieldType Type, string Direction);
-public sealed record ValidatedQuery(IReadOnlyList<QueryFilter> Filters, IReadOnlyList<QuerySort> Sorts);
+public sealed record ValidatedQuery(IReadOnlyList<QueryFilter> Filters, IReadOnlyList<QuerySort> Sorts, IReadOnlyList<string>? ApprovalStates = null);
 
 public static class ViewQueryRules
 {
@@ -79,7 +80,10 @@ public static class ViewQueryRules
             var field = Field(table, sort.FieldId);
             ordered.Add(new(field.FieldKey, field.Type, sort.Direction));
         }
-        return new(parsed, ordered);
+        var states = definition.ApprovalStates;
+        if (states is { Count: > 0 } && (states.Count > 4 || states.Distinct().Count() != states.Count || states.Any(s => s is not ("draft" or "pending" or "approved" or "rejected"))))
+            throw Invalid("Approval states must be distinct values of draft, pending, approved or rejected.");
+        return new(parsed, ordered, states is { Count: > 0 } ? states.ToArray() : null);
     }
 
     private static FieldDefinition Field(Table table, Guid id) =>

@@ -31,6 +31,7 @@ try {
     { fieldKey: 'date', label: '出貨日', type: 'date', required: true },
     { fieldKey: 'status', label: '狀態', type: 'text' },
   ] });
+  await api(`/api/tables/${orders.id}`, 'PATCH', { expectedVersion: orders.version, approvalEnabled: true });
 
   // 入口：工單的「流程」模式，鍵盤開新增規則。
   await page.goto(`${base}/#table-${orders.id}`); await button('流程').click();

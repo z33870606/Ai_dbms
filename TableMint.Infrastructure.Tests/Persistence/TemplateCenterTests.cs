@@ -99,12 +99,12 @@ public sealed class TemplateCenterTests
         Assert.Equal(1000m, workshop.Data.GetProperty("paid_total").GetDecimal());
 
         var savedViews = await new SavedViewManagement(new PostgresViewRepository(db), new PostgresTableRepository(db), new Tenant(tenant)).ListAsync(tickets.Id, default);
-        Assert.Equal(["未完修工單", "高優先待處理"], savedViews.Select(view => view.Name).Order());
+        Assert.Equal(["未完修工單", "高優先待處理"], savedViews.Select(view => view.Name).Order(StringComparer.Ordinal));
 
         // 每個範本附一個「○○總覽」儀表板，卡片指向剛建立的表與欄位，且能照常計算。
         var management = new DashboardManagement(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant));
         var boards = await management.ListAsync(default);
-        Assert.Equal(["活動報名總覽", "訂單總覽", "維修工單總覽"], boards.Select(board => board.Name).Order());
+        Assert.Equal(["活動報名總覽", "維修工單總覽", "訂單總覽"], boards.Select(board => board.Name).Order(StringComparer.Ordinal));
         var repairs = boards.Single(board => board.Name == "維修工單總覽");
         Assert.All(repairs.Widgets, widget => Assert.Equal(tickets.Id, widget.TableId));
         var results = await management.ComputeAsync(new(repairs.Widgets), default);

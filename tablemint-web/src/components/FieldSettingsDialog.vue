@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
-import { displayFieldTypes, lookupPayloads, lookupReadableTypes } from '../fieldBatch';
-import { displayFieldOf, fieldTypeLabel, getTable, store } from '../store';
+import { lookupPayloads, lookupReadableTypes } from '../fieldBatch';
+import { fieldTypeLabel, getTable, store } from '../store';
 import FormulaEditor from './FormulaEditor.vue';
 
 const props = defineProps({
@@ -9,7 +9,7 @@ const props = defineProps({
   field: { type: Object, required: true },
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['rename', 'set-display', 'remove', 'change-formula', 'add-lookups', 'open-table', 'close']);
+const emit = defineEmits(['rename', 'remove', 'change-formula', 'add-lookups', 'open-table', 'open-field', 'close']);
 const label = ref(props.field.label);
 const expression = ref(props.field.expression || '');
 const formulaValid = ref(false);
@@ -27,13 +27,9 @@ async function request(action, value) {
 }
 function confirmAction() { const action = pending.value; pending.value = null; emit(action.action, action.value); }
 defineExpose({ hasDraft });
-// 代表一筆資料的欄位是整張表只有一個的設定：用下拉直接換，換回來也在這裡。
-const canBeDisplay = computed(() => props.field.isActive && displayFieldTypes.includes(props.field.type));
-const displayChoices = computed(() => props.table.fields.filter(item => item.isActive && displayFieldTypes.includes(item.type)));
-const currentDisplayId = computed(() => displayFieldOf(props.table)?.id || '');
-const displayPick = ref(currentDisplayId.value);
-watch(currentDisplayId, id => { displayPick.value = id; });
-function keepEditing() { pending.value = null; displayPick.value = currentDisplayId.value; }
+// 帶入欄：寫出從哪個連結欄帶入，點了打開那個連結欄的設定（要多帶或取消帶入都在那裡）。
+const lookupLink = computed(() => props.field.type === 'lookup' ? props.table.fields.find(item => item.id === props.field.lookupSourceFieldId) || null : null);
+function keepEditing() { pending.value = null; }
 const typeName = computed(() => fieldTypeLabel(props.field).replace(/\s*\(.*\)$/, ''));
 // 加總／筆數欄：說清楚統計哪張表的哪一欄。
 const rollupText = computed(() => {
@@ -83,6 +79,11 @@ function addLookups() {
       <button class="btn btn-link" type="button" @click="$emit('open-table', field.linkedTableId)">{{ linkedName || '已刪除的資料表' }} ↗</button>
       <span v-if="field.isDetail" class="text-secondary">（這張表是它的子表格）</span>
     </p>
+    <p v-else-if="lookupLink" class="field-relation">
+      <span class="text-secondary">從連結欄</span>
+      <button class="btn btn-link" type="button" @click="$emit('open-field', lookupLink)">{{ lookupLink.label }}</button>
+      <span class="text-secondary">帶入</span>
+    </p>
     <p v-else class="small text-secondary">類型：{{ typeName }}</p>
     <p v-if="rollupText" class="field-rollup-summary">{{ rollupText }}</p>
     <form class="field-rename" @submit.prevent="label.trim() && request('rename', label.trim())">
@@ -117,14 +118,6 @@ function addLookups() {
       </template>
     </fieldset>
 
-    <div v-if="canBeDisplay" class="field-display mt-3">
-      <label for="display-field">代表一筆資料的欄位</label>
-      <select id="display-field" v-model="displayPick" class="form-select form-select-sm" @change="displayPick !== currentDisplayId && request('set-display', displayPick)">
-        <option v-if="!currentDisplayId" value="" disabled>（未設定）</option>
-        <option v-for="item in displayChoices" :key="item.id" :value="item.id">{{ item.label }}</option>
-      </select>
-      <small class="text-secondary">其他表連到這裡時，選單和格子顯示這欄</small>
-    </div>
     <div class="field-settings-actions mt-3">
       <button class="btn btn-outline-danger btn-sm ms-auto" type="button" :disabled="busy" @click="request('remove')">刪除欄位</button>
     </div>

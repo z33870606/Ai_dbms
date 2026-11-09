@@ -35,8 +35,8 @@ const moreItems = [
 ];
 // 子表格的數字欄：點了就加總進來。已有同樣的加總欄就直接放入；新計算欄的算式還空著時，這欄本身就是加總；
 // 否則先在這張表加一欄「小計加總」再放入算式（加總先算，算式可以再用它）。
+// 一般連結也算：例如供應商可以加「連到這裡的商品」筆數。子表格排前面。
 const sums = computed(() => subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
-  .filter(child => child.linkField.isDetail)
   .map(child => ({
     ...child,
     sources: [
@@ -193,7 +193,7 @@ function onKeydown(event) {
       <button v-if="field" class="btn btn-sm btn-link ms-auto" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>
     </div>
     <div v-for="child in sums" :key="child.linkField.id" class="gfb-row gfb-sums">
-      <span class="gfb-sums-label">子表格「{{ child.table.name }}」</span>
+      <span class="gfb-sums-label">{{ child.linkField.isDetail ? '子表格' : '連到這裡的' }}「{{ child.table.name }}」</span>
       <button v-for="source in child.sources" :key="source.id" class="btn btn-sm btn-light" type="button" :disabled="busy"
         :title="source.count ? `算每筆底下有幾列「${child.table.name}」` : `加總每筆底下「${child.table.name}」的「${source.label}」`"
         @mousedown.prevent @click="pickSum(child, source)">{{ source.count ? '筆數' : `Σ ${shortLabel(source.label)}` }}</button>

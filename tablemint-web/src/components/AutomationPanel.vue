@@ -2,14 +2,31 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api';
 import { useDraftGuard } from '../useDraftGuard';
-import { canManageSchema, confirmAction, store } from '../store';
+import { canManageSchema, confirmAction, showToast, store } from '../store';
 import { fetchRecordNames } from '../linkNames';
 import RuleValueInput from './RuleValueInput.vue';
 import SidePanel from './SidePanel.vue';
-import { conditionNames, conditionOperators, createPayload, describeRule, friendlyError, logStats, mappingSources, ruleNotes, sortRules, sourceFieldsFor, suggestMappings, valuelessConditions, writableTarget } from '../flowDiagram';
+import { approvalTriggers, conditionNames, conditionOperators, createPayload, describeRule, friendlyError, logStats, mappingSources, ruleNotes, sortRules, sourceFieldsFor, suggestMappings, valuelessConditions, writableTarget } from '../flowDiagram';
 const props = defineProps({ active: Boolean, table: { type: Object, required: true } });
-const emit = defineEmits(['open-table']);
+const emit = defineEmits(['open-table', 'table-updated']);
 const rules = ref([]), logs = ref([]), busy = ref(false), loading = ref(false), loadError = ref(''), error = ref(''), message = ref(''), conflict = ref(false);
+const approvalBusy = ref(false);
+// 送審／核准／退回時的觸發只在這張表需要簽核時列出（已存的舊規則照樣顯示）。
+const triggerOptions = computed(() => [['create', '新增資料時'], ['update', '某個欄位被修改時'], ...(props.table.approvalEnabled || approvalTriggers.includes(trigger.value) ? [['submit', '送審時'], ['approve', '核准時'], ['reject', '退回時']] : [])]);
+async function setApproval(on, input) {
+  if (approvalBusy.value) return;
+  if (!on && !await confirmAction('關閉這張表的簽核？', '已在待審的資料仍可核准或撤回。', '關閉簽核')) { input.checked = true; return; }
+  approvalBusy.value = true;
+  try {
+    const updated = await api(`/api/tables/${props.table.id}`, { method: 'PATCH', body: { expectedVersion: props.table.version, approvalEnabled: on } });
+    emit('table-updated', updated);
+    showToast(on ? '已開啟簽核' : '已關閉簽核');
+  } catch (caught) {
+    input.checked = props.table.approvalEnabled;
+    if (caught.status === 409) { emit('table-updated', await api(`/api/tables/${props.table.id}`)); showToast('資料表剛被改過，已重新載入，請再試一次。', 'error'); }
+    else showToast(caught.message, 'error');
+  } finally { approvalBusy.value = false; }
+}
 const editorOpen = ref(false), nameInput = ref(null), openLogs = ref(''), recordNames = ref({});
 const id = ref(''), version = ref(0), name = ref(''), enabled = ref(true), trigger = ref('create'), triggerField = ref(''), conditions = ref([]), actions = ref([]), creates = ref([]);
 const snapshot = () => ({ name:name.value, enabled:enabled.value, trigger:trigger.value, triggerField:triggerField.value, conditions:conditions.value, actions:actions.value, creates:creates.value });
@@ -163,6 +180,11 @@ onBeforeUnmount(()=>{++loadSeq;});
 </script>
 <template>
   <section class="p-3 automation-panel">
+    <label class="flow-approval-switch form-check form-switch">
+      <input class="form-check-input" type="checkbox" role="switch" :checked="table.approvalEnabled" :disabled="!canManageSchema() || approvalBusy"
+        @change="setApproval($event.target.checked, $event.target)">
+      <span class="form-check-label">需要簽核</span>
+    </label>
     <div class="flow-head">
       <h4 class="h6 mb-0">規則</h4>
       <button v-if="canManageSchema()" type="button" class="btn btn-mint ms-auto" :disabled="busy" @click="requestEdit(null)">＋ 新增規則</button>
@@ -212,7 +234,7 @@ onBeforeUnmount(()=>{++loadSeq;});
           <label class="form-field">規則名稱<input ref="nameInput" v-model="name" aria-label="規則名稱" class="form-control" maxlength="200" required></label>
           <div class="rule-step"><span class="flow-step-tag">當</span>
             <div class="rule-step-body d-flex gap-2 flex-wrap automation-row">
-              <select v-model="trigger" aria-label="什麼時候執行" class="form-select"><option value="create">新增資料時</option><option value="update">某個欄位被修改時</option><option value="submit">送審時</option><option value="approve">核准時</option><option value="reject">退回時</option></select>
+              <select v-model="trigger" aria-label="什麼時候執行" class="form-select"><option v-for="[value, label] in triggerOptions" :key="value" :value="value">{{ label }}</option></select>
               <select v-if="trigger==='update'" v-model="triggerField" aria-label="被修改的欄位" class="form-select"><option v-for="f in fields" :key="f.id" :value="f.id">{{f.label}}</option></select>
             </div>
           </div>

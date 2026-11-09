@@ -37,6 +37,9 @@ internal sealed class ViewQuerySql
                 parts.Add($"{expr} {op} {Parameter(filter.Value!)}");
             }
         }
+        // 沒送審過的資料沒有簽核紀錄，算草稿。
+        if (query.ApprovalStates is { Count: > 0 } states)
+            parts.Add($"COALESCE(\"Approval\" ->> 'State', 'draft') = ANY({Parameter(states.ToArray())})");
         Where = string.Join(" AND ", parts.Select(p => $"({p})"));
         var orders = query.Sorts.Select(s => $"{Expression(s.Key, s.Type)} {(s.Direction == "desc" ? "DESC" : "ASC")} NULLS LAST").ToList();
         if (orders.Count == 0) orders.Add("\"CreatedAt\" ASC");

@@ -1,18 +1,26 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { api } from '../api';
-import { canEditRecords, canManageSchema, showToast } from '../store';
+import { canEditRecords, canManageSchema, showToast, store } from '../store';
 const props = defineProps({ table: Object, record: Object, dirty: Boolean });
 const emit = defineEmits(['changed']);
 // 簽核是詳情頁首的一行：狀態＋按鈕。意見只在核准或退回時才出現；歷程在下方「修改紀錄」。
 const comment = ref(''), busy = ref(false), error = ref(''), refreshRequired = ref(false), deciding = ref(''), commentBox = ref(null);
 const state = computed(() => props.record.approval?.state || 'draft');
 const names = { draft: '草稿', pending: '待審', approved: '已核准', rejected: '已退回' };
-const done = { submit: '已送審', approve: '已核准', reject: '已退回' };
+const done = { submit: '已送審', approve: '已核准', reject: '已退回', withdraw: '已撤回', reopen: '已重新開啟' };
+const decisionLabels = {
+  approve: { label: '核准意見', placeholder: '意見（可不填）', confirm: '確認核准' },
+  reject: { label: '退回原因', placeholder: '退回原因（必填）', confirm: '確認退回' },
+  reopen: { label: '重新開啟原因', placeholder: '原因（可不填）', confirm: '確認重新開啟' },
+};
 const lastComment = computed(() => state.value === 'rejected' ? props.record.approval?.history?.at(-1)?.comment : '');
 const blocked = computed(() => busy.value || props.dirty || refreshRequired.value);
-// 狀態已被別人改掉（例如已核准）時，這次的核准／退回不再適用。
-watch(state, next => { if (next !== 'pending') cancelDecision(); });
+// 撤回：送審的人自己或管理者（後端同規則）。本機免登入時送審者是 local-demo-admin。
+const me = computed(() => store.user?.id || 'local-demo-admin');
+const canWithdraw = computed(() => canEditRecords() && (canManageSchema() || props.record.approval?.history?.findLast(e => e.state === 'pending')?.actor === me.value));
+// 狀態已被別人改掉時，這次的核准／退回／重新開啟不再適用。
+watch(state, () => cancelDecision());
 async function decide(action) {
   deciding.value = action; error.value = '';
   await nextTick(); commentBox.value?.focus();
@@ -57,19 +65,20 @@ defineExpose({ hasDraft: () => !!comment.value.trim(), isBusy: () => busy.value 
           <span v-if="dirty" class="small text-secondary">先儲存變更</span>
           <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="transition('submit')">送審</button>
         </template>
+        <button v-if="state === 'pending' && canWithdraw && !deciding" type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="transition('withdraw')">撤回</button>
         <template v-if="state === 'pending' && canManageSchema() && !deciding">
           <button type="button" class="btn btn-sm btn-mint" :disabled="blocked" @click="decide('approve')">核准</button>
           <button type="button" class="btn btn-sm btn-outline-danger" :disabled="blocked" @click="decide('reject')">退回</button>
         </template>
+        <button v-if="state === 'approved' && canManageSchema() && !deciding" type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="decide('reopen')">重新開啟</button>
         <button v-if="refreshRequired" type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="refresh">載入最新狀態</button>
       </span>
     </div>
-    <div v-if="deciding && state === 'pending'" class="approval-decide">
+    <div v-if="deciding" class="approval-decide">
       <textarea ref="commentBox" v-model="comment" :disabled="busy" class="form-control" rows="2" maxlength="2000"
-        :aria-label="deciding === 'reject' ? '退回原因' : '核准意見'" :placeholder="deciding === 'reject' ? '退回原因（必填）' : '意見（可不填）'"></textarea>
+        :aria-label="decisionLabels[deciding].label" :placeholder="decisionLabels[deciding].placeholder"></textarea>
       <div class="d-flex gap-2 mt-2">
-        <button v-if="deciding === 'approve'" type="button" class="btn btn-sm btn-mint" :disabled="blocked" @click="transition('approve')">確認核准</button>
-        <button v-else type="button" class="btn btn-sm btn-danger" :disabled="blocked" @click="transition('reject')">確認退回</button>
+        <button type="button" class="btn btn-sm" :class="deciding === 'reject' ? 'btn-danger' : 'btn-mint'" :disabled="blocked" @click="transition(deciding)">{{ decisionLabels[deciding].confirm }}</button>
         <button type="button" class="btn btn-sm btn-link" :disabled="busy" @click="cancelDecision">取消</button>
       </div>
     </div>

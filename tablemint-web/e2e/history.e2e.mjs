@@ -35,6 +35,7 @@ try {
     { fieldKey: 'qty', label: '數量', type: 'number', numberMode: 'integer' },
     { fieldKey: 'status', label: '狀態', type: 'singleSelect', options: [{ value: 'open', label: '處理中', isActive: true }, { value: 'done', label: '完成', isActive: true }] },
   ] });
+  await api(`/api/tables/${orders0.id}`, 'PATCH', { expectedVersion: orders0.version, approvalEnabled: true });
   const link = orders0.fields.find(f => f.fieldKey === 'customer').id;
   const custTable = await api(`/api/tables/${customers.id}`);
   await api(`/api/tables/${customers.id}/fields`, 'POST', { fieldKey: 'count', label: '訂單筆數', type: 'formula', expectedVersion: custTable.version, rollupLinkFieldId: link, rollupSourceFieldId: link });

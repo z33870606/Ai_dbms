@@ -142,6 +142,40 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('沒有文字欄的表不顯示搜尋框', async () => {
+    const numbers = await api('/api/tables', 'POST', { name: `只有數字${tag}`, fields: [{ fieldKey: 'n', label: '數量', type: 'number' }] });
+    await page.goto(`${base}/#table-${numbers.id}`); await page.reload();
+    await page.locator('.grid-table thead th', { hasText: '數量' }).waitFor();
+    assert.equal(await page.locator('.toolbar-search').count(), 0);
+    await page.goto(`${base}/#table-${vendor.id}`); await page.reload();
+    await page.getByPlaceholder('搜尋 名稱').waitFor();
+  });
+
+  await step('帶入欄的設定寫出從哪個連結欄帶入，點了打開那個連結欄', async () => {
+    product = await api(`/api/tables/${product.id}`);
+    const link = product.fields.find(f => f.fieldKey === 'vendor');
+    const phone = vendor.fields.find(f => f.label === '電話');
+    await api(`/api/tables/${product.id}/fields`, 'POST', { fieldKey: 'vphone', label: '供應商電話', type: 'lookup', lookupSourceFieldId: link.id, lookupTargetFieldId: phone.id, expectedVersion: product.version });
+    await page.goto(`${base}/#table-${product.id}`); await page.reload();
+    const header = page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: /^供應商電話$/ }) });
+    await header.locator('.grid-th-menu').click();
+    if (await page.getByRole('menuitem', { name: '欄位設定' }).count()) await page.getByRole('menuitem', { name: '欄位設定' }).click();
+    await panel().getByText('從連結欄').waitFor();
+    await panel().getByRole('button', { name: '供應商', exact: true }).click();
+    await panel().getByText('連到').waitFor();
+    assert.equal(await panel().getByLabel('欄位名稱', { exact: true }).inputValue(), '供應商');
+    await page.keyboard.press('Escape');
+  });
+
+  await step('拖拉表頭調整欄位順序（就是「顯示欄位」的順序）', async () => {
+    const label = n => page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: new RegExp(`^${n}$`) }) });
+    await label('欄位3').dragTo(label('欄位1'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.grid-table thead .grid-th-label')].slice(0, 3).map(e => e.innerText).join() === '欄位3,欄位1,欄位2');
+    assert.equal(await page.getByText('正在讀取資料…').count(), 0, 'reordering columns does not reload the rows');
+    await page.reload();
+    await page.waitForFunction(() => [...document.querySelectorAll('.grid-table thead .grid-th-label')].slice(0, 3).map(e => e.innerText).join() === '欄位3,欄位1,欄位2');
+  });
+
   assert.deepEqual(errors, []);
 } finally {
   console.log(steps.join('\n'));

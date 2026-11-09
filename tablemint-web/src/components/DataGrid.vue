@@ -40,8 +40,14 @@ const props = defineProps({
   // 表頭選單：可排序／篩選（主格線才有）與目前的排序（表頭顯示 ▲▼）。
   canSortFilter: { type: Boolean, default: false },
   sortState: { type: Object, default: null },
+  // 底部不顯示合計的欄位（資料表設定，管理者可在表頭選單切換）。
+  hiddenTotals: { type: Array, default: () => [] },
+  // 主格線最後的「▤ 子表格」欄：[{ table, linkField, sources: [{ id, label, count?, existing? }] }]。
+  detailColumns: { type: Array, default: () => [] },
+  // 主格線可以拖拉表頭調整欄位順序。
+  canReorder: { type: Boolean, default: false },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group']);
 const addMenu = ref(false);
 const addMenuStyle = ref({});
 const addButton = ref(null);
@@ -93,6 +99,7 @@ function chooseColumn(action) {
   if (action === 'asc' || action === 'desc') emit('sort', { field, direction: action });
   else if (action === 'filter') emit('filter', field);
   else if (action === 'group') emit('group', field);
+  else if (action === 'total') emit('toggle-total', field);
   else openSettings(field);
 }
 function closeColumnMenu(event) { if (!event.target.closest?.('.grid-column-menu, .grid-th-menu, th.can-menu')) columnMenu.value = null; }
@@ -119,6 +126,38 @@ function calcCell(record) {
   return { text, steps: result.steps && result.steps !== text ? result.steps : '', bad: false };
 }
 const isCollapsed = field => props.collapsedLinks.includes(field.id);
+// 表頭拖拉排順序：拖到哪一欄就放到那一欄前面。
+const draggingField = ref(''), dragOver = ref('');
+function headerDragStart(field, event) {
+  if (!props.canReorder || props.calc) return;
+  draggingField.value = field.id;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', field.label);
+}
+function headerDrop(field) {
+  if (draggingField.value && draggingField.value !== field.id) emit('reorder', { fieldId: draggingField.value, beforeId: field.id });
+  draggingField.value = ''; dragOver.value = '';
+}
+// 「▤ 子表格」欄表頭選單：在上層加「某欄加總」或「筆數」欄（已有的打勾、不能重複加）。
+const detailMenu = ref(null); // { child, style }
+function openDetailMenu(child, event) {
+  if (detailMenu.value?.child === child) { detailMenu.value = null; return; }
+  const rect = event.currentTarget.getBoundingClientRect();
+  detailMenu.value = { child, style: { top: `${rect.bottom + 4}px`, left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 260))}px` } };
+  nextTick(() => document.querySelector('.grid-detail-menu button:not(:disabled)')?.focus());
+}
+function chooseRollup(child, source) {
+  detailMenu.value = null;
+  emit('add-rollup', { linkField: child.linkField, sourceFieldId: source.id, label: source.count ? `${child.table.name}筆數` : `${source.label.replace(/\s*\([^)]*\)\s*$/, '')}加總` });
+}
+function closeDetailMenu(event) { if (!event.target.closest?.('.grid-detail-menu, .grid-detail-head')) detailMenu.value = null; }
+watch(detailMenu, open => {
+  if (open) window.addEventListener('mousedown', closeDetailMenu);
+  else window.removeEventListener('mousedown', closeDetailMenu);
+});
+onBeforeUnmount(() => window.removeEventListener('mousedown', closeDetailMenu));
+// 列首簽核狀態：草稿不標，待審／已核准／已退回才標。
+const approvalNames = { pending: '待審', approved: '已核准', rejected: '已退回' };
 
 const root = ref(null);
 const selection = ref(null);
@@ -587,6 +626,9 @@ function cellClass(row, col) {
             <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" scope="col"
               :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id, 'can-menu': !calc && canQuery(field) }"
               :title="canPick(field) ? `放入「${field.label}」` : isComputed(field) ? (field.type === 'formula' ? '自動計算' : '自動帶入') : undefined"
+              :draggable="canReorder && !calc ? 'true' : undefined" :data-drop="dragOver === field.id ? 'before' : undefined"
+              @dragstart="headerDragStart(field, $event)" @dragend="draggingField = ''; dragOver = ''"
+              @dragover="draggingField && ($event.preventDefault(), dragOver = field.id)" @dragleave="dragOver === field.id && (dragOver = '')" @drop.prevent="headerDrop(field)"
               @click="onHeaderClick(field, $event)">
               <span class="grid-th">
                 <button v-if="linkToggles.includes(field.id)" class="grid-th-toggle" type="button"
@@ -601,6 +643,11 @@ function cellClass(row, col) {
                 <button v-if="showMenuButton(field)" class="grid-th-menu" type="button" :aria-label="`「${field.label}」選單`" :aria-haspopup="canQuery(field) ? 'menu' : undefined" :title="canQuery(field) ? '排序、篩選' : field.type === 'formula' && field.expression ? '修改算式' : '欄位設定'" @click.stop="headerMenu(field, $event)">⋯</button>
               </span>
               <span class="grid-resize" title="拖曳調整欄寬" @mousedown="startResize($event, field)"></span>
+            </th>
+            <th v-for="child in detailColumns" :key="`d-${child.linkField.id}`" class="grid-detail-col" scope="col">
+              <button v-if="canAddField && !calc" type="button" class="grid-detail-head" aria-haspopup="menu" :aria-expanded="String(detailMenu?.child === child)"
+                :title="`在這張表加「${child.table.name}」的加總或筆數`" @click="openDetailMenu(child, $event)">▤ {{ child.table.name }} ▾</button>
+              <span v-else class="grid-th-label">▤ {{ child.table.name }}</span>
             </th>
             <th v-if="calc && !calc.fieldId" class="calc-new-col is-computed" scope="col">{{ calc.name || '新計算欄' }}</th>
             <th v-if="canAddField" class="grid-addcol" scope="col">
@@ -619,6 +666,7 @@ function cellClass(row, col) {
             <th class="grid-rowhead" scope="row">
               <button class="grid-open" type="button" title="查看詳情／整筆編輯" :aria-label="`查看「${recordLabel(table, record, labels)}」詳情`" @click="emit('open', record)">⤢</button>
               <button v-if="canEdit && !['pending','approved'].includes(record.approval?.state)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record, labels)}」`" @click="emit('delete', record)">×</button>
+              <span v-if="approvalNames[record.approval?.state]" class="grid-approval" :data-state="record.approval.state">{{ approvalNames[record.approval.state] }}</span>
             </th>
             <td
               v-for="(field, col) in fields"
@@ -649,6 +697,9 @@ function cellClass(row, col) {
                 <span v-else-if="stateOf(row, col)?.status === 'saved'" class="grid-status ok">✓</span>
                 <span v-else-if="stateOf(row, col)?.status" class="grid-status bad">!</span>
               </template>
+            </td>
+            <td v-for="child in detailColumns" :key="`d-${child.linkField.id}`" class="grid-detail-col">
+              <button type="button" class="grid-detail-open" :aria-label="`打開「${recordLabel(table, record, labels)}」的${child.table.name}`" @click="emit('open', record)">▤ 開啟</button>
             </td>
             <td v-if="calc && !calc.fieldId" class="calc-new-col is-computed is-number">
               <span class="calc-cell" :class="{ bad: calcCell(record).bad }"><small v-if="calcCell(record).steps">{{ calcCell(record).steps }} =</small> {{ calcCell(record).text }}</span>
@@ -684,6 +735,7 @@ function cellClass(row, col) {
               <span v-else-if="shownValue(draftIndex, col)" class="grid-value">{{ shownValue(draftIndex, col) }}</span>
               <span v-else class="grid-placeholder">{{ col === 0 && !draftTouched ? '＋ 在這裡輸入新資料' : '' }}</span>
             </td>
+            <td v-for="child in detailColumns" :key="`d-${child.linkField.id}`" class="grid-detail-col"></td>
             <td v-if="calc && !calc.fieldId" class="calc-new-col is-computed"><span class="grid-placeholder">建立後計算</span></td>
             <td v-if="canAddField" class="grid-addcol"></td>
           </tr>
@@ -692,6 +744,7 @@ function cellClass(row, col) {
           <tr>
             <th class="grid-rowhead" scope="row"><slot name="footer-head" /></th>
             <td v-for="field in fields" :key="field.id" :style="columnStyle(field)" :class="{ 'is-number': ['number', 'formula'].includes(field.type) }"><slot name="footer-cell" :field="field" /></td>
+            <td v-for="child in detailColumns" :key="`d-${child.linkField.id}`" class="grid-detail-col"></td>
             <td v-if="calc && !calc.fieldId"></td>
             <td v-if="canAddField" class="grid-addcol"></td>
           </tr>
@@ -712,7 +765,13 @@ function cellClass(row, col) {
       <button type="button" role="menuitem" @click="chooseColumn('desc')">由大到小排序</button>
       <button type="button" role="menuitem" @click="chooseColumn('filter')">篩選這欄…</button>
       <button type="button" role="menuitem" @click="chooseColumn('group')">分組統計…</button>
+      <button v-if="canAddField && ['number', 'formula'].includes(columnMenu.field.type)" type="button" role="menuitem" @click="chooseColumn('total')">{{ hiddenTotals.includes(columnMenu.field.id) ? '顯示合計' : '不顯示合計' }}</button>
       <button v-if="canAddField" type="button" role="menuitem" @click="chooseColumn('settings')">{{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定' }}</button>
+    </div>
+    <div v-if="detailMenu" class="grid-add-menu grid-detail-menu" :style="detailMenu.style" role="menu" :aria-label="`「${detailMenu.child.table.name}」選單`" @keydown.esc="detailMenu = null">
+      <button v-for="source in detailMenu.child.sources" :key="source.id" type="button" role="menuitem" :disabled="!!source.existing" @click="chooseRollup(detailMenu.child, source)">
+        <b>{{ source.count ? '筆數' : `Σ ${source.label}` }}</b><small>{{ source.existing ? `已有「${source.existing}」` : '在這張表加一欄' }}</small>
+      </button>
     </div>
     <PastePreview
       v-if="pastePlan"

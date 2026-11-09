@@ -49,6 +49,24 @@ public sealed class Table
 
     public IReadOnlyList<FormLayoutItem>? FormLayout { get; private set; }
 
+    /// <summary>這張表需要簽核（詳情可送審）。預設關閉；已在簽核中的資料關閉後仍可完成審核或撤回。</summary>
+    public bool ApprovalEnabled { get; private set; }
+
+    public void RestoreApproval(bool enabled) => ApprovalEnabled = enabled;
+
+    /// <summary>格線底部不顯示合計的數字欄（例如單價）。所有人共用，由管理者設定。</summary>
+    public IReadOnlyList<Guid> HiddenTotalFieldIds { get; private set; } = [];
+
+    public void RestoreHiddenTotals(IEnumerable<Guid>? fieldIds) => HiddenTotalFieldIds = fieldIds?.Distinct().ToArray() ?? [];
+
+    /// <summary>只改資料表設定（不改名稱、欄位）時遞增版本。</summary>
+    public void MarkChanged(DateTimeOffset now)
+    {
+        Version++;
+        UpdatedAt = now;
+    }
+
+
     public void RestoreFormLayout(IReadOnlyList<FormLayoutItem>? items) => FormLayout = items?.ToArray();
 
     public void SetFormLayout(IReadOnlyList<FormLayoutItem> items, DateTimeOffset now)

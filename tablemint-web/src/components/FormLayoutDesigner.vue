@@ -130,11 +130,6 @@ async function save() {
 
 <template>
   <section class="layout-designer">
-    <details class="context-help">
-      <summary>表單設定說明</summary>
-      <p>拖拉或用上下按鈕排序；每個欄位可選「半列」或「整列」寬，手機一律排成整列。按「設定」可讓欄位或群組只在條件成立時顯示，並設定新增資料時的預設值。</p>
-      <p>群組是一個標題到下一個標題之間的欄位，可預設收合。被條件隱藏的欄位不檢查必填，已填的值會保留。預設值也會套用在格線新增列與子表格；匯入不套用。條件只能用排在前面的欄位。</p>
-    </details>
     <div v-if="message" role="status" class="alert" :class="conflict ? 'alert-warning' : 'alert-info'">{{ message }}</div>
     <button v-if="conflict" type="button" class="btn btn-outline-secondary mb-3" :disabled="busy" @click="reload">放棄草稿並載入最新設定</button>
     <div class="layout-columns">

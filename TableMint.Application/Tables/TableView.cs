@@ -10,4 +10,6 @@ public sealed record TableView(
     DateTimeOffset UpdatedAt,
     IReadOnlyList<FieldView> Fields,
     Guid? DisplayFieldId = null,
-    IReadOnlyList<TableMint.Domain.Tables.FormLayoutItem>? FormLayout = null);
+    IReadOnlyList<TableMint.Domain.Tables.FormLayoutItem>? FormLayout = null,
+    bool ApprovalEnabled = false,
+    IReadOnlyList<Guid>? HiddenTotalFieldIds = null);

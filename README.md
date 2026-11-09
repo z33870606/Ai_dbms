@@ -23,11 +23,11 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **建立結構**：一次新增多個欄位（可貼上多行名稱）；連結精靈（一頁選表、顯示名稱、帶入欄位並預覽）；子表格（在上層表單裡直接編輯，刪上層時一起進回收區、一起還原）與「關聯」（對方只列出，可開啟）；子表格從表頭「＋ → 子表格…」或關聯圖建立；點表頭名稱或「⋯」可排序、篩選、分組統計與欄位設定。
 - **儀表板**：側欄「儀表板」集中工作區共用的數字卡與長條圖（筆數／加總／平均，可加篩選條件、依欄位分組），數字由後端以全部資料即時計算；管理者的新增卡片、修改、排序、移除與改名都直接保存（別人同時改過時以最新版本重做），其他成員唯讀。
 - **關聯圖**：側欄「關聯圖」以卡片與連線顯示整個工作區的資料表關係（被選的一方在左、連過去的一方在右），可搜尋定位、只看相關表；從圖上開啟資料表、新增連結、建立子表格或開欄位設定，沿用既有精靈與驗證；子表格以綠色粗線與「〇〇的子表格」標示。
-- **計算欄與加總**：表頭「＋ → 計算欄」在格線上組算式（點表頭放入欄位，支援 `+ - × ÷`、括號、比較、`IF`、`ROUND`），每列即時顯示代入結果；修改算式會在交易中重算所有資料。之後點任何灰底格子，上方 ƒx 列寫出它怎麼算的；數字欄底部的合計是全部資料（跟著篩選）的合計。上層表單的子表格欄位下方一鍵「Σ 加總」、標題旁「＋ 筆數欄」，子表格新增、修改、改連結、刪除時都會更新。
+- **計算欄與加總**：表頭「＋ → 計算欄」在格線上組算式（點表頭放入欄位，支援 `+ - × ÷`、括號、比較、`IF`、`ROUND`），每列即時顯示代入結果；修改算式會在交易中重算所有資料。之後點任何灰底格子，上方 ƒx 列寫出它怎麼算的；數字欄底部的合計是全部資料（跟著篩選）的合計。上層格線最右的「▤ 子表格」欄表頭一鍵加「Σ 某欄加總」或「筆數」，一般連結也能在計算欄算筆數；子表格新增、修改、改連結、刪除時都會更新。單價這類欄可在表頭「⋯」關掉底部合計（存在資料表上）。
 - **工作區與權限**：多工作區、邀請、admin／editor／viewer，權限在伺服器端檢查。
 - **建立與移轉**：首頁「建立與範本」統一入口；多 Excel／CSV 匯入建表（多工作表預覽、去重、關聯建議、結果不明可安全重試）、批次 Excel 匯出、應用範本中心（訂單管理、維修工單、活動報名：一鍵建立整組表、連結、公式、預設檢視、總覽儀表板與可選範例資料）、常用欄位範本。
-- **排版、檢視與分組統計**：表單設定（排版、群組、條件顯示、預設值）；篩選與排序立即生效、可存成工作區共用的檢視（後端 AND 篩選／型別排序／分頁，連結欄用搜尋選取）；工具列「分組統計」或表頭「⋯ → 分組統計…」看全部資料依某欄分組的筆數與合計，可一鍵加到儀表板；醒目顯示。
-- **流程**：單關卡簽核；自動化規則（新增、修改、送審、核准、退回時觸發，可改同一筆或在另一張表新增一筆）；流程圖。
+- **排版、檢視與分組統計**：在資料詳情「調整版面」（排版、群組、條件顯示、預設值）；拖拉表頭調整欄位順序；篩選與排序立即生效、可存成工作區共用的檢視（後端 AND 篩選／型別排序／分頁，連結欄用搜尋選取）；工具列「分組統計」或表頭「⋯ → 分組統計…」看全部資料依某欄分組的筆數與合計，可一鍵加到儀表板；醒目顯示。
+- **流程**：單關卡簽核（每張表可開關，預設關閉；可撤回、核准後可重新開啟；格線標出狀態並可依狀態篩選）；自動化規則（新增、修改、送審、核准、退回時觸發，可改同一筆或在另一張表新增一筆）；流程圖。
 - **歷程與復原**：單筆詳情的修改紀錄（誰、何時、哪個來源、逐欄前後值），刪除改為移到回收區（資料表「⋯」選單）並可還原。
 
 AI 仍屬規劃。
@@ -131,6 +131,18 @@ node e2e/grid.e2e.mjs http://localhost:5090
 | 5175（Vite 轉 5091） | viewer |
 
 腳本會建立與修改資料，只能對測試資料庫執行。Compose 免登入驗收可把網址換成 `http://localhost:18080`。viewer 驗收不涵蓋外部 Authgear 登入。各次結果見 [PROGRESS.md](PROGRESS.md)。
+
+**本機後端被 Windows 擋住時**：「智慧型應用程式控制」有時會封鎖剛建好的 DLL（0x800711C7），重試也不行。改在 Docker 的 Linux 容器裡測試與執行，不受影響（2026-11-10 起這樣驗收）：
+
+```powershell
+docker network create tm6net
+docker run -d --name tm6-pg --network tm6net -e POSTGRES_USER=tablemint -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tablemint_test -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:17-alpine
+docker run --rm --network tm6net -v "${PWD}:/src:ro" -v tm6-nuget:/root/.nuget/packages -e TABLEMINT_TEST_CONNECTION="Host=tm6-pg;Database=tablemint_test;Username=tablemint" mcr.microsoft.com/dotnet/sdk:10.0 bash -c "cd /src && dotnet test TableMint.slnx --artifacts-path /tmp/art"
+docker build -t tablemint-flow6 .
+docker run -d --name tm6-api --network tm6net -p 5119:8080 -e ASPNETCORE_ENVIRONMENT=Development -e Authgear__Enabled=false -e SeedData__Enabled=true -e Database__ApplyMigrationsOnStartup=true -e ConnectionStrings__DefaultConnection="Host=tm6-pg;Database=tablemint_e2e6;Username=tablemint" tablemint-flow6
+```
+
+瀏覽器腳本照常從本機 Edge 跑，網址換成 <http://localhost:5119>（測試身分的容器另開 5120，加 `-e Authentication__BypassAuth=true`）。
 
 本機環境備註：Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。電腦重開或異常關機後，5433 叢集可能留下過期的 `postmaster.pid`：確認該 PID 已不存在，再用 `pg_ctl -D %LOCALAPPDATA%\TableMintTools\pgdata -o "-p 5433" start` 啟動，它會自動復原；不要手動刪鎖或重建資料。
 

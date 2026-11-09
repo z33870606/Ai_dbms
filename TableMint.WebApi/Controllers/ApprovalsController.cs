@@ -14,7 +14,7 @@ public sealed class ApprovalsController(ApprovalManagement approvals, IAuthoriza
     public async Task<IActionResult> Transition(Guid tableId, Guid recordId, ApprovalRequest request, CancellationToken token)
     {
         var canReview = (await authorization.AuthorizeAsync(User, null, AuthorizationPolicies.ManageSchema)).Succeeded;
-        if (request.Action is "approve" or "reject" && !canReview) return Forbid();
+        if (request.Action is "approve" or "reject" or "reopen" && !canReview) return Forbid();
         var actor = User.FindFirstValue("sub") ?? "local-demo-admin";
         return Ok(await approvals.TransitionAsync(tableId, recordId, request, actor, canReview, token));
     }

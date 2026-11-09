@@ -668,6 +668,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           :table="selectedTable"
           :reorder-busy="reorderBusy"
             @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event; loadTables()"
+            @set-display="setDisplayField($event)"
           @create-record="openRecord()"
           @edit-record="openRecord"
           @create-field="openField"
@@ -715,10 +716,11 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <button v-else-if="schemaUnavailable && dialog === 'field'" type="button" class="btn btn-link" @click="openField">重新讀取</button>
     </div>
     <fieldset v-if="!schemaLoading && !(schemaUnavailable && dialog === 'field')" :disabled="schemaWorking || schemaConflict || schemaUnavailable" class="schema-content">
-      <FieldSettingsDialog v-if="dialog === 'field-settings'" ref="schemaEditor"
+      <FieldSettingsDialog v-if="dialog === 'field-settings'" :key="editingField.id" ref="schemaEditor"
         :table="selectedTable" :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField" :busy="schemaBusy || reorderBusy"
         @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField, $event)" @add-lookups="runSchemaAction(addLookups, $event)"
         @open-table="dialog = null; selectTable($event).catch(error => showToast(error.message, 'error'))"
+        @open-field="openFieldSettings($event)"
         @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
       <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :has-records="hasRecords" :busy="schemaBusy"
         @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />

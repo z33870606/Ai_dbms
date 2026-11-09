@@ -755,6 +755,24 @@ public sealed class RecordManagement(
             cancellationToken);
     }
 
+    /// <summary>
+    /// 刪除前先問一次：會被擋下時直接回 record_referenced（與刪除相同的範圍與訊息），使用者不必先確認才知道不能刪。
+    /// 只讀不寫；真正刪除時仍在交易與工作區鎖內重查一次。
+    /// </summary>
+    public async Task CheckDeleteAsync(Guid tableId, Guid recordId, CancellationToken cancellationToken = default)
+    {
+        var tenantTables = await tables.ListAsync(tenantContext.TenantId, cancellationToken);
+        var table = tenantTables.SingleOrDefault(item => item.Id == tableId)
+            ?? throw new NotFoundException("table_not_found", "Table was not found.");
+        if (await records.GetAsync(tenantContext.TenantId, tableId, recordId, cancellationToken) is null)
+            throw new NotFoundException("record_not_found", "Record was not found.");
+        var plan = new List<(Table Table, Guid RecordId)>();
+        var deleting = new HashSet<Guid>();
+        await CollectCascadeAsync(tenantTables, table, recordId, plan, deleting, cancellationToken);
+        foreach (var (owner, id) in plan)
+            await EnsureNotReferencedAsync(tenantTables, owner.Id, id, deleting, cancellationToken);
+    }
+
     /// <summary>PostgreSQL 時間只到微秒；先截斷，連同還原比對刪除時間才會相等。</summary>
     private static DateTimeOffset TruncateToMicroseconds(DateTimeOffset value) =>
         value.AddTicks(-(value.Ticks % 10));
