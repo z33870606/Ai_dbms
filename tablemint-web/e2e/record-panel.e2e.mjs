@@ -82,7 +82,7 @@ try {
 
   await page.goto(`${base}/#table-${table.id}`);
   await page.locator('.grid-table tbody tr').filter({hasText:'來源已改'}).locator('.grid-open').click();
-  await detail().locator('.subtable').getByRole('button',{name:'刪除',exact:true}).click();
+  await detail().locator('.subtable .grid-delete').first().click();
   await page.locator('.modal .btn-link').waitFor();
   assert.ok(await page.locator('.modal .btn-link').evaluate(e=>e===document.activeElement));
   await page.keyboard.press('Shift+Tab');assert.ok(await page.locator('.modal .btn-danger').evaluate(e=>e===document.activeElement));
@@ -100,9 +100,9 @@ try {
   for(let index=0;index<55;index++) await api(`/api/tables/${table.id}/records`,'POST',{data:{name:`位置${index}`,qty:index}},201);
   await page.reload();await page.getByRole('button',{name:'下一頁',exact:true}).click();
   await page.locator('.grid-open').last().click();await input('名稱').waitFor();
-  const position=await page.locator('.grid-scroll').evaluate(e=>({top:e.scrollTop,left:e.scrollLeft}));
+  const position=await page.locator('main .grid-scroll').evaluate(e=>({top:e.scrollTop,left:e.scrollLeft}));
   const opener=await page.locator('.grid-table tbody tr:not(.grid-draft)').last().innerText();
-  await close();assert.deepEqual(await page.locator('.grid-scroll').evaluate(e=>({top:e.scrollTop,left:e.scrollLeft})),position);
+  await close();assert.deepEqual(await page.locator('main .grid-scroll').evaluate(e=>({top:e.scrollTop,left:e.scrollLeft})),position);
   assert.equal(await page.locator('.grid-table tbody tr:not(.grid-draft)').last().innerText(),opener);
   assert.ok(await page.locator('.grid-open').last().evaluate(e=>e===document.activeElement));
   console.log('PASS page 2 grid context and scroll/focus return');

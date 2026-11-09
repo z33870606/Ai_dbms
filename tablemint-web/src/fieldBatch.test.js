@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   batchProblems,
   detailTablePayload,
+  lookupPayloads,
   draftRow,
   moveRow,
   namesFromPaste,
@@ -65,4 +66,46 @@ test('detailTablePayload starts with a required link back to the parent', () => 
   assert.deepEqual(payload.fields.map(f => [f.type, f.required]), [['link', true], ['text', false]]);
   assert.equal(payload.fields[0].linkedTableId, 'p');
   assert.equal(payload.fields[0].isDetail, true);
+});
+
+test('batchProblems requires a valid default for required rows when the table has data', () => {
+  const rows = [
+    { ...draftRow('A', 'text'), required: true },
+    { ...draftRow('B', 'number'), required: true, numberMode: 'integer', defaultValue: '1.5' },
+    { ...draftRow('C', 'singleSelect'), required: true, optionsText: '待處理,完成', defaultValue: '其他' },
+    { ...draftRow('D', 'date'), required: true, defaultValue: '2026-11-09' },
+    { ...draftRow('E', 'text'), required: false },
+  ];
+  const problems = batchProblems(rows, [], { needDefault: true });
+  assert.deepEqual(problems[rows[0].id], ['已有資料，必填要填預設值']);
+  assert.deepEqual(problems[rows[1].id], ['預設值必須是整數']);
+  assert.deepEqual(problems[rows[2].id], ['預設值要是其中一個選項']);
+  assert.equal(problems[rows[3].id], undefined);
+  assert.equal(problems[rows[4].id], undefined);
+  assert.deepEqual(batchProblems(rows.slice(0, 1), []), {});
+});
+
+test('rowsToPayloads sends defaults only for required rows when asked', () => {
+  const rows = [
+    { ...draftRow('數量', 'number'), required: true, defaultValue: '3' },
+    { ...draftRow('狀態', 'singleSelect'), required: true, optionsText: '待處理,完成', defaultValue: '完成' },
+    { ...draftRow('備註', 'text'), required: false, defaultValue: 'x' },
+  ];
+  const [qty, status, note] = rowsToPayloads(rows, [], () => crypto.randomUUID(), { withDefault: true });
+  assert.equal(qty.defaultValue, 3);
+  assert.equal(status.defaultValue, status.options[1].value);
+  assert.equal(note.defaultValue, undefined);
+  assert.equal(rowsToPayloads(rows, [], () => crypto.randomUUID())[0].defaultValue, undefined);
+});
+
+test('lookupPayloads adds lookups on an existing link with readable names', () => {
+  const linkField = { id: 'link-1', label: '客戶' };
+  const targetTable = { fields: [{ id: 't1', label: '電話' }, { id: 't2', label: '地址' }] };
+  const fields = lookupPayloads({ linkField, targetTable, fieldIds: ['t2', 'missing'], takenKeys: ['f1'] });
+  assert.equal(fields.length, 1);
+  assert.deepEqual({ ...fields[0], fieldKey: undefined }, {
+    fieldKey: undefined, label: '客戶的地址', type: 'lookup', required: false,
+    lookupSourceFieldId: 'link-1', lookupTargetFieldId: 't2', expectedVersion: 0,
+  });
+  assert.notEqual(fields[0].fieldKey, 'f1');
 });

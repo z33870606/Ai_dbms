@@ -232,10 +232,10 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 |---|---|---|
 | 殼層 | `App.vue`、`store.js`、`api.js`、`fieldTypes.js` | 登入、工作區、對話框與提示（錯誤提示較久且可關閉）、帶 token 的 HTTP、欄位類型白話名稱 |
 | 格線 | `RecordList`、`DataGrid`、`GridEditor`、`PastePreview`；純邏輯 `grid.js` | 選取、鍵盤、格子編輯、同筆依序儲存、衝突處理、貼上預覽、欄寬 |
-| 結構 | `AddFieldDialog`、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldForm`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js` | 批次建欄、關聯精靈、明細精靈、欄位設定 |
-| 計算欄 | `RecordList` 持有計算狀態 → `GridFormulaBar`（格線上方「名稱 = 算式」）與 `DataGrid`（`calc` prop：可點表頭、結果欄）；欄位設定仍用 `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、× ÷ 與 * / 互轉、代入過程文字、呼叫伺服器預覽（帶目前頁面 recordIds） |
+| 結構 | `AddFieldDialog`（一般欄位／連結兩頁）、`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js`（含已有資料時的必填預設值、`lookupPayloads`）、`tableRelations.js` | 批次建欄（必填可帶預設值補舊資料）、關聯精靈、子表格精靈、欄位設定（連結欄寫出對象並補勾自動帶入，走 fields/batch）；側欄子表格縮排、頁首上層、設計頁關係文字 |
+| 計算欄 | `RecordList` 持有計算狀態 → `GridFormulaBar`（格線上方「名稱 = 算式」）與 `DataGrid`（`calc` prop：可點表頭、結果欄）；欄位設定仍用 `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、× ÷ 與 * / 互轉、代入過程文字、呼叫伺服器預覽（帶目前頁面 recordIds）。計算列下方依 `subtablesOf` 列出子表格（isDetail）的數字／公式欄與筆數：已有同樣加總欄就放入；新欄算式空白時以 `rollupLinkFieldId／rollupSourceFieldId` 建加總欄；否則 `RecordList.addRollupForCalc` 先走新增欄位 API 補加總欄再放入（加總先算，算式可引用） |
 | 使用說明與資料名稱 | `HelpPanel`（側欄「使用說明」）；`recordNames.js`（`recordLabel` 沒有文字欄時用連結名稱與帶入文字組成，`store.js` 轉出） | 畫面不放教學說明；確認框、回收區、詳情頁首共用同一名稱規則 |
-| 子表格工具 | `RecordForm` → `SubtablePanel`（`parentTable`／`parentValues`：欄位下方合計、Σ 加總、＋ 筆數欄）、`DetailWizard`（＋ 加子表格） | 一鍵建上層加總／筆數欄走一般新增欄位 API；更新後 `schema-changed` → `RecordDetailEntry`，`App` 依 `store.tableCache` 版本同步目前資料表 |
+| 子表格工具 | `RecordForm` → `SubtablePanel`（上層已存檔時內嵌 `DataGrid`：`fixedData` 帶入指回上層的連結、`footer-cell` 插槽放合計／Σ 加總；上層未存檔時用小表單暫存）、`DetailWizard`（表頭＋ → 子表格、表單「＋ 加子表格」、關聯圖共用；表頭入口經 `DataGrid add-detail` → `TableWorkspace create-field("detail")`） | 一鍵建上層加總／筆數欄走一般新增欄位 API；更新後 `schema-changed` → `RecordDetailEntry`，`App` 依 `store.tableCache` 版本同步目前資料表 |
 | 單筆 | `RecordDetailPanel`、`RecordDetailEntry`、`RecordForm`、`SubtablePanel`、`LinkPicker` | 完整表單、明細區、連結選擇 |
 | 建立 | `CreatePanel`、`TableForm`、`ImportForm`、`TemplateCenter`、`PresetsPanel`；純邏輯 `templatePreview.js` | 共用建立入口、Excel 匯入、應用範本、常用欄位 |
 | 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
@@ -244,7 +244,7 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 | 成員 | `MembersPanel` | 工作區成員與權限 |
 | 歷程與復原 | `RecordHistory`、`RecycleBin`；純邏輯 `history.js`、`historyLabels.js` | 單筆修改紀錄（含簽核事件）、回收區列表與還原、白話失敗原因 |
 
-`SubtablePanel` 保留既有 `InlineCell` 互動；衝突／驗證失敗保留 raw 輸入，重套用只 PATCH 該格。完整明細表單也只重送修改欄位。`formula.js`（舊的前端計算）已不再被引用。
+`SubtablePanel` 在上層已存檔時沿用主格線 `DataGrid`（同一套儲存佇列、409 重套、貼上預覽與草稿列；`SidePanel` 在格子編輯中不攔 Esc）；上層未存檔時才用 `InlineCell`／小表單暫存，儲存上層時一起建立。舊的 `formula.js`、`FieldForm`、`LinkedRecordModal` 已刪除。
 
 ## 10. 表單設定（D1 排版＋第 5 階段第一批：群組、條件顯示、預設值）
 

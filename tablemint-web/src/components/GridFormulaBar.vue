@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api';
 import { friendlyFormulaError, insertAt, substituted, toDisplay, toStored } from '../formulaText';
+import { store } from '../store';
+import { listWorkspaceTables, subtablesOf } from '../subtables';
 
 // 格線上方的計算列（像 Excel 的資料編輯列）：「名稱 = 算式」。
 // 點格線表頭放入欄位；每列結果由伺服器用目前頁面的資料試算（/formulas/preview 帶 recordIds），前端只轉換名稱與符號。
@@ -11,7 +13,7 @@ const props = defineProps({
   field: { type: Object, default: null }, // 修改既有計算欄時帶入
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['preview', 'apply', 'cancel', 'settings']);
+const emit = defineEmits(['preview', 'apply', 'cancel', 'settings', 'add-rollup']);
 
 const name = ref(props.field?.label || '');
 const text = ref(props.field ? toDisplay(props.field.expression, props.table.fields) : '');
@@ -31,8 +33,46 @@ const moreItems = [
   { snippet: ' = ', label: '等於 =' },
   { snippet: ', ', label: '逗號 ,' },
 ];
+// 子表格的數字欄：點了就加總進來。已有同樣的加總欄就直接放入；新計算欄的算式還空著時，這欄本身就是加總；
+// 否則先在這張表加一欄「小計加總」再放入算式（加總先算，算式可以再用它）。
+const sums = computed(() => subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
+  .filter(child => child.linkField.isDetail)
+  .map(child => ({
+    ...child,
+    sources: [
+      ...child.table.fields.filter(item => item.isActive && ['number', 'formula'].includes(item.type)),
+      { ...child.linkField, label: '筆數', count: true },
+    ],
+  })));
+const rollup = ref(null); // { child, source }：這個新計算欄就是加總
+const shortLabel = value => String(value || '').replace(/\s*\([^)]*\)\s*$/, '');
+const sumText = item => `${item.source.count ? '' : 'Σ '}${item.child.table.name}的${item.source.count ? '筆數' : shortLabel(item.source.label)}`;
+function pickSum(child, source) {
+  const existing = props.table.fields.find(item => item.isActive && item.type === 'formula' &&
+    item.rollupLinkFieldId === child.linkField.id && item.rollupSourceFieldId === source.id && item.id !== props.field?.id);
+  if (existing) { rollup.value = null; insert(`[${existing.label}]`); return; }
+  if (!props.field && !text.value.trim()) {
+    rollup.value = { child, source };
+    if (!name.value.trim()) {
+      const base = source.count ? `${child.table.name}筆數` : `${shortLabel(source.label)}加總`;
+      const taken = new Set(props.table.fields.map(item => item.label));
+      let next = base;
+      for (let index = 2; taken.has(next); index++) next = `${base} ${index}`;
+      name.value = next;
+    }
+    nextTick(() => nameInput.value?.focus());
+    return;
+  }
+  emit('add-rollup', {
+    linkField: child.linkField,
+    sourceFieldId: source.id,
+    label: source.count ? `${child.table.name}筆數` : `${shortLabel(source.label)}加總`,
+  });
+}
 const changed = computed(() => !props.field || toStored(text.value, activeFields.value).stored !== props.field.expression);
-const canApply = computed(() => valid.value && !checking.value && !!name.value.trim() && !!text.value.trim() && changed.value && !props.busy);
+const canApply = computed(() => !props.busy && !!name.value.trim() && (rollup.value
+  ? true
+  : valid.value && !checking.value && !!text.value.trim() && changed.value));
 
 let lastCaret = null;
 function remember() {
@@ -40,6 +80,7 @@ function remember() {
   if (node) lastCaret = { start: node.selectionStart, end: node.selectionEnd };
 }
 function insert(snippet) {
+  rollup.value = null;
   const start = lastCaret?.start ?? text.value.length;
   const end = lastCaret?.end ?? text.value.length;
   const next = insertAt(text.value, start, end, snippet);
@@ -50,7 +91,7 @@ function insert(snippet) {
     input.value?.setSelectionRange(next.caret, next.caret);
   });
 }
-defineExpose({ insert, hasDraft: () => !!text.value.trim() || (!props.field && !!name.value.trim()) });
+defineExpose({ insert, hasDraft: () => !!text.value.trim() || !!rollup.value || (!props.field && !!name.value.trim()) });
 
 let timer = 0;
 let seq = 0;
@@ -97,6 +138,10 @@ onUnmounted(() => window.clearTimeout(timer));
 
 function apply() {
   if (!canApply.value) return;
+  if (rollup.value) {
+    emit('apply', { label: name.value.trim(), rollupLinkFieldId: rollup.value.child.linkField.id, rollupSourceFieldId: rollup.value.source.id });
+    return;
+  }
   emit('apply', { label: name.value.trim(), expression: toStored(text.value, activeFields.value).stored });
 }
 function onKeydown(event) {
@@ -119,7 +164,12 @@ function onKeydown(event) {
         placeholder="欄位名稱">
       <b v-else class="gfb-name-fixed">{{ field.label }}</b>
       <span class="gfb-eq">=</span>
+      <span v-if="rollup" class="gfb-rollup">
+        <span>{{ sumText(rollup) }}</span>
+        <button class="btn btn-link btn-sm" type="button" aria-label="改用算式" title="改用算式" @click="rollup = null; nextTick(() => input?.focus())">✕</button>
+      </span>
       <input
+        v-else
         ref="input"
         v-model="text"
         class="form-control gfb-input"
@@ -135,11 +185,18 @@ function onKeydown(event) {
       <button v-for="[symbol, label] in operators" :key="symbol" class="btn btn-sm btn-light calc-op" type="button" :aria-label="label" :title="label" @mousedown.prevent @click="insert(symbol)">{{ symbol }}</button>
       <button class="btn btn-sm btn-link" type="button" :aria-expanded="String(showMore)" @mousedown.prevent @click="showMore = !showMore">更多 {{ showMore ? '▴' : '▾' }}</button>
       <span class="gfb-status" :class="{ invalid: error }" aria-live="polite">
-        <template v-if="error">⚠ {{ error }}</template>
+        <template v-if="rollup">按 Enter 建立</template>
+        <template v-else-if="error">⚠ {{ error }}</template>
         <template v-else-if="!text.trim()">點或拖表頭放入欄位，按 Enter {{ field ? '套用' : '建立' }}</template>
         <template v-else-if="field && !changed">算式沒有改變</template>
       </span>
       <button v-if="field" class="btn btn-sm btn-link ms-auto" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>
+    </div>
+    <div v-for="child in sums" :key="child.linkField.id" class="gfb-row gfb-sums">
+      <span class="gfb-sums-label">子表格「{{ child.table.name }}」</span>
+      <button v-for="source in child.sources" :key="source.id" class="btn btn-sm btn-light" type="button" :disabled="busy"
+        :title="source.count ? `算每筆底下有幾列「${child.table.name}」` : `加總每筆底下「${child.table.name}」的「${source.label}」`"
+        @mousedown.prevent @click="pickSum(child, source)">{{ source.count ? '筆數' : `Σ ${shortLabel(source.label)}` }}</button>
     </div>
     <div v-if="showMore" class="calc-more">
       <div v-for="item in moreItems" :key="item.label" class="calc-more-item">

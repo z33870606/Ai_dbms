@@ -1,14 +1,14 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue';
 import { api } from '../api';
-import { allocateFieldKey, emptyFieldDraft, fieldTypeNames, showToast, store, toFieldPayload } from '../store';
+import { allocateFieldKey, emptyFieldDraft, fieldTypeNames, showToast, toFieldPayload } from '../store';
 
 const props = defineProps({ busy: Boolean });
 const emit = defineEmits(['save', 'close']);
-const fieldTypes = ['text', 'number', 'date', 'singleSelect', 'link', 'formula'];
+// 建表只建一般欄位；連結、計算欄在表建好後從表頭「＋」加（才有欄位可選、可預覽）。
+const fieldTypes = ['text', 'number', 'date', 'singleSelect'];
 const name = ref('');
 const drafts = reactive([emptyFieldDraft()]);
-const otherTables = store.tables;
 const presets = ref([]);
 const applied = ref({});
 const presetError = ref(''), presetsLoading = ref(false);
@@ -18,7 +18,7 @@ defineExpose({ hasDraft: () => !!name.value || JSON.stringify(drafts) !== initia
 async function loadPresets() {
   presetsLoading.value = true; presetError.value = '';
   try {
-    presets.value = await api('/api/field-presets');
+    presets.value = (await api('/api/field-presets')).filter(preset => fieldTypes.includes(preset.type));
   } catch { presetError.value = '無法讀取常用欄位。'; }
   finally { presetsLoading.value = false; }
 }
@@ -75,10 +75,6 @@ function submit() {
   if (fields.some(field => field.type === 'singleSelect' && !field.options?.length)) {
     return;
   }
-  if (fields.some(field => field.type === 'formula' && !field.expression)) {
-    showToast('公式欄位要填運算式，例如 {quantity} * {unit_price}', 'error');
-    return;
-  }
   emit('save', { name: name.value.trim(), fields });
 }
 </script>
@@ -126,16 +122,7 @@ function submit() {
         <label v-if="draft.type === 'singleSelect'" class="compact-field" style="grid-column:1/-1">選項（逗號分隔）
           <input v-model="draft.optionsText" class="form-control form-control-sm" required placeholder="待處理,進行中,已完成">
         </label>
-        <label v-if="draft.type === 'link'" class="compact-field" style="grid-column:1/-1">對應到
-          <select v-model="draft.linkedTableId" class="form-select form-select-sm" required>
-            <option value="" disabled>請選擇資料表</option>
-            <option v-for="table in otherTables" :key="table.id" :value="table.id">{{ table.name }}</option>
-          </select>
-        </label>
-        <label v-if="draft.type === 'formula'" class="compact-field" style="grid-column:1/-1">運算式
-          <input v-model="draft.expression" class="form-control form-control-sm" required placeholder="{quantity} * {unit_price}">
-        </label>
-        <label v-if="draft.type !== 'formula'" class="required-check"><input v-model="draft.required" type="checkbox"> 必填欄位</label>
+        <label class="required-check"><input v-model="draft.required" type="checkbox"> 必填欄位</label>
       </div>
     </div>
     <div class="d-flex justify-content-end gap-2 mt-3">

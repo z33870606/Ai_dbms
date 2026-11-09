@@ -32,8 +32,10 @@ const props = defineProps({
   collapsedLinks: { type: Array, default: () => [] },
   // 計算欄模式（格線上方計算列開著時）：{ fieldId, name, columns: 可點的 fieldKey, results: recordId → 試算 }。
   calc: { type: Object, default: null },
+  // 子表格：新增列固定帶入的值（指回上層的連結），不顯示成欄位。
+  fixedData: { type: Object, default: null },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'calc-pick', 'calc-edit']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'calc-pick', 'calc-edit']);
 const addMenu = ref(false);
 const addMenuStyle = ref({});
 const addButton = ref(null);
@@ -104,7 +106,7 @@ const draftIndex = computed(() => props.records.length);
 const formItems = computed(() => layoutItems(props.table));
 const formDefaults = computed(() => defaultValues(props.table, formItems.value));
 const draftMissing = computed(() => {
-  const effective = { ...formDefaults.value, ...draft };
+  const effective = { ...formDefaults.value, ...props.fixedData, ...draft };
   const hidden = hiddenFieldIds(props.table, formItems.value, effective);
   return missingRequired(props.table.fields, effective).filter(field => !hidden.has(field.id));
 });
@@ -354,22 +356,33 @@ async function discard(issue) {
 async function createDraft() {
   if (draftMissing.value.length) {
     createError.value = `還沒填：${draftMissing.value.map(field => field.label).join('、')}`;
-    return;
+    return false;
   }
   creating.value = true;
   createError.value = '';
   try {
-    await api(`/api/tables/${props.table.id}/records`, { method: 'POST', body: { data: { ...draft } } });
+    await api(`/api/tables/${props.table.id}/records`, { method: 'POST', body: { data: { ...props.fixedData, ...draft } } });
     Object.keys(draft).forEach(key => delete draft[key]);
     Object.keys(draftLabels).forEach(key => delete draftLabels[key]);
     showToast('已新增');
     emit('created');
+    return true;
   } catch (caught) {
     createError.value = caught.body?.errors?.map(error => error.message).join('、') || caught.message;
+    return false;
   } finally {
     creating.value = false;
   }
 }
+
+// 外層（上層表單）用：還有沒建立的新列、編輯中或失敗的格子都算草稿。
+defineExpose({
+  hasDraft: () => draftTouched.value || !!editing.value || issues.value.length > 0,
+  hasPendingRow: () => draftTouched.value,
+  hasIssues: () => issues.value.length > 0 || !!editing.value,
+  isBusy: () => creating.value || Object.values(cells).some(state => state.status === 'saving'),
+  createDraft,
+});
 
 function clearDraft() {
   Object.keys(draft).forEach(key => delete draft[key]);
@@ -420,13 +433,15 @@ function onPaste(event) {
   }
   const matrix = parseClipboard(event.clipboardData?.getData('text/plain'));
   if (!matrix.length) return;
-  pastePlan.value = buildPastePlan({
+  const plan = buildPastePlan({
     fields: props.fields,
     records: props.records.map(record => queue.latest(record.id) ?? record),
     startRow: selection.value.row,
     startCol: selection.value.col,
     matrix,
   });
+  if (props.fixedData) for (const row of plan.rows) if (!row.record) row.data = { ...props.fixedData, ...row.data };
+  pastePlan.value = plan;
 }
 
 function onPasteApplied() {
@@ -506,6 +521,7 @@ function cellClass(row, col) {
               <div v-if="addMenu" class="grid-add-menu" :style="addMenuStyle" role="menu" @keydown.esc="addMenu = false">
                 <button type="button" role="menuitem" @click="chooseAdd('add-calc')"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
                 <button type="button" role="menuitem" @click="chooseAdd('add-field')"><b>其他欄位…</b><small>文字、數字、日期、連結等</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-detail')"><b>子表格…</b><small>每筆底下再列多筆，例如訂單明細</small></button>
               </div>
             </th>
           </tr>
@@ -582,6 +598,14 @@ function cellClass(row, col) {
             <td v-if="canAddField" class="grid-addcol"></td>
           </tr>
         </tbody>
+        <tfoot v-if="$slots['footer-cell']" class="grid-foot">
+          <tr>
+            <th class="grid-rowhead" scope="row"></th>
+            <td v-for="field in fields" :key="field.id" :style="columnStyle(field)" :class="{ 'is-number': ['number', 'formula'].includes(field.type) }"><slot name="footer-cell" :field="field" /></td>
+            <td v-if="calc && !calc.fieldId"></td>
+            <td v-if="canAddField" class="grid-addcol"></td>
+          </tr>
+        </tfoot>
       </table>
     </div>
     <div v-if="canEdit && (draftTouched || createError)" class="grid-draft-bar">

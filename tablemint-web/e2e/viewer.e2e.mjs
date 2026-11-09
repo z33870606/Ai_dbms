@@ -63,7 +63,7 @@ try{
  await page.getByRole('searchbox',{name:'尋找資料表'}).fill(table.name);await page.getByRole('searchbox',{name:'尋找資料表'}).press('Enter');
  const graphDetail=page.getByRole('complementary',{name:'關聯詳情'});await graphDetail.getByRole('heading',{name:table.name,exact:true}).waitFor();
  assert.equal(await graphDetail.getByRole('button',{name:'開啟資料表',exact:true}).count(),1);
- for(const name of ['＋ 新增連結','＋ 建立子表格'])assert.equal(await graphDetail.getByRole('button',{name,exact:true}).count(),0);
+ for(const name of ['＋ 新增連結','＋ 加子表格'])assert.equal(await graphDetail.getByRole('button',{name,exact:true}).count(),0);
  console.log('PASS viewer sees relation graph and can open tables, but no add-link/detail actions');
  const board=await request(admin,'/api/dashboards','POST',{name:'唯讀儀表板',widgets:[{id:crypto.randomUUID(),type:'kpi',title:'唯讀筆數',tableId:table.id,filters:[],metric:'count',size:'small'}]},workspace);
  await page.getByRole('button',{name:'儀表板',exact:true}).first().click();

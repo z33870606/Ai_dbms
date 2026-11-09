@@ -191,7 +191,7 @@ const summary = computed(() => {
           <div class="rg-actions">
             <button type="button" class="btn btn-mint" @click="emit('open-table', selectedNode.id)">開啟資料表</button>
             <button v-if="canManage" type="button" class="btn btn-outline-secondary" @click="emit('add-link', selectedNode.id)">＋ 新增連結</button>
-            <button v-if="canManage" type="button" class="btn btn-outline-secondary" @click="emit('add-detail', selectedNode.id)">＋ 建立子表格</button>
+            <button v-if="canManage" type="button" class="btn btn-outline-secondary" @click="emit('add-detail', selectedNode.id)">＋ 加子表格</button>
           </div>
           <h3 class="rg-subhead">連到其他資料表</h3>
           <ul class="rg-list">

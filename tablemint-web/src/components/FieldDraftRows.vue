@@ -8,12 +8,15 @@ const props = defineProps({
   modelValue: { type: Array, required: true },
   existingLabels: { type: Array, default: () => [] },
   allowRequired: { type: Boolean, default: true },
+  // 表裡已有資料：必填欄位要填預設值補進舊資料。
+  needDefault: { type: Boolean, default: false },
 });
 const emit = defineEmits(['update:modelValue']);
 const pasteText = ref('');
 const touched = ref(new Set());
 const showProblemsFor = row => props.showProblems || touched.value.has(row.id) || !!row.label.trim();
-const problems = computed(() => batchProblems(props.modelValue, props.existingLabels));
+const problems = computed(() => batchProblems(props.modelValue, props.existingLabels, { needDefault: props.needDefault }));
+const optionsOf = row => String(row.optionsText || '').split(',').map(value => value.trim()).filter(Boolean);
 const typeLabel = type => fieldTypeNames[type].replace(/\s*\(.*\)$/, '');
 
 function update(rows) { emit('update:modelValue', rows); }
@@ -63,7 +66,6 @@ defineExpose({ hasDraft: () => !!pasteText.value.trim(), hasProblems: () => Obje
         <option v-for="type in batchFieldTypes" :key="type" :value="type">{{ typeLabel(type) }}</option>
       </select>
       <label v-if="allowRequired" class="draft-required"><input type="checkbox" :checked="row.required" @change="patch(index, { required: $event.target.checked })"> 必填</label>
-      <span v-else class="draft-required text-secondary" title="這張表已有資料，新欄位先不設必填；之後可在單一欄位設定補預設值">選填</span>
       <div class="draft-actions">
         <button class="btn btn-sm btn-light" type="button" title="上移" :disabled="index === 0" @click="update(moveRow(modelValue, index, -1))">↑</button>
         <button class="btn btn-sm btn-light" type="button" title="下移" :disabled="index === modelValue.length - 1" @click="update(moveRow(modelValue, index, 1))">↓</button>
@@ -83,6 +85,26 @@ defineExpose({ hasDraft: () => !!pasteText.value.trim(), hasProblems: () => Obje
         <option value="decimal">可以有小數</option>
         <option value="integer">只能整數</option>
       </select>
+      <template v-if="needDefault && row.required">
+        <select
+          v-if="row.type === 'singleSelect'"
+          class="form-select form-select-sm draft-wide"
+          :value="row.defaultValue"
+          :aria-label="`第 ${index + 1} 個欄位的預設值`"
+          @change="patch(index, { defaultValue: $event.target.value })">
+          <option value="">舊資料填入…</option>
+          <option v-for="option in optionsOf(row)" :key="option" :value="option">{{ option }}</option>
+        </select>
+        <input
+          v-else
+          class="form-control form-control-sm draft-wide"
+          :type="row.type === 'date' ? 'date' : row.type === 'number' ? 'number' : 'text'"
+          :step="row.type === 'number' ? (row.numberMode === 'integer' ? '1' : 'any') : undefined"
+          :value="row.defaultValue"
+          placeholder="舊資料填入"
+          :aria-label="`第 ${index + 1} 個欄位的預設值`"
+          @input="patch(index, { defaultValue: $event.target.value })">
+      </template>
       <small v-if="showProblemsFor(row) && problems[row.id]" class="draft-problem draft-wide">{{ problems[row.id].join('；') }}</small>
     </div>
 

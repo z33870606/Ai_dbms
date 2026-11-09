@@ -126,7 +126,7 @@ node e2e/grid.e2e.mjs http://localhost:5090
 
 | 對象 | 腳本 |
 |---|---|
-| 5090 | grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、relations、flow、dashboard、form-designer、flow-designer、history、subtable-tools |
+| 5090 | grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、relations、flow、dashboard、form-designer、flow-designer、history、subtable-tools、cleanup |
 | 5091 | creation、transfer、transfer-retry、templates |
 | 5175（Vite 轉 5091） | viewer |
 

@@ -8,10 +8,9 @@ import AutomationPanel from './AutomationPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
-  recordCount: { type: Number, default: 0 },
   reorderBusy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations', 'open-table']);
+const emit = defineEmits(['create-record', 'edit-record', 'create-field', 'rename-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations', 'open-table']);
 const tab = ref('records');
 const designTab = ref('fields');
 const records = ref(null);
@@ -34,16 +33,16 @@ async function moveMode(event, index) {
   changeTab(modes[next].id);
   await nextTick(); document.getElementById(`mode-${modes[next].id}`)?.focus();
 }
-// 設計頁「＋ 新增欄位」與表格表頭「＋」同一組選項：計算欄回到表格上建，其他欄位開面板。
+// 設計頁「＋ 新增欄位」與表格表頭「＋」同一組選項：計算欄回到表格上建，其他欄位與子表格開面板。
 async function addCalc(event) {
   event.currentTarget.closest('details').open = false;
   changeTab('records');
   await nextTick();
   records.value?.startCalc();
 }
-function addOther(event) {
+function addOther(event, mode) {
   event.currentTarget.closest('details').open = false;
-  emit('create-field');
+  emit('create-field', mode);
 }
 watch(() => props.table.id, () => { tab.value = 'records'; designTab.value = 'fields'; visited.value = new Set(['records']); });
 
@@ -82,6 +81,7 @@ defineExpose({
       @changed="$emit('records-changed')"
       @open-link="$emit('open-link', $event)"
       @add-field="$emit('create-field')"
+      @add-detail="$emit('create-field', 'detail')"
       @table-updated="$emit('table-updated', $event)"
       @field-menu="$emit('rename-field', $event)" />
     <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="資料表設計">
@@ -95,12 +95,13 @@ defineExpose({
           <summary class="btn btn-mint">＋ 新增欄位</summary>
           <div class="table-actions-menu add-field-choices">
             <button class="btn btn-link" type="button" @click="addCalc"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
-            <button class="btn btn-link" type="button" @click="addOther"><b>其他欄位…</b><small>文字、數字、日期、連結等</small></button>
+            <button class="btn btn-link" type="button" @click="addOther($event)"><b>其他欄位…</b><small>文字、數字、日期、連結等</small></button>
+            <button class="btn btn-link" type="button" @click="addOther($event, 'detail')"><b>子表格…</b><small>每筆底下再列多筆，例如訂單明細</small></button>
           </div>
         </details>
       </nav>
       <FieldList v-show="designTab === 'fields'" :table="table" :busy="reorderBusy"
-        @rename="$emit('rename-field', $event)" @remove="$emit('delete-field', $event)" @reorder="$emit('reorder-fields', $event)" />
+        @rename="$emit('rename-field', $event)" @reorder="$emit('reorder-fields', $event)" />
       <FormLayoutDesigner v-if="canManageSchema()" v-show="designTab === 'layout'" ref="layout" :table="table" @saved="$emit('table-updated', $event)" />
     </section>
     <AutomationPanel v-if="visited.has('automations')" v-show="tab === 'automations'" ref="automation" :active="tab === 'automations'" :table="table" @open-table="$emit('open-table', $event)" />

@@ -18,20 +18,19 @@ defineExpose({ hasDraft: () => baseline !== JSON.stringify(rows.value) || !!edit
 function submit() {
   tried.value = true;
   if (!rows.value.length || editor.value?.hasProblems()) return;
-  const fields = rowsToPayloads(rows.value, props.table.fields.map(field => field.fieldKey));
+  const fields = rowsToPayloads(rows.value, props.table.fields.map(field => field.fieldKey), undefined, { withDefault: props.hasRecords });
   emit('save', { batch: true, fields });
 }
 </script>
 
 <template>
   <form @submit.prevent="submit">
-    
     <FieldDraftRows
       ref="editor"
       :show-problems="tried"
       v-model="rows"
       :existing-labels="table.fields.map(field => field.label)"
-      :allow-required="!hasRecords" />
+      :need-default="hasRecords" />
     <p v-if="tried && !rows.length" class="text-danger small mt-2">至少要有一個欄位。</p>
     <div class="d-flex justify-content-end gap-2 mt-3">
       <button class="btn btn-link" type="button" @click="$emit('close')">取消</button>

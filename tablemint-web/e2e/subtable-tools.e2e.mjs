@@ -88,11 +88,12 @@ try {
     await page.screenshot({ path: `${shots}/st-02-added.png` });
   });
 
-  await step('欄位設定寫出加總的是哪張表的哪一欄；欄位清單標「自動計算」', async () => {
+  await step('欄位設定寫出加總的是哪張表的哪一欄；欄位清單類型寫「加總」、必填欄為「—」', async () => {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '設計', exact: true }).click();
     const row = page.locator('.field-item', { hasText: '金額加總' }).first();
-    await row.locator('.field-flag', { hasText: '自動計算' }).waitFor();
+    await row.locator('.field-type', { hasText: '加總' }).waitFor();
+    await row.locator('.field-flag', { hasText: '—' }).waitFor();
     await row.getByRole('button', { name: '欄位設定' }).click();
     await panel().getByText(`加總底下「${name}項目」的「金額 (NT$)」`).waitFor();
     await page.keyboard.press('Escape');

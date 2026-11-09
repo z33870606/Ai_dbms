@@ -1,9 +1,9 @@
 import { reactive } from 'vue';
 import { api } from './api';
-import { defaultValueForPayload, numberModeOf } from './fieldDraft';
+import { numberModeOf } from './fieldDraft';
 import { allocateFieldKey } from './fieldKey';
 
-export { allocateFieldKey, defaultValueForPayload };
+export { allocateFieldKey };
 
 export { fieldTypeLabel, fieldTypeNames } from './fieldTypes';
 export { displayFieldOf, recordLabel } from './recordNames';
@@ -75,14 +75,6 @@ export function emptyFieldDraft() {
     required: false,
     numberMode: 'decimal',
     optionsText: '',
-    linkedTableId: '',
-    lookupSourceFieldId: '',
-    lookupTargetFieldId: '',
-    formulaMode: 'expression',
-    expression: '',
-    rollupLinkFieldId: '',
-    rollupSourceFieldId: '',
-    defaultValue: '',
   };
 }
 
@@ -98,7 +90,7 @@ export function lookupDisplay(table, targetFieldId, record) {
   return String(value);
 }
 
-/** 組成建立欄位 API 的 JSON。單選選項以逗號分隔的顯示名稱轉成固定 value。 */
+/** 建表面板的欄位 JSON（文字、數字、日期、單選）。單選選項以逗號分隔的顯示名稱轉成固定 value。 */
 export function toFieldPayload(draft, expectedVersion) {
   const field = {
     fieldKey: draft.fieldKey.trim(),
@@ -109,25 +101,6 @@ export function toFieldPayload(draft, expectedVersion) {
   };
   if (draft.type === 'number') field.numberMode = numberModeOf(draft.numberMode);
   if (draft.type === 'singleSelect') field.options = parseOptions(draft.optionsText);
-  if (draft.type === 'link' && draft.linkedTableId) field.linkedTableId = draft.linkedTableId;
-  if (draft.type === 'lookup') {
-    field.required = false;
-    if (draft.lookupSourceFieldId) field.lookupSourceFieldId = draft.lookupSourceFieldId;
-    if (draft.lookupTargetFieldId) field.lookupTargetFieldId = draft.lookupTargetFieldId;
-  }
-  if (draft.type === 'formula') {
-    field.required = false;
-    if (draft.formulaMode === 'rollup') {
-      if (draft.rollupLinkFieldId) field.rollupLinkFieldId = draft.rollupLinkFieldId;
-      if (draft.rollupSourceFieldId) field.rollupSourceFieldId = draft.rollupSourceFieldId;
-    } else if (draft.expression?.trim()) {
-      field.expression = draft.expression.trim();
-    }
-  }
-  if (draft.includeDefault) {
-    const value = defaultValueForPayload(draft);
-    if (value !== undefined) field.defaultValue = value;
-  }
   return field;
 }
 

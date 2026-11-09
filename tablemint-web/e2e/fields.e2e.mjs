@@ -134,7 +134,7 @@ try {
     await page.screenshot({ path: `${shots}/b-03-link-display.png` });
   });
 
-  await step('表頭「⋯」設定：改名稱、往左移', async () => {
+  await step('表頭「⋯」設定：改名稱；順序在設計頁 ↑↓ 調整（欄位設定不再有左右移）', async () => {
     const header = page.locator('.grid-table thead th', { hasText: '備註' });
     await header.hover();
     await header.locator('.grid-th-menu').click();
@@ -144,10 +144,15 @@ try {
     const reopened = page.locator('.grid-table thead th', { hasText: '說明' });
     await reopened.hover();
     await reopened.locator('.grid-th-menu').click();
-    await modal().getByRole('button', { name: '← 往左移' }).click();
+    await modal().locator('form.field-rename').waitFor();
+    assert.equal(await modal().getByRole('button', { name: /往左移|往右移/ }).count(), 0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('button', { name: '設計', exact: true }).click();
+    await page.getByRole('button', { name: '上移「說明」' }).click();
+    await page.locator('.toast', { hasText: '欄位順序已更新' }).waitFor();
+    await page.getByRole('button', { name: '資料', exact: true }).click();
     await page.waitForFunction(() => [...document.querySelectorAll('.grid-table thead th')].findIndex(th => th.textContent.includes('說明')) <
       [...document.querySelectorAll('.grid-table thead th')].findIndex(th => th.textContent.includes('數量')));
-    await page.keyboard.press('Escape');
     const table = (await api(`/api/tables/${main.id}`)).body;
     assert.deepEqual(table.fields.slice(0, 3).map(f => f.label), ['標題', '說明', '數量']);
   });

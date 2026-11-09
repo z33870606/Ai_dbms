@@ -12,6 +12,8 @@ const focusable = () => [...panel.value.querySelectorAll('button, input, select,
   .filter(element => !element.matches(':disabled') && element.getClientRects().length);
 function keydown(event) {
   if (event.isComposing || props.suspended) return;
+  // 正在改表格的一格時，Esc 只取消那一格，不關面板。
+  if (event.key === 'Escape' && event.target.closest?.('.grid-editor, .inline-editor')) return;
   if (event.key === 'Escape') {
     event.preventDefault(); event.stopImmediatePropagation(); emit('close');
   } else if (event.key === 'Tab') {

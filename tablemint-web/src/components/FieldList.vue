@@ -1,12 +1,13 @@
 <script setup>
 import { ref, watch } from 'vue';
-import { canManageSchema, fieldTypeLabel } from '../store';
+import { canManageSchema, fieldTypeLabel, store } from '../store';
+import { relationText } from '../tableRelations';
 
 const props = defineProps({
   table: { type: Object, required: true },
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['rename', 'remove', 'reorder']);
+const emit = defineEmits(['rename', 'reorder']);
 
 const ordered = ref([]);
 const draggingId = ref('');
@@ -17,8 +18,9 @@ watch(
   { immediate: true },
 );
 
+// 連結、帶入寫出對象：連到「客戶名單」、上層「訂單主檔」、從「客戶名單」帶入。
 function typeLabel(field) {
-  return fieldTypeLabel(field);
+  return relationText(field, props.table, store.tables) || fieldTypeLabel(field);
 }
 
 function canReorder() {
@@ -114,7 +116,7 @@ function onDragEnd() {
         <b class="field-name">{{ field.label }}</b>
         <div class="field-meta">
           <span class="field-type">{{ typeLabel(field) }}</span>
-          <span v-if="field.type === 'formula' || field.type === 'lookup'" class="field-flag is-optional">自動計算</span>
+          <span v-if="field.type === 'formula' || field.type === 'lookup'" class="field-flag is-optional">—</span>
           <span v-else class="field-flag" :class="field.required ? 'is-required' : 'is-optional'">
             {{ field.required ? '必填' : '選填' }}
           </span>

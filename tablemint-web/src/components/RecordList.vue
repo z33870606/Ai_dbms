@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, toggleVisibleField, visibleFieldKeys } from '../columns';
 import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, recordLabel, showToast, store } from '../store';
@@ -14,7 +14,7 @@ const props = defineProps({
   analysis: Boolean,
   table: { type: Object, required: true },
 });
-const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'field-menu', 'table-updated']);
+const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'field-menu', 'table-updated']);
 
 const page = ref(1);
 const pageSize = 50;
@@ -71,7 +71,7 @@ function onCalcPreview(update) {
   if (!calc.value) return;
   calc.value = { ...calc.value, ...update };
 }
-async function applyCalc({ label, expression }) {
+async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFieldId }) {
   const current = calc.value;
   if (!current) return;
   calcBusy.value = true;
@@ -85,9 +85,10 @@ async function applyCalc({ label, expression }) {
       showToast(`已更新「${current.field.label}」，重算 ${result.recomputed} 筆`);
     } else {
       const fieldKey = allocateFieldKey(latest.fields.map(field => field.fieldKey));
+      const formula = rollupLinkFieldId ? { rollupLinkFieldId, rollupSourceFieldId } : { expression };
       const table = await api(`/api/tables/${props.table.id}/fields`, {
         method: 'POST',
-        body: { fieldKey, label, type: 'formula', required: false, expression, expectedVersion: latest.version },
+        body: { fieldKey, label, type: 'formula', required: false, ...formula, expectedVersion: latest.version },
       });
       // 已存過個人顯示欄位時，把新欄加進去，否則建完會看不到。
       if (Array.isArray(storedKeys.value)) {
@@ -99,6 +100,35 @@ async function applyCalc({ label, expression }) {
     }
     calc.value = null;
     await load();
+  } catch (error) {
+    showToast(error.message, 'error');
+  } finally {
+    calcBusy.value = false;
+  }
+}
+// 計算列裡點子表格的「Σ」而算式已有內容時：先加一欄加總（同新增欄位 API），再把它放進算式。
+async function addRollupForCalc({ linkField, sourceFieldId, label }) {
+  if (calcBusy.value) return;
+  calcBusy.value = true;
+  try {
+    const latest = await api(`/api/tables/${props.table.id}`);
+    const taken = new Set(latest.fields.map(field => field.label));
+    let name = label;
+    for (let index = 2; taken.has(name); index++) name = `${label} ${index}`;
+    const fieldKey = allocateFieldKey(latest.fields.map(field => field.fieldKey));
+    const table = await api(`/api/tables/${props.table.id}/fields`, {
+      method: 'POST',
+      body: { fieldKey, label: name, type: 'formula', required: false, rollupLinkFieldId: linkField.id, rollupSourceFieldId: sourceFieldId, expectedVersion: latest.version },
+    });
+    if (Array.isArray(storedKeys.value)) {
+      storedKeys.value = [...storedKeys.value, fieldKey];
+      try { localStorage.setItem(storageKey(), JSON.stringify(storedKeys.value)); } catch { /* 只影響這次畫面 */ }
+    }
+    emit('table-updated', table);
+    await nextTick();
+    calcBar.value?.insert(`[${name}]`);
+    showToast(`已加上「${name}」欄`);
+    load();
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
@@ -309,6 +339,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @preview="onCalcPreview"
         @apply="applyCalc"
         @cancel="calc = null"
+        @add-rollup="addRollupForCalc"
         @settings="calc = null; $emit('field-menu', $event)" />
       <DataGrid
         :table="table"
@@ -328,6 +359,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @open-link="$emit('open-link', $event)"
         :calc="calc"
         @add-field="$emit('add-field')"
+        @add-detail="$emit('add-detail')"
         @add-calc="startCalc()"
         @calc-pick="calcBar?.insert(`[${$event.label}]`)"
         @calc-edit="startCalc($event)"

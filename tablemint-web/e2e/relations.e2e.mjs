@@ -78,7 +78,7 @@ try {
 
   // 建立明細表：DetailWizard 建立後圖上多一張連到客戶的表。
   await card(customer.name).getByRole('button', { name: new RegExp(`^${customer.name}，`) }).click();
-  await detail().getByRole('button', { name: '＋ 建立子表格', exact: true }).click();
+  await detail().getByRole('button', { name: '＋ 加子表格', exact: true }).click();
   await page.getByRole('heading', { name: '建立子表格' }).waitFor();
   assert.equal(await panel().getByRole('button', { name: '連結其他資料表', exact: true }).count(), 0);
   await panel().getByLabel('第 1 個欄位名稱').fill('項目'); // 精靈不再預設訂單欄位

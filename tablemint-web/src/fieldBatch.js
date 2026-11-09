@@ -1,3 +1,4 @@
+import { defaultValueForPayload } from './fieldDraft.js';
 import { allocateFieldKey } from './fieldKey.js';
 
 export const batchFieldTypes = ['text', 'number', 'date', 'singleSelect'];
@@ -9,7 +10,7 @@ let rowSeq = 0;
 
 export function draftRow(label = '', type = 'text') {
   rowSeq += 1;
-  return { id: `row${rowSeq}`, label, type, required: false, optionsText: '', numberMode: 'decimal' };
+  return { id: `row${rowSeq}`, label, type, required: false, optionsText: '', numberMode: 'decimal', defaultValue: '' };
 }
 
 /** 從 Excel 標題列或多行文字取出欄位名稱：換行與 Tab 都當分隔，去掉空白與重複。 */
@@ -37,8 +38,11 @@ function optionsOf(text) {
   return String(text || '').split(',').map(value => value.trim()).filter(Boolean);
 }
 
-/** 每列的問題（空名稱、與既有或同批重名、單選沒選項、超過上限）。回傳 { rowId: [訊息] }。 */
-export function batchProblems(rows, existingLabels = []) {
+/**
+ * 每列的問題（空名稱、與既有或同批重名、單選沒選項、超過上限）。回傳 { rowId: [訊息] }。
+ * needDefault：表裡已有資料時，必填欄位要填預設值補進舊資料。
+ */
+export function batchProblems(rows, existingLabels = [], { needDefault = false } = {}) {
   const problems = {};
   const add = (row, message) => { (problems[row.id] ||= []).push(message); };
   const existing = new Set(existingLabels.map(label => label.trim()));
@@ -54,6 +58,13 @@ export function batchProblems(rows, existingLabels = []) {
     else if (counts.get(label) > 1) add(row, '這批裡有重複的名稱');
     if (label.length > 200) add(row, '名稱最多 200 字');
     if (row.type === 'singleSelect' && !optionsOf(row.optionsText).length) add(row, '單選至少要一個選項，用逗號分隔');
+    if (needDefault && row.required) {
+      const raw = String(row.defaultValue ?? '').trim();
+      if (!raw) add(row, '已有資料，必填要填預設值');
+      else if (row.type === 'number' && defaultOf(row) === undefined) add(row, row.numberMode === 'integer' ? '預設值必須是整數' : '預設值必須是數字');
+      else if (row.type === 'singleSelect' && !optionsOf(row.optionsText).includes(raw)) add(row, '預設值要是其中一個選項');
+      else if (row.type === 'date' && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) add(row, '預設值要是日期');
+    }
   }
   return problems;
 }
@@ -63,8 +74,13 @@ function optionValue(label, index) {
   return ascii || `option_${index + 1}`;
 }
 
-/** 轉成 /fields/batch 的欄位陣列；識別碼自動產生並避開已用過的。 */
-export function rowsToPayloads(rows, takenKeys, createId) {
+/** 預設值轉成 API 的值；單選回傳選項顯示名稱（轉 value 由呼叫端處理）。不合法回傳 undefined。 */
+function defaultOf(row) {
+  return defaultValueForPayload(row);
+}
+
+/** 轉成 /fields/batch 的欄位陣列；識別碼自動產生並避開已用過的。withDefault：必填欄位帶預設值補舊資料。 */
+export function rowsToPayloads(rows, takenKeys, createId, { withDefault = false } = {}) {
   const taken = [...takenKeys];
   return rows.map(row => {
     const fieldKey = allocateFieldKey(taken, createId);
@@ -79,6 +95,14 @@ export function rowsToPayloads(rows, takenKeys, createId) {
         used.add(value);
         return { value, label, isActive: true };
       });
+    }
+    if (withDefault && row.required) {
+      const value = defaultOf(row);
+      if (value !== undefined) {
+        payload.defaultValue = row.type === 'singleSelect'
+          ? payload.options.find(option => option.label === value)?.value
+          : value;
+      }
     }
     return payload;
   });
@@ -118,7 +142,29 @@ export function relationPayloads({ linkLabel, targetTable, lookupFieldIds, requi
   return fields;
 }
 
-/** 明細表：第一欄是指回母表的 Link（必填），其後是使用者列出的欄位。 */
+/** 對既有連結補自動帶入欄位：名稱「連結名稱的欄位名稱」，與關聯精靈相同。 */
+export function lookupPayloads({ linkField, targetTable, fieldIds, takenKeys, createId }) {
+  const taken = [...takenKeys];
+  const fields = [];
+  for (const fieldId of fieldIds) {
+    const target = targetTable.fields.find(field => field.id === fieldId);
+    if (!target) continue;
+    const fieldKey = allocateFieldKey(taken, createId);
+    taken.push(fieldKey);
+    fields.push({
+      fieldKey,
+      label: `${linkField.label}的${target.label}`.slice(0, 200),
+      type: 'lookup',
+      required: false,
+      lookupSourceFieldId: linkField.id,
+      lookupTargetFieldId: target.id,
+      expectedVersion: 0,
+    });
+  }
+  return fields;
+}
+
+/** 子表格：第一欄是指回母表的 Link（必填），其後是使用者列出的欄位。 */
 export function detailTablePayload({ name, parentTable, rows, createId }) {
   const taken = [];
   const linkKey = allocateFieldKey(taken, createId);

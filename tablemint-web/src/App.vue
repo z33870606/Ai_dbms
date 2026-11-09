@@ -13,6 +13,7 @@ import {
   showToast,
   store,
 } from './store';
+import { parentTableOf } from './tableRelations';
 import AuthGate from './components/AuthGate.vue';
 import AddFieldDialog from './components/AddFieldDialog.vue';
 import HelpPanel from './components/HelpPanel.vue';
@@ -89,6 +90,8 @@ function readInvite() {
 const inviteToken = ref(readInvite());
 let authClient = null;
 
+// 子表格頁首寫出上層，點一下回上層。
+const parentTable = computed(() => showDashboard.value || showRelations.value || !selectedTable.value ? null : parentTableOf(selectedTable.value, store.tables));
 const pageTitle = computed(() => showDashboard.value ? '儀表板' : showRelations.value ? '關聯圖' : selectedTable.value?.name || store.user?.workspace?.name || '工作台');
 const userName = computed(() => store.user?.displayName || '使用者');
 const profile = { name: '', email: '' };
@@ -367,16 +370,16 @@ async function renameField(label) {
     store.tableCache[table.id] = selectedTable.value;
     dialog.value = null;
     editingField.value = null;
-    showToast('顯示名稱已更新');
+    showToast('名稱已更新');
     await loadTables();
   } catch (error) {
     schemaFailure(error);
   }
 }
 
-async function setDisplayField() {
+async function setDisplayField(fieldId) {
   const table = selectedTable.value;
-  const field = editingField.value;
+  const field = table?.fields.find(item => item.id === (fieldId || editingField.value?.id));
   if (!table || !field) return;
   try {
     selectedTable.value = await api(`/api/tables/${table.id}`, {
@@ -393,16 +396,11 @@ async function setDisplayField() {
   }
 }
 
-async function moveField(delta) {
-  const table = selectedTable.value;
-  const field = editingField.value;
-  if (!table || !field) return;
-  const ids = [...table.fields].sort((a, b) => a.position - b.position).map(item => item.id);
-  const index = ids.indexOf(field.id);
-  const target = index + delta;
-  if (index < 0 || target < 0 || target >= ids.length) return;
-  [ids[index], ids[target]] = [ids[target], ids[index]];
-  await reorderFields(ids);
+// 連結欄的欄位設定：對既有連結補勾自動帶入欄位，沿用批次建欄（同一交易）。
+async function addLookups(fields) {
+  await createField({ batch: true, fields });
+  // 帶入值在讀取時算出，重新讀資料才看得到。
+  workspaceRef.value?.reloadRecords();
 }
 
 async function changeFormula(expression) {
@@ -436,7 +434,7 @@ async function deleteFieldFromSettings() {
 
 async function onDetailCreated(child) {
   dialog.value = null;
-  showToast(`已建立「${child.name}」`);
+  showToast(`已建立子表格「${child.name}」，打開一筆資料就能填`);
   store.tableCache[child.id] = child;
   await loadTables();
 }
@@ -559,7 +557,7 @@ async function deleteTable() {
   if (!await confirmAction(`刪除「${selectedTable.value.name}」？`, '這張表和裡面的資料都會移除。')) return;
   try {
     await api(`/api/tables/${selectedTable.value.id}?expectedVersion=${selectedTable.value.version}`, { method: 'DELETE' });
-    showToast('Table 已刪除');
+    showToast('資料表已刪除');
     history.replaceState(null, '', location.pathname);
     await refreshTables();
   } catch (error) {
@@ -644,7 +642,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <header class="topbar">
         <button class="mobile-menu" aria-label="開啟導覽選單" type="button" @click="sidebarOpen = !sidebarOpen">☰</button>
         <div>
-          <p class="eyebrow">資料工作台</p>
+          <button v-if="parentTable" class="topbar-parent" type="button" @click="selectTable(parentTable.id).catch(error => showToast(error.message, 'error'))">{{ parentTable.name }} ›</button>
           <h1>{{ pageTitle }}</h1>
         </div>
         <div class="topbar-actions">
@@ -675,7 +673,6 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           @create-field="openField"
           @open-link="openLinkedRecord"
           @rename-field="openFieldSettings"
-          @delete-field="deleteField"
           @reorder-fields="reorderFields"
           @delete-table="deleteTable"
           @open-relations="openRelations(selectedTable.id)"
@@ -719,7 +716,8 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     <fieldset v-if="!schemaLoading && !(schemaUnavailable && dialog === 'field')" :disabled="schemaWorking || schemaConflict || schemaUnavailable" class="schema-content">
       <FieldSettingsDialog v-if="dialog === 'field-settings'" ref="schemaEditor"
         :table="selectedTable" :field="selectedTable.fields.find(item => item.id === editingField.id) || editingField" :busy="schemaBusy || reorderBusy"
-        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField)" @move="runSchemaAction(moveField, $event)"
+        @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField, $event)" @add-lookups="runSchemaAction(addLookups, $event)"
+        @open-table="dialog = null; selectTable($event).catch(error => showToast(error.message, 'error'))"
         @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
       <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :has-records="hasRecords" :busy="schemaBusy"
         @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />

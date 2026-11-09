@@ -96,6 +96,10 @@ body { font-family: inherit; }
 .table-link::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: #aeb7b1; }
 .table-link.active { color: var(--mint-dark); background: var(--mint-soft); font-weight: 700; }
 .table-link.active::before { background: var(--mint); }
+/* 子表格排在上層下方：縮排並用「└」接回上層。 */
+.table-link.is-child { padding-left: calc(9px + var(--depth, 1) * 14px); font-size: 13px; }
+.table-link.is-child::before { content: "└"; width: auto; height: auto; background: none; color: #aeb7b1; font-size: 12px; border-radius: 0; }
+.table-link.is-child.active::before { background: none; color: var(--mint); }
 .sidebar-footer {
   margin-top: auto; padding: 17px 7px 0; border-top: 1px solid var(--line);
   display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px;
@@ -111,6 +115,8 @@ body { font-family: inherit; }
 }
 .topbar h1 { margin: 2px 0 0; font-size: 22px; font-weight: 750; }
 .eyebrow { margin: 0; color: var(--mint); font-size: 10px; font-weight: 800; letter-spacing: .16em; }
+.topbar-parent { padding: 0; border: 0; background: none; color: var(--muted); font-size: 13px; font-weight: 600; cursor: pointer; }
+.topbar-parent:hover, .topbar-parent:focus-visible { color: var(--mint-dark); text-decoration: underline; }
 .topbar-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
 .user-chip { display: flex; align-items: center; gap: 9px; }
 .user-chip b { max-width: 190px; overflow: hidden; text-overflow: ellipsis; font-size: 12px; white-space: nowrap; }
@@ -499,6 +505,18 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .choice-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; }
 .choice { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
 .field-settings-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 改名稱：輸入框與按鈕同一行、垂直置中，按鈕字不折行。 */
+.field-rename { display: flex; align-items: center; gap: 8px; }
+.field-rename > .form-control { flex: 1 1 auto; min-width: 0; }
+.field-rename > .btn { flex: none; white-space: nowrap; }
+.field-display { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.field-display > label { font-size: 14px; font-weight: 600; }
+.field-display > .form-select { width: auto; min-width: 140px; max-width: 100%; }
+.field-display > small { flex-basis: 100%; }
+.field-relation { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.field-relation .btn { padding: 0; text-decoration: none; font-weight: 700; }
+.field-lookups { margin-top: 16px; }
+.field-lookups .choice.is-existing { cursor: default; background: var(--surface-soft); }
 .formula-editor { display: grid; gap: 6px; }
 .formula-input { font-family: ui-monospace, Consolas, monospace; }
 .formula-palette { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
@@ -606,8 +624,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .schema-content .field-settings-actions { flex-wrap: wrap; }
 .schema-content .wizard-steps { flex-wrap: wrap; }
 @media (max-width: 560px) {
-  .schema-content .field-settings form { flex-wrap: wrap; }
-  .schema-content .field-settings form > .form-control { flex-basis: 100%; }
+  .schema-content .field-settings form:not(.field-rename) { flex-wrap: wrap; }
+  .schema-content .field-settings form:not(.field-rename) > .form-control { flex-basis: 100%; }
   .schema-content .field-settings form > .d-flex { flex-wrap: wrap; gap: 8px; }
 }
 
@@ -883,6 +901,10 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .gfb-input { flex: 1 1 260px; min-width: 0; font-family: ui-monospace, Consolas, monospace; }
 .gfb-status { font-size: 13px; color: var(--muted); }
 .gfb-status.invalid { color: #b42318; }
+.gfb-sums { margin-top: 6px; }
+.gfb-sums-label { font-size: 13px; color: var(--muted); }
+.gfb-rollup { flex: 1 1 260px; display: inline-flex; align-items: center; gap: 4px; min-height: 31px; padding: 2px 4px 2px 10px; border: 1px solid var(--mint-dark); border-radius: 6px; background: var(--mint-soft, #eefaf5); font-weight: 600; }
+.gfb-rollup > span { flex: 1 1 auto; }
 .grid-table th.calc-pick { background: #dff1e7; cursor: copy; }
 .grid-table th.calc-pick .grid-th-pick { border: 0; padding: 0; background: transparent; color: var(--mint-dark); font-weight: 700; text-decoration: underline dotted; cursor: copy; text-align: left; }
 .grid-table th.calc-dim, .grid-table th.calc-dim .grid-th-label { color: #b3bab5; }
@@ -898,6 +920,9 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .grid-add-menu small { color: var(--muted); font-weight: 400; }
 
 /* 子表格：欄位下方合計與一鍵加總／筆數 */
+/* 子表格沿用主格線：高度隨內容、合計列接在最下面。 */
+.subtable-grid .grid-scroll { max-height: 420px; border: 1px solid var(--line); border-radius: 8px; }
+.grid-foot td, .grid-foot th { border-top: 2px solid var(--line-strong); background: var(--surface-soft); white-space: nowrap; position: sticky; bottom: 0; z-index: 2; }
 .subtable-foot td { border-top: 2px solid var(--line-strong); background: var(--surface-soft); white-space: nowrap; }
 .subtable-total { font-weight: 700; }
 .subtable-add-sum, .subtable-add-count { padding: 0 4px; font-size: 13px; text-decoration: none; }

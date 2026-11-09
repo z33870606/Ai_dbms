@@ -14,6 +14,7 @@ import {
 } from '../store';
 import { subtableColumns } from '../subtables';
 import { defaultValues, hiddenFieldIds, layoutItems } from '../formLayout';
+import DataGrid from './DataGrid.vue';
 import InlineCell from './InlineCell.vue';
 import LinkPicker from './LinkPicker.vue';
 
@@ -69,6 +70,18 @@ const values = reactive({});
 const lookupText = reactive({});
 
 const live = computed(() => Boolean(props.parentRecordId));
+// 上層已存檔：子表格和主表格同一套格線（點格子改、最下面一列新增、⤢ 開整筆）。
+// 上層還沒存檔時沒有 Id 可連，先用下方的小表單暫存，儲存上層時一起建立。
+const grid = ref(null);
+const fixedData = computed(() => ({ [props.linkField.fieldKey]: props.parentRecordId }));
+async function onGridSaved(saved) {
+  const index = serverItems.value.findIndex(item => item.id === saved.id);
+  if (index >= 0) serverItems.value.splice(index, 1, { ...serverItems.value[index], ...saved });
+  await load();
+  emit('changed');
+}
+async function onGridCreated() { await load(); emit('changed'); }
+function openRow(record) { emit('open-link', { tableId: props.table.id, recordId: record.id }); }
 const editable = computed(() => !props.readonly && canEditRecords());
 const columns = computed(() => subtableColumns(props.table, props.linkField));
 const rows = computed(() => (live.value ? serverItems.value : drafts.value));
@@ -440,6 +453,16 @@ async function pendingDrafts() {
 }
 
 async function saveOpenEditor() {
+  if (live.value && grid.value) {
+    if (grid.value.isBusy()) { showToast('子表格還在儲存，請稍候。', 'error'); return false; }
+    if (grid.value.hasIssues()) { showToast(`請先處理「${props.title}」裡未儲存的格子。`, 'error'); return false; }
+    // 最下面一列填了但還沒按 ✓：儲存上層時一起建立。
+    if (grid.value.hasPendingRow() && !await grid.value.createDraft()) {
+      showToast(`「${props.title}」最下面一列還沒填完。`, 'error');
+      return false;
+    }
+    return true;
+  }
   if (inlineBusy.value || Object.keys(inlineIssues).length) { showToast('請先處理子表格裡未儲存的輸入。', 'error'); return false; }
   if (!editorOpen.value || !live.value) return true;
   if (editing.value?.kind !== 'server' && !editorHasInput()) {
@@ -451,11 +474,12 @@ async function saveOpenEditor() {
 }
 
 function hasDraft() {
+  if (live.value && grid.value?.hasDraft()) return true;
   return (!live.value && drafts.value.length > 0) || !!editingKey.value || Object.keys(inlineIssues).length > 0 ||
     (editorOpen.value && columns.value.some(field => !['lookup', 'formula'].includes(field.type) &&
       String(values[field.fieldKey] ?? '') !== String((editing.value?.kind === 'server' ? editing.value.record : editing.value?.kind === 'draft' ? drafts.value[editing.value.index] : null)?.data?.[field.fieldKey] ?? '')));
 }
-defineExpose({ pendingDrafts, saveOpenEditor, hasDraft, isBusy: () => inlineBusy.value || editorBusy.value });
+defineExpose({ pendingDrafts, saveOpenEditor, hasDraft, isBusy: () => inlineBusy.value || editorBusy.value || !!grid.value?.isBusy() });
 
 watch(() => props.parentRecordId, () => {
   page.value = 1;
@@ -500,12 +524,34 @@ watch(() => store.linkedRevision, () => {
         </h3>
         <p v-if="!live" class="subtable-note">儲存後一起建立</p>
       </div>
-      <button v-if="editable" class="btn btn-sm btn-mint" type="button" @click="openCreate">＋ 新增</button>
+      <button v-if="editable && !live" class="btn btn-sm btn-mint" type="button" @click="openCreate">＋ 新增</button>
     </header>
-    <div v-if="error" class="alert alert-danger">{{ error }}</div>
+    <div v-if="error" class="alert alert-danger">{{ error }} <button type="button" class="btn btn-link" @click="load">重試</button></div>
     <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取…</p>
-    <p v-else-if="!rows.length && !editorOpen" class="subtable-note">還沒有資料</p>
-    <div v-if="rows.length" class="table-responsive">
+    <p v-else-if="!rows.length && !editorOpen && !(live && editable)" class="subtable-note">還沒有資料</p>
+    <div v-if="live && !error && !(loading && !rows.length)" class="subtable-grid" @keydown.enter.prevent>
+      <DataGrid
+        ref="grid"
+        :table="table"
+        :fields="columns"
+        :records="serverItems"
+        :labels="labels"
+        :can-edit="editable"
+        :fixed-data="fixedData"
+        @open="openRow"
+        @delete="remove($event)"
+        @record-saved="onGridSaved"
+        @created="onGridCreated"
+        @reload="load"
+        @open-link="emit('open-link', $event)">
+        <template v-if="showFooter" #footer-cell="{ field }">
+          <span v-if="sumOf(field)" class="subtable-total" :title="`「${parentTable.name}」的「${sumOf(field).label}」`">合計 {{ parentValue(sumOf(field)) }}</span>
+          <button v-else-if="canDesign && summable(field)" class="btn btn-sm btn-link subtable-add-sum" type="button"
+            :title="`在「${parentTable.name}」加一欄：${shortLabel(field.label)}加總`" @click="addSum(field)">Σ 加總</button>
+        </template>
+      </DataGrid>
+    </div>
+    <div v-if="!live && rows.length" class="table-responsive">
       <table class="table data-table mb-0">
         <thead>
           <tr>
