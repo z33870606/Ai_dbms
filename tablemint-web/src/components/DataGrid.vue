@@ -41,7 +41,7 @@ const props = defineProps({
   canSortFilter: { type: Boolean, default: false },
   sortState: { type: Object, default: null },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group']);
 const addMenu = ref(false);
 const addMenuStyle = ref({});
 const addButton = ref(null);
@@ -62,9 +62,15 @@ watch(addMenu, open => {
 onBeforeUnmount(() => window.removeEventListener('mousedown', closeAddMenu));
 const canPick = field => !!props.calc && (props.calc.columns || []).includes(field.fieldKey);
 const isCalcTarget = field => !!props.calc?.fieldId && props.calc.fieldId === field.id;
-function onHeaderClick(field) {
-  if (canPick(field)) emit('calc-pick', field);
-  else if (!props.calc && isComputed(field)) emit('inspect', { field, record: null });
+// 點表頭：計算列開著時放入欄位；平常點計算欄寫出算式，主格線也打開這欄的選單（同「⋯」，不必瞄準小按鈕）。
+function onHeaderClick(field, event) {
+  if (canPick(field)) { emit('calc-pick', field); return; }
+  if (props.calc || event?.target?.closest?.('.grid-resize, .grid-th-toggle, .grid-th-menu')) return;
+  if (isComputed(field)) emit('inspect', { field, record: null });
+  if (canQuery(field) && event) {
+    const anchor = event.currentTarget.querySelector('.grid-th-menu') || event.currentTarget;
+    headerMenu(field, { currentTarget: anchor }); // 同一欄再點一次就關閉
+  }
 }
 // 表頭「⋯」：排序、篩選這欄，管理者另有修改算式／欄位設定。沒有排序篩選時直接開設定（子表格）。
 const columnMenu = ref(null); // { field, style }
@@ -86,9 +92,10 @@ function chooseColumn(action) {
   if (!field) return;
   if (action === 'asc' || action === 'desc') emit('sort', { field, direction: action });
   else if (action === 'filter') emit('filter', field);
+  else if (action === 'group') emit('group', field);
   else openSettings(field);
 }
-function closeColumnMenu(event) { if (!event.target.closest?.('.grid-column-menu, .grid-th-menu')) columnMenu.value = null; }
+function closeColumnMenu(event) { if (!event.target.closest?.('.grid-column-menu, .grid-th-menu, th.can-menu')) columnMenu.value = null; }
 watch(columnMenu, open => {
   if (open) window.addEventListener('mousedown', closeColumnMenu);
   else window.removeEventListener('mousedown', closeColumnMenu);
@@ -538,9 +545,9 @@ function cellClass(row, col) {
           <tr>
             <th class="grid-rowhead" scope="col">#</th>
             <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" scope="col"
-              :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id }"
+              :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id, 'can-menu': !calc && canQuery(field) }"
               :title="canPick(field) ? `放入「${field.label}」` : isComputed(field) ? (field.type === 'formula' ? '自動計算' : '自動帶入') : undefined"
-              @click="onHeaderClick(field)">
+              @click="onHeaderClick(field, $event)">
               <span class="grid-th">
                 <button v-if="linkToggles.includes(field.id)" class="grid-th-toggle" type="button"
                   :aria-expanded="String(!isCollapsed(field))"
@@ -661,6 +668,7 @@ function cellClass(row, col) {
       <button type="button" role="menuitem" @click="chooseColumn('asc')">由小到大排序</button>
       <button type="button" role="menuitem" @click="chooseColumn('desc')">由大到小排序</button>
       <button type="button" role="menuitem" @click="chooseColumn('filter')">篩選這欄…</button>
+      <button type="button" role="menuitem" @click="chooseColumn('group')">分組統計…</button>
       <button v-if="canAddField" type="button" role="menuitem" @click="chooseColumn('settings')">{{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定' }}</button>
     </div>
     <PastePreview

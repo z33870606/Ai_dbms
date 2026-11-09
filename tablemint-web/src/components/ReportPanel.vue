@@ -5,10 +5,11 @@ import { newId, widgetPayload } from '../dashboard';
 import { addWidgetToDashboard } from '../dashboardSave';
 import { fetchRecordNames } from '../linkNames';
 import { canManageSchema, showToast } from '../store';
-// 分析：目前檢視條件下全部資料的筆數、合計與分組。選完就重算；喜歡就「加到儀表板」直接保存。
-const props = defineProps({ active: { type: Boolean, default: true }, table: { type: Object, required: true }, definition: { type: Object, default: null }, revision: { type: Number, default: 0 } });
+// 分組統計（表頭「⋯ → 分組統計…」的側面板）：目前條件下全部資料依某欄分組的筆數與合計。
+// 選完就重算；喜歡就「加到儀表板」直接保存。start 是從哪一欄開啟的預設選擇。
+const props = defineProps({ active: { type: Boolean, default: true }, table: { type: Object, required: true }, definition: { type: Object, default: null }, revision: { type: Number, default: 0 }, start: { type: Object, default: null } });
 const emit = defineEmits(['edit-filters', 'open-dashboard']);
-const sumId = ref(''), groupId = ref(''), result = ref(null), busy = ref(false), error = ref(''), errorKind = ref(''), notice = ref('');
+const sumId = ref(props.start?.sumId || ''), groupId = ref(props.start?.groupId || ''), result = ref(null), busy = ref(false), error = ref(''), errorKind = ref(''), notice = ref('');
 const numeric = computed(() => props.table.fields.filter(f => f.isActive && ['number', 'formula'].includes(f.type)));
 const categories = computed(() => props.table.fields.filter(f => f.isActive && ['text', 'singleSelect', 'date', 'link'].includes(f.type)));
 const sumField = computed(() => numeric.value.find(f => f.id === sumId.value));
@@ -71,6 +72,7 @@ async function addToDashboard() {
 }
 
 watch(() => props.table.id, () => { sumId.value = ''; groupId.value = ''; notice.value = ''; });
+watch(() => props.start, start => { if (start) { sumId.value = start.sumId || ''; groupId.value = start.groupId || ''; } });
 watch(() => props.table.fields, () => {
   const removed = [];
   if (sumId.value && !sumField.value) { sumId.value = ''; removed.push('合計'); }
@@ -85,7 +87,7 @@ watch(() => [props.active, requestKey.value, props.revision], () => {
 onBeforeUnmount(() => { ++seq; clearTimeout(timer); });
 </script>
 <template>
-  <section class="report-panel" aria-label="分析" :aria-busy="busy">
+  <section class="report-panel" aria-label="分組統計" :aria-busy="busy">
     <div class="report-controls">
       <label>合計<select v-model="sumId" class="form-select" aria-label="合計欄位"><option value="">只算筆數</option><option v-for="f in numeric" :key="f.id" :value="f.id">{{ f.label }}</option></select></label>
       <label>分組<select v-model="groupId" class="form-select" aria-label="分組欄位"><option value="">不分組</option><option v-for="f in categories" :key="f.id" :value="f.id">{{ f.label }}</option></select></label>

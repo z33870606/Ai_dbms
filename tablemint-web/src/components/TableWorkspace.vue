@@ -21,7 +21,8 @@ function openRecycle(event) {
   menu.querySelector('summary').focus();
   records.value?.openRecycle();
 }
-const modes = [{ id: 'records', label: '資料' }, { id: 'design', label: '設計' }, { id: 'analysis', label: '分析' }, { id: 'automations', label: '流程' }];
+// 分組統計改在表頭「⋯ → 分組統計…」，不另設分頁。
+const modes = [{ id: 'records', label: '資料' }, { id: 'design', label: '設計' }, { id: 'automations', label: '流程' }];
 const visited = ref(new Set(['records']));
 const layout = ref(null), automation = ref(null);
 const hasDraft = () => !!(records.value?.hasViewDraft() || layout.value?.hasDraft() || automation.value?.hasDraft());
@@ -29,7 +30,8 @@ function changeTab(next) { tab.value = next; visited.value.add(next); }
 async function moveMode(event, index) {
   if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
   event.preventDefault();
-  const next = event.key === 'Home' ? 0 : event.key === 'End' ? 3 : (index + (event.key === 'ArrowRight' ? 1 : -1) + 4) % 4;
+  const count = modes.length;
+  const next = event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : (index + (event.key === 'ArrowRight' ? 1 : -1) + count) % count;
   changeTab(modes[next].id);
   await nextTick(); document.getElementById(`mode-${modes[next].id}`)?.focus();
 }
@@ -72,8 +74,7 @@ defineExpose({
       </details>
     </div>
     <RecordList
-      v-show="tab === 'records' || tab === 'analysis'"
-      :analysis="tab === 'analysis'"
+      v-show="tab === 'records'"
       ref="records"
       :table="table"
       @create="$emit('create-record')"
@@ -89,7 +90,6 @@ defineExpose({
       <nav class="workspace-subnav" aria-label="設計工具">
         <button class="btn" :class="designTab === 'fields' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'fields'" type="button" @click="designTab = 'fields'">欄位</button>
         <button v-if="canManageSchema()" class="btn" :class="designTab === 'layout' ? 'btn-mint' : 'btn-outline-secondary'" :aria-pressed="designTab === 'layout'" type="button" @click="designTab = 'layout'">表單設定</button>
-        <button class="btn btn-outline-secondary" :class="{ 'ms-auto': !(designTab === 'fields' && canManageSchema()) }" type="button" @click="$emit('open-relations')">在關聯圖查看</button>
         <details v-if="designTab === 'fields' && canManageSchema()" class="table-actions ms-auto"
           @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()"
           @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">

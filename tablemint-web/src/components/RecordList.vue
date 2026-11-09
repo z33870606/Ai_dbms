@@ -10,10 +10,10 @@ import GridFormulaBar from './GridFormulaBar.vue';
 import GridSourceBar from './GridSourceBar.vue';
 import ViewPanel from './ViewPanel.vue';
 import ReportPanel from './ReportPanel.vue';
+import SidePanel from './SidePanel.vue';
 import RecycleBin from './RecycleBin.vue';
 
 const props = defineProps({
-  analysis: Boolean,
   table: { type: Object, required: true },
 });
 const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'field-menu', 'table-updated', 'open-dashboard']);
@@ -29,9 +29,16 @@ const loading = ref(false);
 const viewDefinition = ref(null);
 const viewPanel = ref(null);
 const reportRevision = ref(0);
-const reportVisited = ref(false);
 const recycleOpen = ref(false);
-watch(() => props.analysis, active => { if (active) reportVisited.value = true; }, { immediate: true });
+// 分組統計：表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
+const groupStart = ref(null); // { groupId, sumId }
+// field 為 null 時（工具列按鈕）：預設依第一個單選或連結欄分組，只算筆數。
+function openGroup(field) {
+  const numeric = !!field && ['number', 'formula'].includes(field.type);
+  const firstGroup = fields.value.find(item => item.type === 'singleSelect') || fields.value.find(item => item.type === 'link');
+  groupStart.value = numeric ? { sumId: field.id, groupId: firstGroup?.id || '' } : { sumId: '', groupId: field?.id || firstGroup?.id || '' };
+}
+watch(() => props.table.id, () => { groupStart.value = null; });
 function applyView(definition) { viewDefinition.value = definition; page.value = 1; load(); }
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const storedKeys = ref(null);
@@ -338,6 +345,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
   <div class="panel-card record-workspace">
     <ViewPanel ref="viewPanel" :key="table.id" :table="table" :default-ids="personalIds" @apply="applyView" @personal-ids="savePersonalIds">
       <template #search>
+        <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
         <label class="toolbar-search">
           <span class="visually-hidden">{{ textField ? `搜尋 ${textField.label}` : '搜尋資料' }}</span>
           <input
@@ -349,12 +357,15 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         </label>
       </template>
       <template #actions>
-        <button v-if="!analysis && canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
+        <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
       </template>
     </ViewPanel>
     <RecycleBin v-if="recycleOpen" :table="table" @close="recycleOpen = false" @restored="reportRevision++; load(); emit('changed')" />
-    <ReportPanel v-if="reportVisited" v-show="analysis" :active="analysis" :table="table" :definition="reportDefinition" :revision="reportRevision" @edit-filters="viewPanel?.openSettings()" @open-dashboard="emit('open-dashboard')" />
-    <div v-show="!analysis">
+    <SidePanel v-if="groupStart" title="分組統計" wide @close="groupStart = null">
+      <ReportPanel :table="table" :definition="reportDefinition" :revision="reportRevision" :start="groupStart"
+        @edit-filters="groupStart = null; viewPanel?.openSettings()" @open-dashboard="groupStart = null; emit('open-dashboard')" />
+    </SidePanel>
+    <div>
     <div v-if="error" class="alert alert-danger m-3" role="alert">{{ error }} <button type="button" class="btn btn-outline-danger btn-sm" @click="load">重試載入資料</button></div>
     <div v-else-if="loading && !items.length" class="empty-state" role="status">正在讀取資料…</div>
     <div v-else-if="!items.length && !canEditRecords()" class="empty-state">
@@ -419,6 +430,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         :sort-state="viewDefinition?.sorts?.[0] || null"
         @sort="viewPanel?.sortBy($event.field.id, $event.direction)"
         @filter="viewPanel?.filterBy($event.id)"
+        @group="openGroup"
         @inspect="onInspect">
         <template v-if="totals && items.length" #footer-head><span class="grid-total-head">合計</span></template>
         <template v-if="totals && items.length" #footer-cell="{ field }">

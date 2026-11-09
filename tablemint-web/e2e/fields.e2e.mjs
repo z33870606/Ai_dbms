@@ -157,14 +157,17 @@ try {
     assert.deepEqual(table.fields.slice(0, 3).map(f => f.label), ['標題', '說明', '數量']);
   });
 
-  await step('子表格：在上層表單「＋ 加子表格」建立，建好就出現在表單裡', async () => {
+  await step('子表格：表頭「＋ → 子表格…」建立，打開上層一筆就出現在表單裡', async () => {
     await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
-    await page.locator('.grid-table tbody tr:not(.grid-draft)').first().locator('.grid-open').click();
-    await modal().getByRole('button', { name: '＋ 加子表格' }).click();
+    await page.getByRole('navigation', { name: '工作模式' }).getByRole('button', { name: '資料', exact: true }).click();
+    await page.locator('.grid-addcol button[title="新增欄位"]').click();
+    await page.getByRole('menuitem', { name: /子表格/ }).click();
     await modal().getByLabel('子表格名稱').fill(`${mainName}明細`);
     await modal().getByLabel('第 1 個欄位名稱').fill('項目');
-    await modal().getByRole('button', { name: '建立子表格' }).click();
+    await modal().getByRole('button', { name: '建立子表格', exact: true }).click();
     await page.locator('.toast', { hasText: `已建立子表格「${mainName}明細」` }).waitFor();
+    await page.locator('.side-panel').waitFor({ state: 'detached' }).catch(() => {});
+    await page.locator('.grid-table tbody tr:not(.grid-draft)').first().locator('.grid-open').click();
     const tables = (await api('/api/tables')).body;
     const child = tables.find(t => t.name === `${mainName}明細`);
     assert.ok(child, 'detail table created');

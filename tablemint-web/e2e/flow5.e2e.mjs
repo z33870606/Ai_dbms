@@ -1,4 +1,4 @@
-// 流程五：數字怎麼來的（點格子看來源、底部合計列）、連結欄顯示名稱、檢視、分析與儀表板。
+// 流程五：數字怎麼來的（點格子看來源、底部合計列）、連結欄顯示名稱、檢視、分組統計與儀表板。
 // 執行：node e2e/flow5.e2e.mjs http://localhost:5090
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -207,15 +207,18 @@ try {
     await indexColumns();
   });
 
-  await step('分析依連結欄分組顯示名稱；加到儀表板後直接保存並可查看', async () => {
-    await page.getByRole('navigation', { name: '工作模式' }).getByRole('button', { name: '分析', exact: true }).click();
-    await page.getByLabel('合計欄位').selectOption({ label: '金額' });
-    await page.getByLabel('分組欄位').selectOption({ label: '客戶' });
+  await step('沒有分析分頁；表頭「分組統計…」依連結欄分組顯示名稱，加到儀表板後直接保存並可查看', async () => {
+    assert.equal(await page.getByRole('navigation', { name: '工作模式' }).getByRole('button', { name: '分析', exact: true }).count(), 0);
+    await page.locator('.grid-table thead th').nth(columnIndex['客戶'] + 1).locator('.grid-th-menu').click();
+    await page.getByRole('menuitem', { name: '分組統計…' }).click();
+    const panel = page.getByRole('dialog', { name: '分組統計' });
+    assert.equal(await panel.getByLabel('分組欄位').inputValue(), orders.fields.find(f => f.fieldKey === 'customer').id);
+    await panel.getByLabel('合計欄位').selectOption({ label: '金額' });
     await page.locator('.report-results').getByText('王小明').waitFor();
     assert.equal(await page.getByRole('button', { name: '更新報表' }).count(), 0);
     assert.equal(await page.locator('.report-results').getByText(/[0-9a-f]{8}-/).count(), 0);
     await page.getByRole('button', { name: '加到儀表板' }).click();
-    await page.getByRole('button', { name: '查看' }).click();
+    await page.getByRole('button', { name: '查看', exact: true }).click();
     await page.locator('.dash-card').filter({ hasText: '各客戶的金額合計' }).filter({ hasText: `${name}訂單` }).getByText('王小明').waitFor();
   });
 
@@ -243,6 +246,20 @@ try {
     await page.locator('.dash-card').filter({ hasText: `${name}金額` }).waitFor({ state: 'detached' });
     assert.ok(!(await api(`/api/dashboards/${board.id}`)).body.widgets.some(w => w.title === `${name}金額`));
     await page.screenshot({ path: `${shots}/f5-dashboard.png` });
+  });
+
+  await step('點表頭名稱也打開欄位選單；工具列「分組統計」直接打開分組面板', async () => {
+    await page.goto(`${base}/#table-${orders.id}`);
+    await page.locator('.grid-table tbody tr').first().waitFor();
+    await page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: /^單號$/ }) }).locator('.grid-th-label').click();
+    await page.getByRole('menuitem', { name: '由小到大排序' }).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.grid-column-menu').waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: '分組統計', exact: true }).click();
+    const panel = page.getByRole('dialog', { name: '分組統計' });
+    assert.equal(await panel.getByLabel('分組欄位').inputValue(), orders.fields.find(f => f.fieldKey === 'customer').id);
+    await panel.locator('.report-results').getByText('王小明').waitFor();
+    await page.getByRole('button', { name: '關閉分組統計' }).click();
   });
 
   await step('首頁不再重複放儀表板與關聯圖；側欄仍可進入', async () => {

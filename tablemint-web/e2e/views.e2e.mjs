@@ -9,6 +9,7 @@ async function api(path, method = 'GET', data) {
   assert.ok(response.ok(), await response.text()); return response.json();
 }
 try {
+const groupFrom=async label=>{const th=page.locator('.grid-table thead th').filter({has:page.locator('.grid-th-label',{hasText:new RegExp('^'+label+'$')})});await th.locator('.grid-th-menu').click();await page.getByRole('menuitem',{name:'分組統計…'}).click();await page.getByRole('dialog',{name:'分組統計'}).waitFor();};
   const table = await api('/api/tables', 'POST', { name: `D2驗收${Date.now()}`, fields: [
     { fieldKey: 'title', label: '名稱', type: 'text' }, { fieldKey: 'value', label: '數值', type: 'number', numberMode: 'integer' },
   ] });
@@ -37,12 +38,13 @@ try {
   await page.getByText('共 56 筆', { exact: true }).waitFor();
   assert.match(await page.locator('.grid-table tbody tr').first().innerText(), /65/);
   console.log('PASS saved workspace view restores after refresh');
-  await page.getByRole('button', { name: '分析', exact: true }).click();
-  await page.getByLabel('合計欄位').selectOption(table.fields[1].id);
+  await groupFrom('數值');
+  assert.equal(await page.getByLabel('合計欄位').inputValue(), table.fields[1].id);
   await page.waitForFunction(() => document.querySelector('.report-total')?.textContent.includes('2100'));
   await page.getByLabel('分組欄位').selectOption(table.fields[0].id);
   await page.waitForFunction(() => document.querySelectorAll('.report-panel tbody tr').length === 56);
   console.log('PASS reports aggregate all 56 rows and sum 2100, with group bars');
+  await page.getByRole('button',{name:'關閉分組統計'}).click();
   await page.getByRole('button', { name: /^篩選與排序/ }).click();
   await page.getByRole('button', { name: '＋ 醒目顯示' }).click();
   await page.getByLabel('醒目門檻').fill('70');
@@ -53,6 +55,9 @@ try {
   assert.equal(savedViews.find(view => view.name === '高數值').definition.formats.length, 1);
   console.log('PASS saved conditional format highlights numeric cells');
   await page.getByLabel('篩選值').fill('1000');
+  await page.getByText('共 0 筆', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '關閉篩選與排序' }).click();
+  await groupFrom('數值');
   await page.waitForFunction(() => document.querySelector('.report-total')?.textContent.includes('0'));
   await page.getByText('沒有符合條件的資料。', { exact: true }).waitFor();
   console.log('PASS empty results');

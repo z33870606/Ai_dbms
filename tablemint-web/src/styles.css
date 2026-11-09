@@ -558,8 +558,6 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .side-panel-body { overflow-y: auto; min-height: 0; padding: 24px; }
 .view-settings h3 { margin-top: 24px; }
 .view-settings > .d-flex { flex-wrap: wrap; }
-.view-settings .view-filter { display: grid !important; grid-template-columns: minmax(0, 1fr) 100px; }
-.view-settings .view-filter > * { min-width: 0; }
 .view-settings-footer { display: block; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--line); }
 .view-panel button:focus-visible, .side-panel button:focus-visible, .side-panel input:focus-visible, .side-panel select:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: 2px; }
 @media (max-width: 560px) {
@@ -964,7 +962,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .view-filter { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin-bottom: 8px; }
 .view-filter > .form-select, .view-filter > .form-control { flex: 1 1 120px; min-width: 0; }
 .view-filter-link { flex: 1 1 200px; min-width: 0; }
-.view-remove { padding: 4px 8px; color: var(--muted); text-decoration: none; font-size: 18px; line-height: 1; }
+.view-filter > .view-narrow { flex: 0 0 auto; width: auto; }
+.view-remove { flex: 0 0 auto; padding: 4px 8px; color: var(--muted); text-decoration: none; font-size: 18px; line-height: 1; }
 .view-columns { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .view-columns li { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; background: var(--surface-soft); }
 .view-columns li.dragging { opacity: .5; }
@@ -981,3 +980,5 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
   .dash-card .dash-card-actions { position: absolute; top: 8px; right: 8px; flex-wrap: nowrap; padding: 2px; border-radius: 8px; background: var(--surface); opacity: 0; transition: opacity .12s; }
   .dash-card:hover .dash-card-actions, .dash-card:focus-within .dash-card-actions { opacity: 1; }
 }
+.side-panel .report-panel { padding: 0; border-top: 0; }
+.grid-table thead th.can-menu { cursor: pointer; }

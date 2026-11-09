@@ -8,6 +8,7 @@ const browser=await chromium.launch({channel:process.env.E2E_BROWSER || 'msedge'
 const stamp=Date.now();const admin=`viewer-test-admin-${stamp}`,viewer=`viewer-test-reader-${stamp}`;
 async function request(user,path,method='GET',data,workspace){const r=await context.request.fetch(base+path,{method,data,headers:{'X-Test-User':user,...(workspace?{'X-Workspace-Id':workspace}:{})}});assert.ok(r.ok(),await r.text());return r.json();}
 try{
+const groupFrom=async label=>{const th=page.locator('.grid-table thead th').filter({has:page.locator('.grid-th-label',{hasText:new RegExp('^'+label+'$')})});await th.locator('.grid-th-menu').click();await page.getByRole('menuitem',{name:'分組統計…'}).click();await page.getByRole('dialog',{name:'分組統計'}).waitFor();};
  const workspaces=await request(admin,'/api/workspaces');const workspace=workspaces[0].id;
  await request(viewer,'/api/workspaces');const invite=await request(admin,`/api/workspaces/${workspace}/invitations`,'POST',{role:'viewer'});
  await request(viewer,'/api/invitations/accept','POST',{token:invite.token});
@@ -48,10 +49,10 @@ try{
  assert.equal(await page.getByRole('button',{name:/^更新「/}).count(),0);
  await page.getByRole('button',{name:'還原',exact:true}).click();
  await page.getByRole('button',{name:'關閉篩選與排序'}).click();
- await page.getByRole('button',{name:'分析',exact:true}).click();
+ await groupFrom('名稱');await page.getByLabel('分組欄位').selectOption('');
  await page.locator('.report-total').waitFor();assert.equal(await page.locator('.report-total dd').first().innerText(),'1');
  await page.getByLabel('分組欄位').selectOption(table.fields[0].id);
- await page.locator('.report-panel tbody').getByText('可讀不可改',{exact:true}).waitFor();
+ await page.locator('.report-panel tbody').getByText('可讀不可改',{exact:true}).waitFor();await page.getByRole('button',{name:'關閉分組統計'}).click();
  console.log('PASS real viewer reads aggregate report and grouping without write controls');
  const deniedView=await page.request.post(base+`/api/tables/${table.id}/views`,{data:{name:'forbidden',definition:shared.definition}});assert.equal(deniedView.status(),403);
  await page.getByRole('button',{name:'流程',exact:true}).click();assert.equal(await page.getByRole('button',{name:'儲存規則',exact:true}).count(),0);

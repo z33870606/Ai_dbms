@@ -191,7 +191,7 @@ defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy,
         <h3 class="h6">篩選</h3>
         <div v-for="(filter, i) in filters" :key="i" class="view-filter">
           <select v-model="filter.fieldId" aria-label="篩選欄位" class="form-select" @change="filter.operator = 'eq'; filter.value = ''"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-          <select v-model="filter.operator" aria-label="比較方式" class="form-select"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
+          <select v-model="filter.operator" aria-label="比較方式" class="form-select view-narrow"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
           <template v-if="!['empty', 'notEmpty'].includes(filter.operator)">
             <select v-if="field(filter.fieldId)?.type === 'singleSelect'" v-model="filter.value" aria-label="篩選值" class="form-select"><option value="" disabled>選擇</option><option v-for="o in field(filter.fieldId).options" :value="o.value" :key="o.value">{{ o.label }}</option></select>
             <LinkPicker v-else-if="field(filter.fieldId)?.type === 'link'" v-model="filter.value" class="view-filter-link" :linked-table-id="field(filter.fieldId).linkedTableId" />
@@ -204,7 +204,7 @@ defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy,
         <h3 class="h6 mt-4">排序</h3>
         <div v-for="(sort, i) in sorts" :key="i" class="view-filter">
           <select v-model="sort.fieldId" aria-label="排序欄位" class="form-select"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-          <select v-model="sort.direction" aria-label="排序方向" class="form-select"><option value="asc">由小到大</option><option value="desc">由大到小</option></select>
+          <select v-model="sort.direction" aria-label="排序方向" class="form-select view-narrow"><option value="asc">由小到大</option><option value="desc">由大到小</option></select>
           <button class="btn btn-link btn-sm view-remove" type="button" :aria-label="`移除第 ${i + 1} 個排序`" @click="sorts.splice(i, 1)">×</button>
         </div>
         <button type="button" class="btn btn-sm btn-light" :disabled="!queryFields.length || sorts.length >= 10" @click="sorts.push({ fieldId: queryFields[0].id, direction: 'asc' })">＋ 排序</button>
@@ -212,7 +212,7 @@ defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy,
         <h3 class="h6 mt-4">醒目顯示</h3>
         <div v-for="(format, i) in formats" :key="i" class="view-filter">
           <select v-model="format.fieldId" class="form-select" aria-label="醒目欄位"><option v-for="f in numberFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-          <select v-model="format.operator" class="form-select" aria-label="醒目條件"><option value="lt">低於</option><option value="gt">高於</option></select>
+          <select v-model="format.operator" class="form-select view-narrow" aria-label="醒目條件"><option value="lt">低於</option><option value="gt">高於</option></select>
           <input v-model="format.threshold" type="number" step="any" class="form-control" aria-label="醒目門檻">
           <button type="button" class="btn btn-link btn-sm view-remove" :aria-label="`移除第 ${i + 1} 個醒目顯示`" @click="formats.splice(i, 1)">×</button>
         </div>
