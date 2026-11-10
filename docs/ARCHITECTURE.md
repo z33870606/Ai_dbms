@@ -1,6 +1,6 @@
 # TableMint 架構
 
-這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。進度與驗證紀錄見 [PROGRESS.md](../PROGRESS.md)。
+這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。完成狀態與限制見 [ROADMAP.md](../ROADMAP.md)。
 
 ## 1. 定位
 
@@ -179,7 +179,7 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 
 ### 5.6 自動化的計算順序（已實作，詳見第 14 節）
 
-使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態；可要求在另一張表新增資料）→ 公式計算 → 寫入 → 新增其他表資料 → 更新母表。規則觸發的更新與新增的資料都不再觸發規則（防迴圈），並寫執行紀錄。送審／核准／退回觸發的規則見第 13、14 節。限制見 [PROGRESS.md](../PROGRESS.md)。
+使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態；可要求在另一張表新增資料）→ 公式計算 → 寫入 → 新增其他表資料 → 更新母表。規則觸發的更新與新增的資料都不再觸發規則（防迴圈），並寫執行紀錄。送審／核准／退回觸發的規則見第 13、14 節。限制見 [ROADMAP.md](../ROADMAP.md#目前限制)。
 
 ## 6. 權限與隔離
 
@@ -267,9 +267,9 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 - **預設值**：`Application/Records/FormDefaults.Apply` 在新增時只補「沒有送」的鍵（送 null 視為清空）；CreateAsync（LoadValidTableAsync）與 BatchAsync 新增列在驗證前、寫入交易內各套一次，之後才跑自動化與公式。日期「今天」用 `FormRules.Today`（UTC+8）。已失效的預設值（例如選項停用）略過不阻擋新增，設計器以紅字提示。匯入與範本建立的是沒有表單設定的新表，不受影響。
 - **前端**：RecordForm 新增時以 `defaultValues` 預填（未改的預設值不算草稿）、以 `hiddenFieldIds` 決定顯示、群組標題是 `aria-expanded` 按鈕；收合群組內有未填必填欄位時先展開並提示，因為瀏覽器無法檢查未渲染的欄位。設計器以 `layoutProblems` 在保存前就近顯示中文問題，預覽是可試填但不保存的 RecordForm。
 
-Field.Position 仍控制列表；RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節；狀態見 [PROGRESS.md](../PROGRESS.md)。
+Field.Position 仍控制列表；RecordForm 與預覽共用 formLayout.js，忽略失效欄位並附加新欄位。409 保留草稿，必須明確放棄後載入最新版本。D2–E2 的實作詳見後續各節。
 
-## 11. 共用檢視（D2，已驗證）
+## 11. 共用檢視（D2）
 
 RecordList 透過 ViewPanel 的 search/actions slots 組成同一工具列（「檢視」下拉＋「篩選與排序」）。條件立即套用：ViewPanel 監看篩選／排序／醒目顯示，300ms 後以 `viewQuery.readyDefinition` 送出（還沒填好的條件略過，不擋其他條件）；「全部資料」且沒有條件時 emit null，RecordList 走 GET records。是否「改過」比較的是已套用的條件（與已存檢視的欄位），不是原始輸入列，所以加了空白條件不算改過；條件只在本人畫面，離開不提示（hasDraft 恆為 false）。要留給大家用才「存成檢視」（POST）；選了檢視再改可「更新」（PUT＋版本）或「另存新檢視」。409 保留條件並停用「更新」，提供另存或「載入最新」。顯示欄位只有一份清單：選了檢視時改的是檢視的 visibleFieldIds；「全部資料」時是個人設定，ViewPanel emit `personal-ids` 由 RecordList 存 localStorage（依順序，可拖拉或在 ⠿ 上按上下鍵）。沒存過時由 `columns.js` 的 visibleFieldKeys 決定：前 12 個啟用欄位，加上之後所有 lookup／formula 欄。DataGrid 表頭「⋯」選單（canSortFilter）emit sort／filter，RecordList 轉給 ViewPanel.sortBy／filterBy；第一個排序在表頭顯示 ▲▼。連結欄篩選值用 LinkPicker 選資料（存 Id），不再要求手打 Id。
 
@@ -281,7 +281,7 @@ ViewPanel → /views（SavedViewManagement、PostgresViewRepository）保存工�
 
 API：GET/POST /api/tables/{id}/views；PUT/DELETE /views/{viewId}（expectedVersion）；POST /records/query 接受 {definition:{filters:[{fieldId,operator,value}],sorts:[{fieldId,direction}],visibleFieldIds:[...]},page,pageSize}。無效條件 400、越區 404、版本衝突 409，viewer 只有讀權限。檢視修改失敗保留草稿。
 
-## 12. 報表與條件格式（D3，已驗證）
+## 12. 報表與條件格式（D3）
 
 ReportPanel → POST /api/tables/{id}/reports（ReadData）→ ReportManagement → ViewQueryRules → PostgresReportRepository。請求 {definition,sumFieldId?,groupFieldId?}，回 {count,sum,groups:[{key,count,sum}]}；SQL COUNT／SUM／GROUP BY 使用 ViewQuerySql 的相同 WHERE，沒有列表 LIMIT/OFFSET。最多 200 組，超過回 too_many_report_groups，不能以截斷的資料假裝總計。依連結欄分組時 key 是資料 Id，前端 `linkNames.fetchRecordNames` 以 `GET records?ids=` 讀名稱（recordLabel 規則，找不到標「已刪除的資料」），分組統計與儀表板長條共用。
 
@@ -347,8 +347,8 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis（分組統計）／workflow／creation 覆蓋整合，subtable-tools 覆蓋子表格的加總／筆數欄與一起刪除還原，flow7 覆蓋改欄位類型（試算、被用到擋下、409）、小數位數、單表／全部匯出、匯入到既有表（逐格錯誤與成功）、欄位規則與選項、常用欄位、全欄搜尋、關聯圖拖拉建連結與子表格位置，members 覆蓋三種角色、移除成員、邀請作廢與非管理者 403，flow6 覆蓋建欄 Enter、表頭「＋」選單、中文直接輸入、新增列 Enter 建立與離開確認、換表捲動、連結清單收合與規則填值提示，cleanup 覆蓋子表格格線、上層導覽與單一入口，flow5 覆蓋 ƒx 來源、底部合計、表頭選單與分組統計加到儀表板，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），history 覆蓋修改紀錄與回收區還原，viewer 補真實會員角色（含儀表板唯讀、可看修改紀錄但無回收區）。故障注入與真實 API 的證據範圍見 PROGRESS。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis（分組統計）／workflow／creation 覆蓋整合，subtable-tools 覆蓋子表格的加總／筆數欄與一起刪除還原，flow7 覆蓋改欄位類型（試算、被用到擋下、409）、小數位數、單表／全部匯出、匯入到既有表（逐格錯誤與成功）、欄位規則與選項、常用欄位、全欄搜尋、關聯圖拖拉建連結與子表格位置，members 覆蓋三種角色、移除成員、邀請作廢與非管理者 403，flow6 覆蓋建欄 Enter、表頭「＋」選單、中文直接輸入、新增列 Enter 建立與離開確認、換表捲動、連結清單收合與規則填值提示，cleanup 覆蓋子表格格線、上層導覽與單一入口，flow5 覆蓋 ƒx 來源、底部合計、表頭選單與分組統計加到儀表板，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），history 覆蓋修改紀錄與回收區還原，viewer 補真實會員角色（含儀表板唯讀、可看修改紀錄但無回收區）。驗證範圍見 ROADMAP。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 
-驗證、限制及待辦統一見 [PROGRESS.md](../PROGRESS.md)。
+驗證、限制及待辦統一見 [ROADMAP.md](../ROADMAP.md)。

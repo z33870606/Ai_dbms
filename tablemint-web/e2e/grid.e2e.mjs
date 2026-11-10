@@ -1,7 +1,7 @@
 // 試算表格線的瀏覽器驗收。需要：
-//   1. API 以關閉登入、套用 migration、帶範例資料的方式啟動（見 PROGRESS.md「手動驗收」）。
+//   1. API 以關閉登入、套用 migration、帶範例資料的方式啟動（見 README「連接埠與資料庫」）。
 //   2. PLAYWRIGHT_CORE 指向已安裝的 playwright-core 目錄；瀏覽器使用本機 Edge。
-// 執行：node e2e/grid.e2e.mjs http://localhost:5080
+// 執行：node e2e/grid.e2e.mjs http://localhost:5090
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdirSync } from 'node:fs';
