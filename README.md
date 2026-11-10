@@ -13,7 +13,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **建立與匯入匯出**：應用範本、多檔 Excel／CSV 匯入建表、匯入到既有資料表、匯出 Excel。
 - **關聯圖、表單版面、簽核與自動化、修改紀錄與回收區、成員與權限**（權限在伺服器端檢查）。
 
-完成狀態與限制見 [ROADMAP.md](ROADMAP.md)，操作方式在 App 側欄「使用說明」。AI 仍屬規劃。
+完成狀態見 [ROADMAP.md](ROADMAP.md)，操作方式在 App 側欄「使用說明」。AI 仍屬規劃。
 
 ## 文件
 
@@ -22,7 +22,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 | README.md（本文件） | 專案介紹、功能、安裝及啟動 |
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | 系統架構、資料庫、API、核心流程 |
 | [PRODUCT_REQUIREMENTS.md](docs/PRODUCT_REQUIREMENTS.md) | 產品目標、需求、使用體驗原則 |
-| [ROADMAP.md](ROADMAP.md) | 已完成功能、剩餘工作、優先順序 |
+| [ROADMAP.md](ROADMAP.md) | 已完成功能、還要做的事 |
 | [AGENTS.md](AGENTS.md) | Codex、Claude 修改專案時的規則 |
 
 過往開發與驗證紀錄見 Git commit 與 PR 說明；私人草稿放 `local-notes/`（不納入 Git）。
@@ -112,7 +112,7 @@ $env:TABLEMINT_API="http://localhost:5091"; npx vite --port 5175 --strictPort
 | 5091 | creation、transfer、transfer-retry、templates |
 | 5175（Vite 轉 5091） | viewer、members |
 
-腳本會建立與修改資料，只能對測試環境執行，不要對 8080 執行。viewer、members 用測試身分，不涵蓋外部 Authgear 登入；Authgear 登入由人工在 8080 試用。最近一次結果見 [ROADMAP.md](ROADMAP.md#驗證摘要2026-11-10main)。
+腳本會建立與修改資料，只能對測試環境執行，不要對 8080 執行。viewer、members 用測試身分，不涵蓋外部 Authgear 登入；Authgear 登入由人工在 8080 試用。
 
 本機環境備註：Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。Docker Desktop 偶爾會自己關閉：重新開啟 Docker Desktop 後，8080 用 `docker compose up -d`、測試環境用 `docker compose -f compose.test.yaml up -d` 叫回來。
 

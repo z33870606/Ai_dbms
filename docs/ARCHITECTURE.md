@@ -1,6 +1,6 @@
 # TableMint 架構
 
-這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。完成狀態與限制見 [ROADMAP.md](../ROADMAP.md)。
+這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。完成狀態見 [ROADMAP.md](../ROADMAP.md)。
 
 ## 1. 定位
 
@@ -179,7 +179,7 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 
 ### 5.6 自動化的計算順序（已實作，詳見第 14 節）
 
-使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態；可要求在另一張表新增資料）→ 公式計算 → 寫入 → 新增其他表資料 → 更新母表。規則觸發的更新與新增的資料都不再觸發規則（防迴圈），並寫執行紀錄。送審／核准／退回觸發的規則見第 13、14 節。限制見 [ROADMAP.md](../ROADMAP.md#目前限制)。
+使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態；可要求在另一張表新增資料）→ 公式計算 → 寫入 → 新增其他表資料 → 更新母表。規則觸發的更新與新增的資料都不再觸發規則（防迴圈），並寫執行紀錄。送審／核准／退回觸發的規則見第 13、14 節。
 
 ## 6. 權限與隔離
 
@@ -347,8 +347,8 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis（分組統計）／workflow／creation 覆蓋整合，subtable-tools 覆蓋子表格的加總／筆數欄與一起刪除還原，flow7 覆蓋改欄位類型（試算、被用到擋下、409）、小數位數、單表／全部匯出、匯入到既有表（逐格錯誤與成功）、欄位規則與選項、常用欄位、全欄搜尋、關聯圖拖拉建連結與子表格位置，members 覆蓋三種角色、移除成員、邀請作廢與非管理者 403，flow6 覆蓋建欄 Enter、表頭「＋」選單、中文直接輸入、新增列 Enter 建立與離開確認、換表捲動、連結清單收合與規則填值提示，cleanup 覆蓋子表格格線、上層導覽與單一入口，flow5 覆蓋 ƒx 來源、底部合計、表頭選單與分組統計加到儀表板，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），history 覆蓋修改紀錄與回收區還原，viewer 補真實會員角色（含儀表板唯讀、可看修改紀錄但無回收區）。驗證範圍見 ROADMAP。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis（分組統計）／workflow／creation 覆蓋整合，subtable-tools 覆蓋子表格的加總／筆數欄與一起刪除還原，flow7 覆蓋改欄位類型（試算、被用到擋下、409）、小數位數、單表／全部匯出、匯入到既有表（逐格錯誤與成功）、欄位規則與選項、常用欄位、全欄搜尋、關聯圖拖拉建連結與子表格位置，members 覆蓋三種角色、移除成員、邀請作廢與非管理者 403，flow6 覆蓋建欄 Enter、表頭「＋」選單、中文直接輸入、新增列 Enter 建立與離開確認、換表捲動、連結清單收合與規則填值提示，cleanup 覆蓋子表格格線、上層導覽與單一入口，flow5 覆蓋 ƒx 來源、底部合計、表頭選單與分組統計加到儀表板，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），history 覆蓋修改紀錄與回收區還原，viewer 補真實會員角色（含儀表板唯讀、可看修改紀錄但無回收區）。
 
 嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 
-驗證、限制及待辦統一見 [ROADMAP.md](../ROADMAP.md)。
+已完成功能與待辦見 [ROADMAP.md](../ROADMAP.md)。
