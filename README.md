@@ -31,7 +31,7 @@ docker compose up --build
 
 Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migration。資料存在 `tablemint-postgres` volume，一般 `docker compose down` 不會刪除資料。修改前端時用 `docker compose -f compose.yaml -f compose.ui.yaml up --build`（Vite 熱更新）。
 
-> Compose 使用 Authgear 登入，Authgear 只允許 8080 來源。本機免登入驗收請用 `docker compose -p tablemint-verify-20261101 -f compose.yaml -f scripts/compose.verify.yaml up --build -d`，網址 http://localhost:18080。不要加 `down -v`。
+> Compose 使用 Authgear 登入，Authgear 只允許 8080 來源。這是人工試用的環境；自動測試用另一組固定端口（見下方「連接埠與資料庫」）。不要加 `down -v`。
 
 ### 方式二：不用 Docker 的本機展示
 
@@ -60,53 +60,40 @@ powershell -ExecutionPolicy Bypass -File scripts/run-local.ps1
 
 ## 連接埠與資料庫
 
-每種用途固定一組連接埠與資料庫，測試不碰日常資料。本機 PostgreSQL 叢集在 5433（5432 是系統另裝的 PostgreSQL，與本專案無關）。
+端口固定，不另開臨時端口。人工試用與自動測試分開，資料庫也分開。
 
 | 用途 | 網址 | 資料庫 | 啟動方式 |
 |---|---|---|---|
-| 日常本機展示 | <http://localhost:5080> | `tablemint` | `scripts/run-local.ps1`（免登入＋範例資料） |
-| Docker Compose（Authgear 登入） | <http://localhost:8080> | Compose volume | `docker compose up --build` |
-| Compose 免登入驗收 | <http://localhost:18080> | 獨立 Compose volume | 見上方「方式一」備註 |
-| 自動測試：免登入＋範例資料 | <http://localhost:5090> | `tablemint_e2e` | 見下方「瀏覽器測試」 |
-| 自動測試：測試身分（BypassAuth） | <http://localhost:5091> | `tablemint_test` | 見下方「瀏覽器測試」 |
-| viewer 測試用 Vite | <http://localhost:5175> | （轉 5091） | `TABLEMINT_API=http://localhost:5091 npx vite --port 5175` |
-| 臨時驗收、教學 | 5100–5199 | `tablemint_<用途>` | 用完關閉；資料庫確認不用後再刪 |
+| 人工試用（Authgear 登入） | <http://localhost:8080> | Compose volume `tablemint-postgres` | `docker compose up --build -d` |
+| 自動測試：免登入＋範例資料 | <http://localhost:5090> | `tablemint_e2e`（測試用 Docker） | `docker compose -f compose.test.yaml up --build -d` |
+| 自動測試：測試身分（X-Test-User） | <http://localhost:5091> | `tablemint_test`（同上） | 同上 |
+| 自動測試：viewer、members 用 Vite | <http://localhost:5175> | （轉 5091） | 見下方「瀏覽器測試」，跑完關閉 |
+| 沒有 Docker 的電腦（本機展示） | <http://localhost:5080> | `tablemint`（本機 5433 叢集） | `scripts/run-local.ps1` |
 
-`tablemint_test` 同時給後端 Infrastructure 測試使用。測試伺服器請從獨立建置目錄執行（`dotnet build --artifacts-path <暫存目錄>`、`vite build --outDir <暫存目錄>`），不要在 5080 執行中時 `npm run build`，否則會直接換掉 5080 正在提供的畫面。
+自動測試的 API 一律跑在 Docker（`compose.test.yaml`，專案名稱 `tablemint-test`），測試資料庫只在 Docker 內部、不開到本機。這台 Windows 的「智慧型應用程式控制」會封鎖剛建好的 DLL（0x800711C7），所以不在本機直接執行建好的後端。改了程式後重新 `up --build -d` 才會換成新版；停止用 `docker compose -f compose.test.yaml down`，不要加 `-v`。
 
 ## 測試
 
 ```powershell
-dotnet test TableMint.slnx                       # Application、WebApi、Infrastructure
-cd tablemint-web; npm test                        # 前端純邏輯（node --test）
+docker compose -f compose.test.yaml run --rm backend-tests   # Application、WebApi、Infrastructure（用測試用 Docker 的 PostgreSQL）
+cd tablemint-web; npm test                                    # 前端純邏輯（node --test）
 ```
-
-Infrastructure 測試需要真的 PostgreSQL：`$env:TABLEMINT_TEST_CONNECTION="Host=localhost;Port=5433;Database=tablemint_test;Username=tablemint"`。
 
 ### 瀏覽器測試（本機 Edge＋`playwright-core`）
 
-兩種 API 各開一個（先 `dotnet build -c Release` 並建好前端）：
-
-```powershell
-# 5090：免登入＋範例資料
-$env:ASPNETCORE_ENVIRONMENT="Development"; $env:ASPNETCORE_URLS="http://localhost:5090"
-$env:Authgear__Enabled="false"; $env:SeedData__Enabled="true"; $env:Database__ApplyMigrationsOnStartup="true"
-$env:ConnectionStrings__DefaultConnection="Host=localhost;Port=5433;Database=tablemint_e2e;Username=tablemint"
-dotnet TableMint.WebApi/bin/Release/net10.0/TableMint.WebApi.dll
-```
-
-```powershell
-# 5091：測試身分（X-Test-User）
-$env:ASPNETCORE_ENVIRONMENT="Development"; $env:ASPNETCORE_URLS="http://localhost:5091"
-$env:Authentication__BypassAuth="true"; $env:TableMint__DefaultTenantId="11111111-1111-1111-1111-111111111111"
-$env:ConnectionStrings__DefaultConnection="Host=localhost;Port=5433;Database=tablemint_test;Username=tablemint"
-dotnet TableMint.WebApi/bin/Release/net10.0/TableMint.WebApi.dll
-```
+先啟動 `compose.test.yaml`（5090、5091），再從本機 Edge 跑腳本：
 
 ```powershell
 cd tablemint-web
 $env:PLAYWRIGHT_CORE="$env:LOCALAPPDATA\TableMintTools\e2e\node_modules\playwright-core"
 node e2e/grid.e2e.mjs http://localhost:5090
+```
+
+viewer、members 需要 Vite 轉到 5091（跑完關掉）：
+
+```powershell
+cd tablemint-web
+$env:TABLEMINT_API="http://localhost:5091"; npx vite --port 5175 --strictPort
 ```
 
 | 對象 | 腳本 |
@@ -115,21 +102,9 @@ node e2e/grid.e2e.mjs http://localhost:5090
 | 5091 | creation、transfer、transfer-retry、templates |
 | 5175（Vite 轉 5091） | viewer、members |
 
-腳本會建立與修改資料，只能對測試資料庫執行。Compose 免登入驗收可把網址換成 `http://localhost:18080`。viewer 驗收不涵蓋外部 Authgear 登入。各次結果見 [PROGRESS.md](PROGRESS.md)。
+腳本會建立與修改資料，只能對測試環境執行，不要對 8080 執行。viewer、members 用測試身分，不涵蓋外部 Authgear 登入；Authgear 登入由人工在 8080 試用。各次結果見 [PROGRESS.md](PROGRESS.md)。
 
-**本機後端被 Windows 擋住時**：「智慧型應用程式控制」有時會封鎖剛建好的 DLL（0x800711C7），重試也不行。改在 Docker 的 Linux 容器裡測試與執行，不受影響（2026-11-10 起這樣驗收）：
-
-```powershell
-docker network create tm6net
-docker run -d --name tm6-pg --network tm6net -e POSTGRES_USER=tablemint -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=tablemint_test -e POSTGRES_INITDB_ARGS="--locale=C --encoding=UTF8" postgres:17-alpine
-docker run --rm --network tm6net -v "${PWD}:/src:ro" -v tm6-nuget:/root/.nuget/packages -e TABLEMINT_TEST_CONNECTION="Host=tm6-pg;Database=tablemint_test;Username=tablemint" mcr.microsoft.com/dotnet/sdk:10.0 bash -c "cd /src && dotnet test TableMint.slnx --artifacts-path /tmp/art"
-docker build -t tablemint-flow6 .
-docker run -d --name tm6-api --network tm6net -p 5119:8080 -e ASPNETCORE_ENVIRONMENT=Development -e Authgear__Enabled=false -e SeedData__Enabled=true -e Database__ApplyMigrationsOnStartup=true -e ConnectionStrings__DefaultConnection="Host=tm6-pg;Database=tablemint_e2e6;Username=tablemint" tablemint-flow6
-```
-
-瀏覽器腳本照常從本機 Edge 跑，網址換成 <http://localhost:5119>（測試身分的容器另開 5120，加 `-e Authentication__BypassAuth=true`）。
-
-本機環境備註：Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。電腦重開或異常關機後，5433 叢集可能留下過期的 `postmaster.pid`：確認該 PID 已不存在，再用 `pg_ctl -D %LOCALAPPDATA%\TableMintTools\pgdata -o "-p 5433" start` 啟動，它會自動復原；不要手動刪鎖或重建資料。
+本機環境備註：Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`，`playwright-core` 在同目錄的 `e2e\node_modules`。Docker Desktop 偶爾會自己關閉：重新開啟 Docker Desktop 後，8080 用 `docker compose up -d`、測試環境用 `docker compose -f compose.test.yaml up -d` 叫回來。
 
 ## 專案結構
 
