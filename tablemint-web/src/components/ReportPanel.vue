@@ -14,7 +14,8 @@ const numeric = computed(() => props.table.fields.filter(f => f.isActive && ['nu
 const categories = computed(() => props.table.fields.filter(f => f.isActive && ['text', 'singleSelect', 'date', 'link'].includes(f.type)));
 const sumField = computed(() => numeric.value.find(f => f.id === sumId.value));
 const groupField = computed(() => categories.value.find(f => f.id === groupId.value));
-const filterCount = computed(() => props.definition?.filters?.length || 0);
+// 工具列搜尋也算一項條件。
+const filterCount = computed(() => (props.definition?.filters?.length || 0) + (props.definition?.search ? 1 : 0));
 const plain = label => String(label || '').replace(/\s*[（(][^（）()]*[)）]\s*$/, '');
 const sumTitle = computed(() => `${plain(sumField.value?.label)}合計`);
 const measure = group => sumId.value ? group.sum ?? 0 : group.count;

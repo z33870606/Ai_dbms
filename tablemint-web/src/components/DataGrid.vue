@@ -12,6 +12,7 @@ import {
   parseClipboard,
 } from '../grid';
 import { recordLabel, showToast } from '../store';
+import { fixedNumber } from '../fieldTypes';
 import GridEditor from './GridEditor.vue';
 import PastePreview from './PastePreview.vue';
 import { matchesFormat } from '../viewQuery';
@@ -117,12 +118,19 @@ watch(() => props.calc && (props.calc.fieldId || 'new'), key => {
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
 });
+function roundAway(value, decimals) {
+  const factor = 10 ** decimals;
+  return Math.sign(value) * Math.round(Math.abs(value) * factor + Number.EPSILON) / factor;
+}
 function calcCell(record) {
   const result = props.calc?.results?.[record.id];
   if (!result) return { text: '', steps: '', bad: false };
   if (result.failure === 'DivideByZero') return { text: '除以零', steps: result.steps, bad: true };
   if (result.failure === 'Overflow') return { text: '數字太大', steps: result.steps, bad: true };
-  const text = result.value == null ? '空白' : String(Number(result.value));
+  // 選了小數位數就照後端的四捨五入（遠離零）顯示，與套用後存的值一致。
+  const decimals = props.calc?.decimals;
+  const text = result.value == null ? '空白' : decimals == null ? String(Number(result.value))
+    : fixedNumber({ type: 'formula', decimals }, roundAway(Number(result.value), decimals));
   return { text, steps: result.steps && result.steps !== text ? result.steps : '', bad: false };
 }
 const isCollapsed = field => props.collapsedLinks.includes(field.id);
@@ -288,7 +296,7 @@ function display(record, field) {
   if (value == null || value === '') return '';
   if (field.type === 'singleSelect') return labelOfOption(field, value);
   if (field.type === 'link') return props.labels[`${field.fieldKey}:${value}`] || '（連結資料）';
-  return String(value);
+  return fixedNumber(field, value);
 }
 
 function shownValue(row, col) {

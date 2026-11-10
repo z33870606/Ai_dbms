@@ -143,7 +143,8 @@ public sealed class Table
         decimal? max,
         IReadOnlyList<SelectOption>? options,
         DateTimeOffset updatedAt,
-        bool? isDetail = null)
+        bool? isDetail = null,
+        bool replaceLimits = false)
     {
         var field = _fields.SingleOrDefault(candidate => candidate.Id == fieldId);
         if (field is null)
@@ -175,7 +176,13 @@ public sealed class Table
             schemaChanged = true;
         }
 
-        if (minLength is not null || maxLength is not null)
+        if (replaceLimits)
+        {
+            if (field.Type is FieldType.Text) field.UpdateTextRules(minLength, maxLength);
+            if (field.Type is FieldType.Number) field.UpdateNumberRules(min, max);
+            schemaChanged = true;
+        }
+        else if (minLength is not null || maxLength is not null)
         {
             field.UpdateTextRules(
                 minLength ?? field.MinLength,
@@ -183,7 +190,7 @@ public sealed class Table
             schemaChanged = true;
         }
 
-        if (min is not null || max is not null)
+        if (!replaceLimits && (min is not null || max is not null))
         {
             field.UpdateNumberRules(
                 min ?? field.NumberMin,
@@ -259,6 +266,35 @@ public sealed class Table
     public void ChangeFormula(Guid fieldId, string expression, DateTimeOffset updatedAt)
     {
         _fields.Single(field => field.Id == fieldId).ReplaceExpression(expression);
+        SchemaVersion++;
+        Version++;
+        UpdatedAt = updatedAt;
+    }
+
+    /// <summary>改小數位數會改變存好的計算結果，所以 SchemaVersion 與 Version 一起增加。</summary>
+    public void SetDecimals(Guid fieldId, int? decimals, DateTimeOffset updatedAt)
+    {
+        _fields.Single(field => field.Id == fieldId).SetDecimals(decimals);
+        SchemaVersion++;
+        Version++;
+        UpdatedAt = updatedAt;
+    }
+
+    /// <summary>改欄位類型：以同 Id 的新定義取代舊定義（位置不變），不再是數字欄時也從「不顯示合計」移除。</summary>
+    public void ReplaceField(FieldDefinition replacement, DateTimeOffset updatedAt)
+    {
+        var index = _fields.FindIndex(field => field.Id == replacement.Id);
+        if (index < 0)
+        {
+            throw new InvalidOperationException("Field was not found.");
+        }
+
+        _fields[index] = replacement;
+        if (replacement.Type is not (FieldType.Number or FieldType.Formula))
+        {
+            HiddenTotalFieldIds = HiddenTotalFieldIds.Where(id => id != replacement.Id).ToArray();
+        }
+
         SchemaVersion++;
         Version++;
         UpdatedAt = updatedAt;

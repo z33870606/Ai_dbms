@@ -59,7 +59,7 @@ async function saved(item, table) {
 }
 </script>
 <template>
-  <p>每個工作表或 CSV 各建一張資料表。CSV 使用 UTF-8、逗號分隔；每表最多 500 筆、40 欄。</p>
+  <p>每個工作表或 CSV 各建一張資料表，每表最多 2000 列、40 欄。要加到已有的表：打開那張表 →「⋯」→ 匯入資料。</p>
   <label class="form-field">選擇 Excel／CSV 檔案
     <input type="file" multiple accept=".xlsx,.csv" :disabled="working" @change="choose">
   </label>

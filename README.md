@@ -15,7 +15,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 
 ## 目前能做什麼
 
-資料表與欄位、試算表式編輯與貼上、連結與子表格、計算欄與加總、檢視與分組統計、儀表板、關聯圖、多檔匯入匯出與應用範本、表單版面、簽核與自動化、修改紀錄與回收區；權限在伺服器端檢查。完成狀態與限制以 [PROGRESS.md](PROGRESS.md) 為準，操作方式在 App 側欄「使用說明」。AI 仍屬規劃。
+資料表與欄位、試算表式編輯與貼上、連結與子表格、計算欄與加總、檢視與分組統計、儀表板、關聯圖、多檔匯入匯出（含加到既有資料表）與應用範本、表單版面、簽核與自動化、修改紀錄與回收區；權限在伺服器端檢查。完成狀態與限制以 [PROGRESS.md](PROGRESS.md) 為準，操作方式在 App 側欄「使用說明」。AI 仍屬規劃。
 
 ## 啟動
 
@@ -111,9 +111,9 @@ node e2e/grid.e2e.mjs http://localhost:5090
 
 | 對象 | 腳本 |
 |---|---|
-| 5090 | grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、relations、flow、dashboard、form-designer、flow-designer、history、subtable-tools、cleanup、flow5、flow6 |
+| 5090 | grid、fields、formula、layout、views、approval、automation、subtable-conflict、toolbar、record-panel、modes、schema-panel、analysis、workflow、relations、flow、dashboard、form-designer、flow-designer、history、subtable-tools、cleanup、flow5、flow6、flow7 |
 | 5091 | creation、transfer、transfer-retry、templates |
-| 5175（Vite 轉 5091） | viewer |
+| 5175（Vite 轉 5091） | viewer、members |
 
 腳本會建立與修改資料，只能對測試資料庫執行。Compose 免登入驗收可把網址換成 `http://localhost:18080`。viewer 驗收不涵蓋外部 Authgear 登入。各次結果見 [PROGRESS.md](PROGRESS.md)。
 

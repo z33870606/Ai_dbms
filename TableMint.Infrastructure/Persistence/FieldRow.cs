@@ -49,4 +49,7 @@ internal sealed class FieldRow
 
     /// <summary>Link 欄位是否為明細（見 FieldDefinition.IsDetail）。</summary>
     public bool IsDetail { get; set; }
+
+    /// <summary>計算欄結果的小數位數（見 FieldDefinition.Decimals）。</summary>
+    public int? Decimals { get; set; }
 }

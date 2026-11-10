@@ -137,7 +137,7 @@ try {
     const header = page.locator('.grid-table thead th', { hasText: '備註' });
     await header.hover();
     await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
-    await modal().locator('input').fill('說明');
+    await modal().getByLabel('欄位名稱').fill('說明');
     await modal().getByRole('button', { name: '改名稱' }).click();
     await page.locator('.side-panel').waitFor({ state: 'detached' });
     const reopened = page.locator('.grid-table thead th', { hasText: '說明' });

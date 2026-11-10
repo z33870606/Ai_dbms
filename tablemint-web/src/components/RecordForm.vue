@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { canManageSchema, getTable, lookupDisplay, showToast, store } from '../store';
+import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtableTitle, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
@@ -323,7 +324,7 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
       <template v-else-if="field.type === 'lookup' || field.type === 'formula'">
         <input
           class="form-control lookup-value"
-          :value="field.type === 'formula' ? (values[field.fieldKey] || '') : (lookupText[field.fieldKey] || '')"
+          :value="field.type === 'formula' ? fixedNumber(field, values[field.fieldKey]) : (lookupText[field.fieldKey] || '')"
           disabled
           readonly
           tabindex="-1"

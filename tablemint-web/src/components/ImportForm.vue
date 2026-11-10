@@ -7,6 +7,7 @@ import { createTransferRetry } from '../transferRetry';
 const props = defineProps({ preview: Object });
 const deduplicate = ref(false);
 const fieldTypes = ['text', 'number', 'date', 'singleSelect'];
+const previewLimit = 100;
 
 const emit = defineEmits(['imported', 'close', 'failed']);
 const fileInput = ref(null);
@@ -214,7 +215,7 @@ async function sendImport(body) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, rowIndex) in rows" :key="rowIndex">
+              <tr v-for="(row, rowIndex) in rows.slice(0, previewLimit)" :key="rowIndex">
                 <td v-for="(_, columnIndex) in fields" :key="columnIndex">
                   <input v-model="row[columnIndex]" class="form-control form-control-sm" :aria-label="fields[columnIndex].label || '儲存格'">
                 </td>
@@ -225,7 +226,8 @@ async function sendImport(body) {
             </tbody>
           </table>
         </div>
-        <button class="btn btn-outline-secondary btn-sm mt-2" type="button" @click="addRow">＋ 新增一列</button>
+        <p v-if="rows.length > previewLimit" class="small text-secondary mt-2 mb-0">只列出前 {{ previewLimit }} 列，其餘 {{ rows.length - previewLimit }} 列照檔案匯入。</p>
+        <button v-else class="btn btn-outline-secondary btn-sm mt-2" type="button" @click="addRow">＋ 新增一列</button>
       </section>
     </template>
     <div class="d-flex justify-content-end gap-2 mt-3">

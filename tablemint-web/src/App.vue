@@ -14,6 +14,7 @@ import {
   store,
 } from './store';
 import { parentTableOf } from './tableRelations';
+import { fieldTypeNames, usageText } from './fieldTypes';
 import AuthGate from './components/AuthGate.vue';
 import AddFieldDialog from './components/AddFieldDialog.vue';
 import HelpPanel from './components/HelpPanel.vue';
@@ -74,7 +75,7 @@ const hasRecords = ref(false);
 const reorderBusy = ref(false);
 const creationPanel = ref(null);
 // 關聯圖：顯示時 selectedTable 只當作結構面板的操作對象，不切到該表的工作區。
-const showRelations = ref(false), relationFocus = ref(''), fieldMode = ref('batch');
+const showRelations = ref(false), relationFocus = ref(''), fieldMode = ref('batch'), fieldTarget = ref('');
 // 儀表板：工作區共用，與關聯圖一樣是側欄的獨立頁面（#dashboard）。
 const showDashboard = ref(false), dashboardRef = ref(null);
 function restoreHash() {
@@ -146,6 +147,10 @@ async function useSchemaTable(tableId) {
 }
 async function graphAddField(tableId, mode) {
   if (await useSchemaTable(tableId)) await openField(mode);
+}
+// 關聯圖拖拉：A 拖到 B → 打開 A 的「新增連結」，對象已選好 B（之後照一般建欄流程與驗證）。
+async function graphLinkTo({ sourceId, targetId }) {
+  if (await useSchemaTable(sourceId)) await openField('relation', targetId);
 }
 async function graphFieldSettings({ tableId, fieldId }) {
   if (!await useSchemaTable(tableId)) return;
@@ -426,6 +431,83 @@ async function changeFormula(expression) {
   }
 }
 
+async function changeDecimals(decimals) {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  try {
+    const result = await api(`/api/tables/${table.id}/fields/${field.id}/decimals`, {
+      method: 'PUT',
+      body: { decimals, expectedVersion: table.version },
+    });
+    selectedTable.value = result.table;
+    store.tableCache[table.id] = result.table;
+    editingField.value = result.table.fields.find(item => item.id === field.id) || null;
+    showToast(`「${field.label}」${decimals == null ? '不限小數位數' : decimals === 0 ? '取到整數' : `取到 ${decimals} 位小數`}，重算了 ${result.recomputed} 筆`);
+    await loadTables();
+    workspaceRef.value?.reloadRecords();
+  } catch (error) {
+    schemaFailure(error);
+  }
+}
+
+// 改類型：後端逐筆轉換既有資料（同一交易）；轉不過去的值在使用者看過試算後才清空。
+async function convertField({ type, clearInvalid }) {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  try {
+    const result = await api(`/api/tables/${table.id}/fields/${field.id}/convert`, {
+      method: 'POST',
+      body: { type, expectedVersion: table.version, clearInvalid },
+    });
+    selectedTable.value = result.table;
+    store.tableCache[table.id] = result.table;
+    dialog.value = null;
+    editingField.value = null;
+    showToast(`「${field.label}」已改成${fieldTypeNames[type]}${result.failed ? `，清空 ${result.failed} 筆` : ''}`);
+    await loadTables();
+    workspaceRef.value?.reloadRecords();
+  } catch (error) {
+    schemaFailure(error.body?.code === 'field_in_use' ? { ...error, message: usageText(error.body.usages), body: error.body } : error);
+  }
+}
+
+async function updateRules(payload) {
+  const table = selectedTable.value;
+  const field = editingField.value;
+  if (!table || !field) return;
+  try {
+    selectedTable.value = await api(`/api/tables/${table.id}/fields/${field.id}`, {
+      method: 'PATCH',
+      body: { ...payload, expectedVersion: table.version },
+    });
+    store.tableCache[table.id] = selectedTable.value;
+    editingField.value = selectedTable.value.fields.find(item => item.id === field.id) || null;
+    showToast(`「${field.label}」的規則已更新`);
+    await loadTables();
+    workspaceRef.value?.reloadRecords();
+  } catch (error) {
+    schemaFailure(error);
+  }
+}
+
+// 把這個欄位的類型、必填與選項存成常用欄位，之後在「＋ → 一般欄位」一點就加。
+async function saveFieldPreset() {
+  const field = editingField.value;
+  if (!field) return;
+  try {
+    await api('/api/field-presets', { method: 'POST', body: {
+      label: field.label, type: field.type, required: !!field.required,
+      numberMode: field.type === 'number' ? field.numberMode : undefined,
+      options: field.type === 'singleSelect' ? field.options.filter(option => option.isActive).map(option => option.label) : undefined,
+    } });
+    showToast(`已存成常用欄位「${field.label}」`);
+  } catch (error) {
+    schemaFailure(error);
+  }
+}
+
 async function deleteFieldFromSettings() {
   const field = editingField.value;
   dialog.value = null;
@@ -573,10 +655,11 @@ function openRecord(record = null) {
   detailTarget.value = { tableId: selectedTable.value.id, recordId: record?.id || null };
 }
 
-async function openField(mode) {
+async function openField(mode, targetId = '') {
   // 一般入口不帶參數時回到「一般欄位」；重新讀取按鈕傳入事件物件時保留原本類型。
   if (mode === undefined) fieldMode.value = 'batch';
   else if (typeof mode === 'string') fieldMode.value = mode;
+  if (typeof mode === 'string' || mode === undefined) fieldTarget.value = typeof targetId === 'string' ? targetId : '';
   resetSchemaFeedback(); dialog.value = 'field'; schemaLoading.value = true;
   try {
     const page = await api(`/api/tables/${selectedTable.value.id}/records?page=1&pageSize=1`);
@@ -660,7 +743,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <div class="workspace-body">
         <DashboardPage v-if="showDashboard" ref="dashboardRef" @create-table="openCreation" />
         <RelationGraph v-else-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
-          @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" />
+          @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" @link-to="graphLinkTo" />
         <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" />
         <TableWorkspace
           v-else
@@ -721,8 +804,10 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @rename="runSchemaAction(renameField, $event)" @set-display="runSchemaAction(setDisplayField, $event)" @add-lookups="runSchemaAction(addLookups, $event)"
         @open-table="dialog = null; selectTable($event).catch(error => showToast(error.message, 'error'))"
         @open-field="openFieldSettings($event)"
-        @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings" />
-      <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :has-records="hasRecords" :busy="schemaBusy"
+        @change-formula="runSchemaAction(changeFormula, $event)" @remove="deleteFieldFromSettings"
+        @change-decimals="runSchemaAction(changeDecimals, $event)" @convert="runSchemaAction(convertField, $event)"
+        @update-rules="runSchemaAction(updateRules, $event)" @save-preset="runSchemaAction(saveFieldPreset)" />
+      <AddFieldDialog v-else ref="schemaEditor" :table="selectedTable" :initial-mode="fieldMode" :initial-target-id="fieldTarget" :has-records="hasRecords" :busy="schemaBusy"
         @save="runSchemaAction(createField, $event)" @detail-created="onDetailCreated" @close="schemaPanel.requestClose()" />
     </fieldset>
   </SchemaPanel>
@@ -731,7 +816,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
   <RecordDetailPanel v-if="detailTarget" ref="detailPanel" :target="detailTarget" @changed="onDetailChanged" @close="detailTarget = null" />
 
-  <ModalDialog v-if="dialog === 'members'" title="成員與權限" @close="dialog = null">
+  <ModalDialog v-if="dialog === 'members'" title="成員與權限" size="lg" @close="dialog = null">
     <MembersPanel />
   </ModalDialog>
 

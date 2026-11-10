@@ -2278,6 +2278,12 @@ public sealed class TablesApiTests
                             default)))
                     .ToArray());
 
+        public Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(Guid workspaceId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<PendingInvitation>>([]);
+
+        public Task RevokeInvitationAsync(Guid workspaceId, Guid invitationId, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
+
         public Task<WorkspaceInvitation> CreateInvitationAsync(
             Guid workspaceId,
             string role,

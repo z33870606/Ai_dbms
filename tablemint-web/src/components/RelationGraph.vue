@@ -1,10 +1,10 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { canManageSchema, loadTables, store } from '../store';
 import { buildRelations, describeRelation, layoutRelations, neighborIds } from '../relationGraph';
 
 const props = defineProps({ focusId: { type: String, default: '' } });
-const emit = defineEmits(['open-table', 'add-link', 'add-detail', 'field-settings', 'create']);
+const emit = defineEmits(['open-table', 'add-link', 'add-detail', 'field-settings', 'create', 'link-to']);
 
 const loading = ref(false), error = ref('');
 const search = ref(''), onlyRelated = ref(false), searchMiss = ref(false);
@@ -96,6 +96,45 @@ function pathClass(edge) {
     || (!!selectedNode.value && (edge.sourceId === selectedNode.value.id || edge.targetId === selectedNode.value.id));
   return { active, dim: !!selected.value && !active, detail: !!edge.field.isDetail };
 }
+// 拖拉建立連結：按住一張表（卡片或未連結的表）拖到另一張表放開，打開「新增連結」並先選好對象。
+// 移動超過 6px 才算拖拉，否則仍是一般點選；鍵盤可用詳情裡的「＋ 新增連結」。
+const drag = ref(null); // { sourceId, x0, y0, x, y, active, overId }
+let swallowClick = false;
+function pressDown(id, event) {
+  if (!canManage.value || event.button !== 0) return;
+  drag.value = { sourceId: id, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, active: false, overId: '' };
+  window.addEventListener('pointermove', dragMove);
+  window.addEventListener('pointerup', dragEnd);
+  window.addEventListener('pointercancel', dragCancel);
+}
+function dragMove(event) {
+  const current = drag.value;
+  if (!current) return;
+  if (!current.active && Math.hypot(event.clientX - current.x0, event.clientY - current.y0) < 6) return;
+  const over = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-table-id]')?.dataset.tableId || '';
+  drag.value = { ...current, active: true, x: event.clientX, y: event.clientY, overId: over === current.sourceId ? '' : over };
+}
+function stopListening() {
+  window.removeEventListener('pointermove', dragMove);
+  window.removeEventListener('pointerup', dragEnd);
+  window.removeEventListener('pointercancel', dragCancel);
+}
+function dragEnd() {
+  const current = drag.value;
+  stopListening();
+  drag.value = null;
+  if (!current?.active) return;
+  swallowClick = true;
+  setTimeout(() => { swallowClick = false; }, 0);
+  if (current.overId) emit('link-to', { sourceId: current.sourceId, targetId: current.overId });
+}
+function dragCancel() { stopListening(); drag.value = null; }
+function ignoreDragClick(event) { if (swallowClick) { event.stopPropagation(); event.preventDefault(); } }
+onBeforeUnmount(stopListening);
+const dragHint = computed(() => drag.value?.active
+  ? drag.value.overId ? `放開：「${nameOf(drag.value.sourceId)}」的每筆選一筆「${nameOf(drag.value.overId)}」` : '拖到另一張表放開'
+  : '');
+
 const summary = computed(() => {
   const linked = relations.value.edges.length;
   return `${relations.value.nodes.length} 張資料表、${linked} 個連結`;
@@ -103,7 +142,7 @@ const summary = computed(() => {
 </script>
 
 <template>
-  <section class="rg" aria-label="資料關聯圖" @keydown.esc="clearSelection">
+  <section class="rg" :class="{ 'rg-dragging': drag?.active }" aria-label="資料關聯圖" @keydown.esc="clearSelection(); dragCancel()" @click.capture="ignoreDragClick">
     <header class="rg-toolbar">
       <form class="rg-search" role="search" @submit.prevent="findTable">
         <input v-model="search" type="search" class="form-control" aria-label="尋找資料表" placeholder="尋找資料表，按 Enter 定位">
@@ -145,7 +184,8 @@ const summary = computed(() => {
                 <path :d="path.d" class="rg-line" :marker-end="path.edge.field.isDetail ? undefined : 'url(#rg-arrow)'" />
               </g>
             </svg>
-            <div v-for="node in placed" :key="node.id" class="rg-card" :class="cardClass(node)" :style="cardStyle(layout.cards[node.id])">
+            <div v-for="node in placed" :key="node.id" class="rg-card" :class="[cardClass(node), { 'drop-target': drag?.overId === node.id }]"
+              :style="cardStyle(layout.cards[node.id])" :data-table-id="node.id" @pointerdown="pressDown(node.id, $event)">
               <button class="rg-card-head" type="button" :title="node.name" :aria-pressed="selectedNode?.id === node.id"
                 :aria-label="`${node.name}，${node.fieldCount} 個欄位`" @click="selectTable(node.id)" @dblclick="emit('open-table', node.id)">
                 <b>{{ node.name }}</b><small v-if="node.parentIds.length" class="rg-child-tag">{{ nameOf(node.parentIds[0]) }}的子表格</small><small v-else>{{ node.fieldCount }} 個欄位</small>
@@ -178,11 +218,17 @@ const summary = computed(() => {
         <details v-if="isolated.length" class="home-panel rg-isolated" :open="isolated.length <= 12 || !placed.length">
           <summary>尚未連結的資料表（{{ isolated.length }}）</summary>
           <div class="rg-chips">
-            <button v-for="node in isolated" :key="node.id" type="button" class="rg-chip" :class="{ selected: selectedNode?.id === node.id, match: matches(node) }"
+            <button v-for="node in isolated" :key="node.id" type="button" class="rg-chip" :data-table-id="node.id"
+              :class="{ selected: selectedNode?.id === node.id, match: matches(node), 'drop-target': drag?.overId === node.id }" @pointerdown="pressDown(node.id, $event)"
               :aria-pressed="selectedNode?.id === node.id" @click="selectTable(node.id)">{{ node.name }}</button>
           </div>
         </details>
       </div>
+
+      <svg v-if="drag?.active" class="rg-drag-overlay" aria-hidden="true">
+        <line :x1="drag.x0" :y1="drag.y0" :x2="drag.x" :y2="drag.y" />
+      </svg>
+      <div v-if="dragHint" class="rg-drag-hint" :style="{ left: `${drag.x + 14}px`, top: `${drag.y + 14}px` }" role="status">{{ dragHint }}</div>
 
       <aside ref="detail" class="home-panel rg-detail" tabindex="-1" aria-live="polite" aria-label="關聯詳情">
         <template v-if="selectedNode">

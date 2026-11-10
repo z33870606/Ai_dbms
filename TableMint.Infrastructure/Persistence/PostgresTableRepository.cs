@@ -156,6 +156,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             }
 
             storedField.Label = field.Label;
+            storedField.Type = field.Type;
+            storedField.Decimals = field.Decimals;
             storedField.Required = field.Required;
             storedField.MinLength = field.MinLength;
             storedField.MaxLength = field.MaxLength;
@@ -246,6 +248,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             RollupLinkFieldId = field.RollupLinkFieldId,
             RollupSourceFieldId = field.RollupSourceFieldId,
             IsDetail = field.IsDetail,
+            Decimals = field.Decimals,
         };
 
     private static FieldDefinition ToDomain(FieldRow field) =>
@@ -314,7 +317,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                 field.RollupLinkFieldId,
                 field.RollupSourceFieldId,
                 field.Position,
-                field.IsActive),
+                field.IsActive,
+                field.Decimals),
             _ => throw new InvalidOperationException(
                 $"Unsupported field type {field.Type}."),
         };

@@ -11,11 +11,16 @@ public sealed record ViewFormat(Guid FieldId, string Operator, decimal Threshold
 /// <param name="ApprovalStates">只看這些簽核狀態（draft／pending／approved／rejected）；沒填就不限。</param>
 public sealed record ViewDefinition(IReadOnlyList<ViewFilter>? Filters = null,
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
-    IReadOnlyList<ViewFormat>? Formats = null, IReadOnlyList<string>? ApprovalStates = null);
+    IReadOnlyList<ViewFormat>? Formats = null, IReadOnlyList<string>? ApprovalStates = null,
+    string? Search = null);
 public sealed record ViewQueryRequest(ViewDefinition? Definition, int Page = 1, int PageSize = 50);
 public sealed record QueryFilter(string Key, FieldType Type, string Operator, object? Value);
 public sealed record QuerySort(string Key, FieldType Type, string Direction);
-public sealed record ValidatedQuery(IReadOnlyList<QueryFilter> Filters, IReadOnlyList<QuerySort> Sorts, IReadOnlyList<string>? ApprovalStates = null);
+public sealed record ValidatedQuery(IReadOnlyList<QueryFilter> Filters, IReadOnlyList<QuerySort> Sorts, IReadOnlyList<string>? ApprovalStates = null,
+    QuerySearch? Search = null);
+/// <summary>工具列搜尋：文字、數字、日期、計算欄以文字包含比對；單選比對選項名稱（換成選項值）。任一欄符合即可。</summary>
+public sealed record QuerySearch(string Text, IReadOnlyList<string> TextKeys, IReadOnlyList<QuerySelectMatch> Selects);
+public sealed record QuerySelectMatch(string Key, IReadOnlyList<string> Values);
 
 public static class ViewQueryRules
 {
@@ -83,7 +88,23 @@ public static class ViewQueryRules
         var states = definition.ApprovalStates;
         if (states is { Count: > 0 } && (states.Count > 4 || states.Distinct().Count() != states.Count || states.Any(s => s is not ("draft" or "pending" or "approved" or "rejected"))))
             throw Invalid("Approval states must be distinct values of draft, pending, approved or rejected.");
-        return new(parsed, ordered, states is { Count: > 0 } ? states.ToArray() : null);
+        return new(parsed, ordered, states is { Count: > 0 } ? states.ToArray() : null, ParseSearch(table, definition.Search));
+    }
+
+    public const int MaxSearchLength = 200;
+
+    private static QuerySearch? ParseSearch(Table table, string? search)
+    {
+        var text = search?.Trim();
+        if (string.IsNullOrEmpty(text)) return null;
+        if (text.Length > MaxSearchLength) throw Invalid($"Search text must contain at most {MaxSearchLength} characters.");
+        var active = table.Fields.Where(f => f.IsActive).ToArray();
+        var keys = active.Where(f => f.Type is FieldType.Text or FieldType.Number or FieldType.Formula or FieldType.Date).Select(f => f.FieldKey).ToArray();
+        var selects = active.Where(f => f.Type is FieldType.SingleSelect)
+            .Select(f => new QuerySelectMatch(f.FieldKey, f.SelectOptions
+                .Where(o => o.Label.Contains(text, StringComparison.OrdinalIgnoreCase)).Select(o => o.Value).ToArray()))
+            .Where(m => m.Values.Count > 0).ToArray();
+        return new QuerySearch(text, keys, selects);
     }
 
     private static FieldDefinition Field(Table table, Guid id) =>

@@ -102,3 +102,13 @@ test('sub-tables hang under their parent card and read as sub-tables', () => {
   const text = describeRelation(relations.edges[0], id => ({ p: '訂單', d: '訂單明細' })[id]);
   assert.match(text, /「訂單明細」是「訂單」的子表格/);
 });
+
+test('sub-tables sit directly under their parent card in the same column', () => {
+  const detailItems = { ...items, fields: [field('i-order', 'link', { linkedTableId: 'o', isDetail: true }), field('i-qty', 'number')] };
+  const layout = layoutRelations(buildRelations([customers, orders, detailItems]));
+  const parent = layout.cards.o, child = layout.cards.i;
+  assert.equal(child.x, parent.x);
+  assert.ok(child.y > parent.y + parent.h - 1);
+  const path = layout.paths.find(item => item.edge.id === 'i-order');
+  assert.match(path.d, /^M \d+ \d+ L /);
+});

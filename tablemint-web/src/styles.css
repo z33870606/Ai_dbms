@@ -514,6 +514,34 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .field-display > label { font-size: 14px; font-weight: 600; }
 .field-display > .form-select { width: auto; min-width: 140px; max-width: 100%; }
 .field-display > small { flex-basis: 100%; }
+.import-map { width: 100%; border-collapse: collapse; font-size: 14px; }
+.import-map th, .import-map td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+.import-map th { font-size: 12px; color: var(--muted); font-weight: 600; }
+.import-map td:nth-child(2) { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gfb-decimals { display: inline-flex; align-items: center; gap: 4px; margin: 0; font-size: 13px; color: var(--muted); }
+.gfb-decimals .form-select { width: auto; padding-top: 0; padding-bottom: 0; }
+.rg-dragging, .rg-dragging * { cursor: grabbing !important; user-select: none; }
+.rg-card.drop-target, .rg-chip.drop-target { outline: 3px solid var(--mint); outline-offset: 2px; }
+.rg-drag-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 1050; }
+.rg-drag-overlay line { stroke: var(--mint-dark); stroke-width: 2.5; stroke-dasharray: 6 4; }
+.rg-drag-hint { position: fixed; z-index: 1051; pointer-events: none; background: var(--ink); color: #fff; font-size: 13px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+.member-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.member-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.member-list .member-name { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.member-list .member-name small { display: block; color: var(--muted); }
+.member-list .form-select { width: auto; max-width: 240px; }
+.preset-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 12px; }
+.field-rules { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.field-rule-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.field-rule-row .form-control { width: 96px; }
+.field-rule-row .form-select { width: auto; }
+.field-rule-options { display: grid; gap: 6px; }
+.field-rule-option { display: flex; align-items: center; gap: 8px; }
+.field-rule-option label { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.field-rule-option.inactive .form-control { color: var(--muted); text-decoration: line-through; }
+.field-inline-row { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.field-inline-row .form-select { width: auto; min-width: 120px; }
+.field-type-change { margin-bottom: 12px; }
 .field-relation { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .field-relation .btn { padding: 0; text-decoration: none; font-weight: 700; }
 .field-lookups { margin-top: 16px; }

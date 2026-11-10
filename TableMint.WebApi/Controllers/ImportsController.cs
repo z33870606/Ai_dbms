@@ -13,7 +13,7 @@ namespace TableMint.WebApi.Controllers;
 [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
 public sealed class ImportsController(TransferExecution imports) : ControllerBase
 {
-    private const long MaxBytes = 5 * 1024 * 1024;
+    internal const long MaxBytes = 5 * 1024 * 1024;
 
     [HttpPost("api/imports/xlsx")]
     [RequestSizeLimit(MaxBytes)]
@@ -53,13 +53,17 @@ public sealed class ImportsController(TransferExecution imports) : ControllerBas
     [HttpPost("api/imports/preview")]
     [RequestSizeLimit(MaxBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxBytes)]
-    public async Task<IActionResult> PreviewFile(IFormFile file, CancellationToken cancellationToken)
+    public IActionResult PreviewFile(IFormFile file, CancellationToken cancellationToken) =>
+        Ok(ReadPreviews(file, cancellationToken));
+
+    /// <summary>讀 .xlsx（每個有資料的工作表）或 UTF-8 .csv，回傳各工作表的欄位建議與資料列。</summary>
+    internal static IReadOnlyList<SpreadsheetPreview> ReadPreviews(IFormFile? file, CancellationToken cancellationToken)
     {
-        if (file.Length == 0 || file.Length > MaxBytes)
+        if (file is null || file.Length == 0 || file.Length > MaxBytes)
             throw new RequestValidationException("spreadsheet_too_large", "Choose a file up to 5 MB.");
-        await using var stream = file.OpenReadStream();
+        using var stream = file.OpenReadStream();
         if (file.FileName.EndsWith(".csv", StringComparison.OrdinalIgnoreCase))
-            return Ok(new[] { SpreadsheetPreviewBuilder.Build(Path.GetFileNameWithoutExtension(file.FileName), CsvGridReader.Read(stream)) });
+            return [SpreadsheetPreviewBuilder.Build(Path.GetFileNameWithoutExtension(file.FileName), CsvGridReader.Read(stream))];
         if (!file.FileName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
             throw new RequestValidationException("spreadsheet_unreadable", "Choose .xlsx or UTF-8 .csv files.");
         var previews = new List<SpreadsheetPreview>();
@@ -84,7 +88,7 @@ public sealed class ImportsController(TransferExecution imports) : ControllerBas
         }
         if (previews.Count == 0)
             throw new RequestValidationException("spreadsheet_empty", "The workbook has no data.");
-        return Ok(previews);
+        return previews;
     }
 
     [HttpPost("api/tables/import")]

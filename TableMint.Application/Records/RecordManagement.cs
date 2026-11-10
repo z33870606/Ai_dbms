@@ -62,18 +62,43 @@ public sealed class RecordManagement(
     /// 一次建立或更新多筆 Record。先逐列驗證全部資料，任何一列不合法就整批拒絕；
     /// 驗證通過後在單一交易裡寫入，寫入中途發生版本衝突時整批回復。
     /// </summary>
-    public async Task<BatchRecordsResult> BatchAsync(
+    public Task<BatchRecordsResult> BatchAsync(
         Guid tableId,
         BatchRecordsRequest request,
+        CancellationToken cancellationToken = default) =>
+        BatchCoreAsync(tableId, request, MaxBatchSize, cancellationToken);
+
+    /// <summary>匯入到既有資料表一次最多的列數（全部同一交易，與批次相同的驗證）。</summary>
+    public const int MaxImportRows = 2000;
+
+    /// <summary>從檔案匯入多筆新資料：與批次貼上同一條驗證與交易，只是上限較大、紀錄來源為「匯入」。</summary>
+    public async Task<BatchRecordsResult> ImportRowsAsync(
+        Guid tableId,
+        IReadOnlyList<JsonElement> rows,
+        bool dryRun,
         CancellationToken cancellationToken = default)
+    {
+        using var source = ChangeAmbient.Use(ChangeSources.Import);
+        return await BatchCoreAsync(
+            tableId,
+            new BatchRecordsRequest(rows.Select(row => new BatchRecordOperation(null, null, row)).ToArray(), dryRun),
+            MaxImportRows,
+            cancellationToken);
+    }
+
+    private async Task<BatchRecordsResult> BatchCoreAsync(
+        Guid tableId,
+        BatchRecordsRequest request,
+        int maxRows,
+        CancellationToken cancellationToken)
     {
         using var source = ChangeAmbient.UseIfUnset(ChangeSources.Batch);
         var operations = request.Operations ?? [];
-        if (operations.Count is 0 or > MaxBatchSize)
+        if (operations.Count == 0 || operations.Count > maxRows)
         {
             throw new RequestValidationException(
                 "invalid_batch_size",
-                $"A batch must contain between 1 and {MaxBatchSize} rows.");
+                $"A batch must contain between 1 and {maxRows} rows.");
         }
 
         var table = await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken)

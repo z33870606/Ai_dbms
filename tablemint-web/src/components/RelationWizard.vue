@@ -8,6 +8,8 @@ const props = defineProps({
   table: { type: Object, required: true },
   hasRecords: { type: Boolean, default: false },
   busy: { type: Boolean, default: false },
+  // 從關聯圖拖拉進來時，先選好要連到的表。
+  initialTargetId: { type: String, default: '' },
 });
 const emit = defineEmits(['save', 'close']);
 
@@ -20,7 +22,7 @@ const lookupIds = ref([]);
 const samples = ref([]);
 const saving = ref(false), loading = ref(false), previewBusy = ref(false);
 const error = ref(''), previewError = ref(''), displaySaved = ref(false);
-defineExpose({ hasDraft: () => !!targetId.value || !!linkLabel.value || required.value, isBusy: () => saving.value });
+defineExpose({ hasDraft: () => (!!targetId.value && targetId.value !== props.initialTargetId) || (!!linkLabel.value && linkLabel.value !== target.value?.name) || required.value, isBusy: () => saving.value });
 
 const others = computed(() => store.tables.filter(item => item.id !== props.table.id));
 const displayChoices = computed(() => (target.value?.fields || []).filter(field =>
@@ -49,6 +51,7 @@ async function loadTarget(id = targetId.value) {
   finally { if (seq === loadSeq) loading.value = false; }
 }
 watch(targetId, id => { previewSeq++; previewBusy.value = false; displaySaved.value = false; loadTarget(id); });
+if (props.initialTargetId && props.initialTargetId !== props.table.id) targetId.value = props.initialTargetId;
 
 async function reloadSource() {
   saving.value = true;

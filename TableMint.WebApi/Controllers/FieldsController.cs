@@ -10,7 +10,7 @@ namespace TableMint.WebApi.Controllers;
 
 [ApiController]
 [Route("api/tables/{tableId:guid}/fields")]
-public sealed class FieldsController(TableManagement tables) : ControllerBase
+public sealed class FieldsController(TableManagement tables, FieldConversion conversion) : ControllerBase
 {
     [HttpPost]
     [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
@@ -62,6 +62,30 @@ public sealed class FieldsController(TableManagement tables) : ControllerBase
         ChangeFormulaRequest request,
         CancellationToken cancellationToken) =>
         Ok(await tables.ChangeFormulaAsync(tableId, fieldId, request, cancellationToken));
+
+    /// <summary>設定計算欄結果的小數位數（null＝不限），並在同一個交易重算所有既有資料。</summary>
+    [HttpPut("{fieldId:guid}/decimals")]
+    [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    [ProducesResponseType<FormulaChangeResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<FormulaChangeResult>> ChangeDecimals(
+        Guid tableId,
+        Guid fieldId,
+        ChangeDecimalsRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await tables.ChangeDecimalsAsync(tableId, fieldId, request, cancellationToken));
+
+    /// <summary>改欄位類型（文字、數字、日期、單選之間）。dryRun 只試算；轉不過去的值須帶 clearInvalid 才會清空。</summary>
+    [HttpPost("{fieldId:guid}/convert")]
+    [Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    [ProducesResponseType<ConvertFieldResult>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<ConvertFieldResult>> Convert(
+        Guid tableId,
+        Guid fieldId,
+        ConvertFieldRequest request,
+        CancellationToken cancellationToken) =>
+        Ok(await conversion.ConvertAsync(tableId, fieldId, request, cancellationToken));
 
     [HttpPatch("{fieldId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.ManageSchema)]

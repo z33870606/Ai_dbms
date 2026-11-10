@@ -37,6 +37,14 @@ internal sealed class ViewQuerySql
                 parts.Add($"{expr} {op} {Parameter(filter.Value!)}");
             }
         }
+        if (query.Search is { } search)
+        {
+            var pattern = Parameter("%" + search.Text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_") + "%");
+            var any = search.TextKeys.Select(key => $"(\"Data\" ->> {Parameter(key)}) ILIKE {pattern} ESCAPE '\\'")
+                .Concat(search.Selects.Select(match => $"(\"Data\" ->> {Parameter(match.Key)}) = ANY({Parameter(match.Values.ToArray())})"))
+                .ToArray();
+            parts.Add(any.Length == 0 ? "FALSE" : string.Join(" OR ", any));
+        }
         // 沒送審過的資料沒有簽核紀錄，算草稿。
         if (query.ApprovalStates is { Count: > 0 } states)
             parts.Add($"COALESCE(\"Approval\" ->> 'State', 'draft') = ANY({Parameter(states.ToArray())})");

@@ -69,10 +69,17 @@ function pickSum(child, source) {
     label: source.count ? `${child.table.name}筆數` : `${shortLabel(source.label)}加總`,
   });
 }
-const changed = computed(() => !props.field || toStored(text.value, activeFields.value).stored !== props.field.expression);
+// 小數位數跟算式一起按「套用／建立」才生效（後端存四捨五入後的值）。
+const decimals = ref(props.field?.decimals ?? '');
+const decimalChoices = [0, 1, 2, 3, 4, 6];
+const decimalsChanged = computed(() => String(decimals.value) !== String(props.field?.decimals ?? ''));
+const exprChanged = computed(() => !props.field || toStored(text.value, activeFields.value).stored !== props.field.expression);
+const changed = computed(() => exprChanged.value || decimalsChanged.value);
 const canApply = computed(() => !props.busy && !!name.value.trim() && (rollup.value
   ? true
   : valid.value && !checking.value && !!text.value.trim() && changed.value));
+const decimalsValue = () => decimals.value === '' ? null : Number(decimals.value);
+watch(decimals, () => emit('preview', { decimals: decimalsValue() }), { immediate: true });
 
 let lastCaret = null;
 function remember() {
@@ -139,10 +146,14 @@ onUnmounted(() => window.clearTimeout(timer));
 function apply() {
   if (!canApply.value) return;
   if (rollup.value) {
-    emit('apply', { label: name.value.trim(), rollupLinkFieldId: rollup.value.child.linkField.id, rollupSourceFieldId: rollup.value.source.id });
+    emit('apply', { label: name.value.trim(), rollupLinkFieldId: rollup.value.child.linkField.id, rollupSourceFieldId: rollup.value.source.id, decimals: decimalsValue() });
     return;
   }
-  emit('apply', { label: name.value.trim(), expression: toStored(text.value, activeFields.value).stored });
+  emit('apply', {
+    label: name.value.trim(),
+    expression: exprChanged.value ? toStored(text.value, activeFields.value).stored : null,
+    decimals: decimalsChanged.value || !props.field ? decimalsValue() : undefined,
+  });
 }
 function onKeydown(event) {
   if (event.key === 'Escape') { event.preventDefault(); emit('cancel'); }
@@ -190,7 +201,13 @@ function onKeydown(event) {
         <template v-else-if="!text.trim()">點或拖表頭放入欄位，按 Enter {{ field ? '套用' : '建立' }}</template>
         <template v-else-if="field && !changed">算式沒有改變</template>
       </span>
-      <button v-if="field" class="btn btn-sm btn-link ms-auto" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>
+      <label class="gfb-decimals ms-auto"><span>小數</span>
+        <select v-model="decimals" class="form-select form-select-sm" aria-label="小數位數">
+          <option value="">不限</option>
+          <option v-for="n in decimalChoices" :key="n" :value="n">{{ n === 0 ? '整數' : `${n} 位` }}</option>
+        </select>
+      </label>
+      <button v-if="field" class="btn btn-sm btn-link" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>
     </div>
     <div v-for="child in sums" :key="child.linkField.id" class="gfb-row gfb-sums">
       <span class="gfb-sums-label">{{ child.linkField.isDetail ? '子表格' : '連到這裡的' }}「{{ child.table.name }}」</span>

@@ -30,7 +30,7 @@ public static class XlsxGridReader
             var lastRow = used.LastRow().RowNumber();
             var lastColumn = used.LastColumn().ColumnNumber();
             if (lastRow > SpreadsheetPreviewBuilder.MaxDataRows + 1 || lastColumn > SpreadsheetPreviewBuilder.MaxColumns)
-                throw new RequestValidationException("spreadsheet_too_large", "Each worksheet supports 500 data rows and 40 columns.");
+                throw new RequestValidationException("spreadsheet_too_large", $"Each worksheet supports {SpreadsheetPreviewBuilder.MaxDataRows} data rows and {SpreadsheetPreviewBuilder.MaxColumns} columns.");
             var rows = new List<IReadOnlyList<SpreadsheetCell>>(lastRow);
             for (var rowNumber = 1; rowNumber <= lastRow; rowNumber++)
             {

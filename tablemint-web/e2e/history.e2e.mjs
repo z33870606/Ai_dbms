@@ -89,6 +89,8 @@ try {
   await openBin();
   const bin = page.locator('.side-panel');
   await bin.getByText('濾網', { exact: true }).waitFor();
+  // 連結名稱在列表出現後才補上，先等它。
+  await bin.locator('.recycle-item').first().getByText('甲公司').waitFor();
   assert.match(await bin.locator('.recycle-item').first().innerText(), /刪除於[\s\S]*客戶\s*甲公司[\s\S]*數量\s*1/);
   await page.keyboard.press('Escape');
   await bin.waitFor({ state: 'detached' });

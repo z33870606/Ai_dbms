@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, visibleFieldKeys } from '../columns';
-import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, loadTables, recordLabel, showToast, store } from '../store';
+import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, getTable, loadTables, recordLabel, showToast, store } from '../store';
+import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
 import { fieldSource } from '../fieldSource';
 import DataGrid from './DataGrid.vue';
@@ -12,6 +13,7 @@ import ViewPanel from './ViewPanel.vue';
 import ReportPanel from './ReportPanel.vue';
 import SidePanel from './SidePanel.vue';
 import RecycleBin from './RecycleBin.vue';
+import RecordImportPanel from './RecordImportPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
@@ -37,6 +39,7 @@ onMounted(() => window.addEventListener('beforeunload', guardUnload));
 onBeforeUnmount(() => window.removeEventListener('beforeunload', guardUnload));
 const reportRevision = ref(0);
 const recycleOpen = ref(false);
+const importOpen = ref(false);
 // 分組統計：表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
 const groupStart = ref(null); // { groupId, sumId }
 // field 為 null 時（工具列按鈕）：預設依第一個單選或連結欄分組，只算筆數。
@@ -56,11 +59,13 @@ function applyView(definition) {
 }
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const storedKeys = ref(null);
-const textField = computed(() => firstTextField(props.table));
-const reportDefinition = computed(() => ({ filters: [
-  ...(viewDefinition.value?.filters || []),
-  ...(search.value.trim() && textField.value ? [{ fieldId: textField.value.id, operator: 'contains', value: search.value.trim() }] : []),
-] }));
+// 工具列搜尋：後端比對所有文字、數字、日期、計算欄與單選名稱（不只第一個文字欄）。沒有文字欄的表不顯示搜尋框。
+const searchable = computed(() => fields.value.some(field => field.type === 'text'));
+const searchText = computed(() => searchable.value ? search.value.trim() : '');
+const reportDefinition = computed(() => ({
+  filters: [...(viewDefinition.value?.filters || [])],
+  ...(searchText.value ? { search: searchText.value } : {}),
+}));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const shownFields = computed(() => {
   if (viewDefinition.value?.visibleFieldIds) return viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean);
@@ -106,25 +111,42 @@ function onCalcPreview(update) {
   if (!calc.value) return;
   calc.value = { ...calc.value, ...update };
 }
-async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFieldId }) {
+async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFieldId, decimals }) {
   const current = calc.value;
   if (!current) return;
   calcBusy.value = true;
   try {
     const latest = await api(`/api/tables/${props.table.id}`);
+    // 小數位數另一支 API（同樣重算整張表）；跟算式一起套用時接在後面送。
+    const setDecimals = async (fieldId, version) => (await api(`/api/tables/${props.table.id}/fields/${fieldId}/decimals`, {
+      method: 'PUT', body: { decimals, expectedVersion: version },
+    }));
     if (current.field) {
-      const result = await api(`/api/tables/${props.table.id}/fields/${current.field.id}/formula`, {
-        method: 'PUT', body: { expression, expectedVersion: latest.version },
-      });
-      emit('table-updated', result.table);
-      showToast(`已更新「${current.field.label}」，重算 ${result.recomputed} 筆`);
+      let table = latest, recomputed = 0;
+      if (expression) {
+        const result = await api(`/api/tables/${props.table.id}/fields/${current.field.id}/formula`, {
+          method: 'PUT', body: { expression, expectedVersion: table.version },
+        });
+        table = result.table; recomputed = result.recomputed;
+      }
+      if (decimals !== undefined) {
+        const result = await setDecimals(current.field.id, table.version);
+        table = result.table; recomputed = Math.max(recomputed, result.recomputed);
+      }
+      emit('table-updated', table);
+      showToast(`已更新「${current.field.label}」，重算 ${recomputed} 筆`);
     } else {
       const fieldKey = allocateFieldKey(latest.fields.map(field => field.fieldKey));
       const formula = rollupLinkFieldId ? { rollupLinkFieldId, rollupSourceFieldId } : { expression };
-      const table = await api(`/api/tables/${props.table.id}/fields`, {
+      let table = await api(`/api/tables/${props.table.id}/fields`, {
         method: 'POST',
         body: { fieldKey, label, type: 'formula', required: false, ...formula, expectedVersion: latest.version },
       });
+      if (decimals != null) {
+        const created = table.fields.find(field => field.fieldKey === fieldKey);
+        try { table = (await setDecimals(created.id, table.version)).table; }
+        catch (error) { showToast(`已新增「${label}」，小數位數沒有套用：${error.message}`, 'error'); }
+      }
       // 已存過個人顯示欄位時，把新欄加進去，否則建完會看不到。
       if (Array.isArray(storedKeys.value)) {
         storedKeys.value = [...storedKeys.value, fieldKey];
@@ -246,12 +268,13 @@ async function loadTotals() {
     const result = await api(`/api/tables/${props.table.id}/reports/totals`, {
       method: 'POST', body: { definition, fieldIds: totalFields.value.map(field => field.id) },
     });
-    if (seq === totalsSeq) totals.value = { count: result.count, sums: result.sums || {}, filtered: definition.filters.length > 0 };
+    if (seq === totalsSeq) totals.value = { count: result.count, sums: result.sums || {}, filtered: definition.filters.length > 0 || !!definition.search };
   } catch {
     if (seq === totalsSeq) totals.value = null; // 合計讀不到不影響資料，下次重新讀取時再試
   }
 }
-const numberText = value => value == null ? '' : Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 }).replace(/,/g, '');
+const numberText = (value, field) => value == null ? '' : field?.type === 'formula' && field.decimals != null
+  ? fixedNumber(field, value) : Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 }).replace(/,/g, '');
 watch(() => totalFields.value.map(field => field.id).join(','), () => loadTotals());
 watch(reportRevision, () => loadTotals());
 
@@ -282,14 +305,10 @@ async function load() {
       sortBy: 'createdAt',
       sortDirection: 'ascending',
     };
-    if (search.value.trim() && textField.value) {
-      query.searchField = textField.value.fieldKey;
-      query.search = search.value.trim();
-    }
     let result;
-    if (viewDefinition.value) {
-      const definition = JSON.parse(JSON.stringify(viewDefinition.value));
-      if (search.value.trim() && textField.value) definition.filters = [...(definition.filters || []), { fieldId: textField.value.id, operator: 'contains', value: search.value.trim() }];
+    if (viewDefinition.value || searchText.value) {
+      const definition = viewDefinition.value ? JSON.parse(JSON.stringify(viewDefinition.value)) : {};
+      if (searchText.value) definition.search = searchText.value;
       result = await api(`/api/tables/${props.table.id}/records/query`, { method: 'POST', body: { definition, page: page.value, pageSize } });
     } else result = await api(`/api/tables/${props.table.id}/records?${buildQuery(query)}`);
     if (seq !== loadSeq) return;
@@ -376,6 +395,7 @@ watch(search, () => {
 });
 watch(() => props.table.id, () => {
   recycleOpen.value = false;
+  importOpen.value = false;
   viewDefinition.value = null;
   page.value = 1;
   search.value = '';
@@ -389,7 +409,7 @@ onMounted(() => {
   collapsedLinks.value = readCollapsed();
   load();
 });
-defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || mainGrid.value?.hasPendingRow() || false, allowViewUnload: value => { unloadAllowed = value; viewPanel.value?.allowUnload(value); } });
+defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, openImport: () => { importOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || mainGrid.value?.hasPendingRow() || false, allowViewUnload: value => { unloadAllowed = value; viewPanel.value?.allowUnload(value); } });
 </script>
 
 <template>
@@ -397,14 +417,13 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
     <ViewPanel ref="viewPanel" :key="table.id" :table="table" :default-ids="personalIds" @apply="applyView" @personal-ids="savePersonalIds">
       <template #search>
         <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
-        <label v-if="textField" class="toolbar-search">
-          <span class="visually-hidden">{{ textField ? `搜尋 ${textField.label}` : '搜尋資料' }}</span>
+        <label v-if="searchable" class="toolbar-search">
+          <span class="visually-hidden">搜尋資料</span>
           <input
             v-model="search"
             class="form-control"
             type="search"
-            :placeholder="textField ? `搜尋 ${textField.label}` : '沒有可搜尋的文字欄'"
-            :disabled="!textField">
+            placeholder="搜尋">
         </label>
       </template>
       <template #actions>
@@ -412,6 +431,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
       </template>
     </ViewPanel>
     <RecycleBin v-if="recycleOpen" :table="table" @close="recycleOpen = false" @restored="reportRevision++; load(); emit('changed')" />
+    <RecordImportPanel v-if="importOpen" :table="table" @close="importOpen = false" @imported="reportRevision++; load(); emit('changed')" />
     <SidePanel v-if="groupStart" title="分組統計" wide @close="groupStart = null">
       <ReportPanel :table="table" :definition="reportDefinition" :revision="reportRevision" :start="groupStart"
         @edit-filters="groupStart = null; viewPanel?.openSettings()" @open-dashboard="groupStart = null; emit('open-dashboard')" />
@@ -495,8 +515,8 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         <template v-if="totals && items.length" #footer-cell="{ field }">
           <button v-if="isTotalField(field)" class="grid-total" type="button"
             :class="{ active: inspected?.total && inspected.fieldId === field.id }"
-            :aria-label="`${field.label}合計 ${numberText(totals.sums[field.id])}`"
-            @click="inspectTotal(field)">{{ numberText(totals.sums[field.id]) }}</button>
+            :aria-label="`${field.label}合計 ${numberText(totals.sums[field.id], field)}`"
+            @click="inspectTotal(field)">{{ numberText(totals.sums[field.id], field) }}</button>
         </template>
       </DataGrid>
       <div class="d-flex justify-content-between align-items-center px-3 py-2">

@@ -148,7 +148,7 @@ try {
     await page.locator('.grid-table thead th', { hasText: '數量' }).waitFor();
     assert.equal(await page.locator('.toolbar-search').count(), 0);
     await page.goto(`${base}/#table-${vendor.id}`); await page.reload();
-    await page.getByPlaceholder('搜尋 名稱').waitFor();
+    await page.getByPlaceholder('搜尋', { exact: true }).waitFor();
   });
 
   await step('帶入欄的設定寫出從哪個連結欄帶入，點了打開那個連結欄', async () => {

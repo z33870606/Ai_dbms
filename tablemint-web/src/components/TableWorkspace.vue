@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
-import { canEditRecords, canManageSchema, displayFieldOf } from '../store';
+import { canEditRecords, canManageSchema, displayFieldOf, showToast } from '../store';
+import { downloadWorkbook } from '../api';
 import { displayFieldTypes } from '../fieldBatch';
 import SidePanel from './SidePanel.vue';
 import FieldList from './FieldList.vue';
@@ -21,6 +22,21 @@ function openRecycle(event) {
   menu.open = false;
   menu.querySelector('summary').focus();
   records.value?.openRecycle();
+}
+function closeMenu(event) {
+  const menu = event.currentTarget.closest('details');
+  menu.open = false;
+  menu.querySelector('summary').focus();
+}
+function openImport(event) { closeMenu(event); records.value?.openImport(); }
+const exporting = ref(false);
+async function exportTable(event) {
+  closeMenu(event);
+  if (exporting.value) return;
+  exporting.value = true;
+  try { await downloadWorkbook([props.table.id], props.table.name); }
+  catch (caught) { showToast(caught.message, 'error'); }
+  finally { exporting.value = false; }
 }
 // 分組統計改在表頭「⋯ → 分組統計…」，不另設分頁。
 const modes = [{ id: 'records', label: '資料' }, { id: 'design', label: '設計' }, { id: 'automations', label: '流程' }];
@@ -69,10 +85,12 @@ defineExpose({
         @click="changeTab(mode.id)" @keydown="moveMode($event, index)">{{ mode.label }}</button>
     </nav>
 
-      <details v-if="canEditRecords()" class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
+      <details class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
         <summary class="btn btn-outline-secondary" aria-label="資料表選單">⋯</summary>
         <div class="table-actions-menu">
-          <button class="btn btn-link" type="button" @click="openRecycle($event)">回收區</button>
+          <button v-if="canEditRecords()" class="btn btn-link" type="button" @click="openImport($event)">匯入資料…</button>
+          <button class="btn btn-link" type="button" :disabled="exporting" @click="exportTable($event)">{{ exporting ? '匯出中…' : '匯出 Excel' }}</button>
+          <button v-if="canEditRecords()" class="btn btn-link" type="button" @click="openRecycle($event)">回收區</button>
           <button v-if="canManageSchema()" class="btn btn-link" type="button" @click="displayOpen = true; $event.currentTarget.closest('details').open = false">代表一筆資料的欄位…</button>
           <button v-if="canManageSchema()" class="btn btn-link text-danger" type="button" @click="$emit('delete-table'); $event.currentTarget.closest('details').open = false">刪除資料表</button>
         </div>

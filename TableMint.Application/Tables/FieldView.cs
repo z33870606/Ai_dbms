@@ -23,4 +23,5 @@ public sealed record FieldView(
     string? Expression = null,
     Guid? RollupLinkFieldId = null,
     Guid? RollupSourceFieldId = null,
-    bool IsDetail = false);
+    bool IsDetail = false,
+    int? Decimals = null);

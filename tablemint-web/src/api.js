@@ -30,7 +30,7 @@ const codeMessages = {
   spreadsheet_unreadable: '只能匯入 .xlsx 檔。',
   spreadsheet_too_large: '檔案不能超過 5 MB。',
   spreadsheet_too_wide: '欄位太多，最多 40 欄。',
-  spreadsheet_too_tall: '資料太多，最多 500 列。',
+  spreadsheet_too_tall: '資料太多，最多 2000 列。',
   spreadsheet_file_required: '請選擇一個 .xlsx 檔。',
   import_fields_required: '至少要留下一個欄位。',
   import_link_not_supported: '匯入時不能建立「連結其他資料表」欄位。',
@@ -63,6 +63,18 @@ const codeMessages = {
   batch_validation_failed: '有資料不符合欄位規則，整批都沒有寫入。',
   batch_version_conflict: '有資料剛被其他人修改，整批都沒有寫入。請重新載入後再試。',
   invalid_batch_size: '一次最多處理 200 列。',
+  field_in_use: '其他設定用到這欄，不能改類型。',
+  field_conversion_lossy: '有資料轉不過去，請重新檢查後再改。',
+  field_type_not_convertible: '只有文字、數字、日期、單選可以互相改類型。',
+  field_type_unchanged: '已經是這個類型。',
+  too_many_options: '不同的值太多（單選最多 200 個選項）。',
+  invalid_decimals: '小數位數要在 0 到 10 之間。',
+  decimals_require_formula: '只有計算欄可以設定小數位數。',
+  invalid_import_mapping: '欄位對應有誤，請重新選擇。',
+  invalid_import_rows: '檔案裡沒有可匯入的資料（最多 2000 列）。',
+  export_too_large: '每次匯出合計最多十萬筆。',
+  export_selection: '一次最多匯出 20 張資料表。',
+  table_too_large: '連到的資料表太大，無法比對名稱。',
 };
 
 export class ApiError extends Error {
@@ -129,7 +141,7 @@ export function buildQuery(params) {
   return query.toString();
 }
 
-export async function downloadWorkbook(tableIds) {
+export async function downloadWorkbook(tableIds, name = 'TableMint') {
   const request = authClient ? authClient.fetch.bind(authClient) : fetch;
   const headers = { 'Content-Type': 'application/json' };
   if (workspaceId) headers['X-Workspace-Id'] = workspaceId;
@@ -141,7 +153,7 @@ export async function downloadWorkbook(tableIds) {
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement('a');
   link.href = url;
-  link.download = 'TableMint.xlsx';
+  link.download = `${String(name).replace(/[\/:*?"<>|]/g, '_')}.xlsx`;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

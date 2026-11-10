@@ -13,7 +13,7 @@ public sealed record SpreadsheetPreview(
 public static class SpreadsheetPreviewBuilder
 {
     public const int MaxColumns = 40;
-    public const int MaxDataRows = 500;
+    public const int MaxDataRows = 2000;
 
     public static SpreadsheetPreview Build(
         string? suggestedName,

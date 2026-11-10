@@ -53,6 +53,30 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
         return new WorkspaceInvitation(row.Id, workspaceId, role, row.ExpiresAt, token);
     }
 
+    public async Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(
+        Guid workspaceId,
+        CancellationToken cancellationToken)
+    {
+        var now = clock.UtcNow;
+        return await dbContext.WorkspaceInvitations.AsNoTracking()
+            .Where(row => row.WorkspaceId == workspaceId && row.AcceptedAt == null && row.ExpiresAt > now)
+            .OrderBy(row => row.CreatedAt)
+            .Select(row => new PendingInvitation(row.Id, row.Role, row.CreatedAt, row.ExpiresAt))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task RevokeInvitationAsync(
+        Guid workspaceId,
+        Guid invitationId,
+        CancellationToken cancellationToken)
+    {
+        var removed = await dbContext.WorkspaceInvitations
+            .Where(row => row.Id == invitationId && row.WorkspaceId == workspaceId && row.AcceptedAt == null)
+            .ExecuteDeleteAsync(cancellationToken);
+        if (removed == 0)
+            throw new NotFoundException("invitation_not_found", "Invitation was not found.");
+    }
+
     public async Task<WorkspaceAccess> AcceptInvitationAsync(
         string token,
         string userId,

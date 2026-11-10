@@ -1,21 +1,26 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { lookupPayloads, lookupReadableTypes } from '../fieldBatch';
+import { api } from '../api';
+import { conversionSummary, convertibleTypes, fieldTypeNames, usageText } from '../fieldTypes';
 import { fieldTypeLabel, getTable, store } from '../store';
 import FormulaEditor from './FormulaEditor.vue';
+import FieldRules from './FieldRules.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
   field: { type: Object, required: true },
   busy: { type: Boolean, default: false },
 });
-const emit = defineEmits(['rename', 'remove', 'change-formula', 'add-lookups', 'open-table', 'open-field', 'close']);
+const emit = defineEmits(['rename', 'remove', 'change-formula', 'change-decimals', 'convert', 'update-rules', 'save-preset', 'add-lookups', 'open-table', 'open-field', 'close']);
 const label = ref(props.field.label);
 const expression = ref(props.field.expression || '');
 const formulaValid = ref(false);
 const picked = ref([]);
 const baseline = JSON.stringify({ label:label.value, expression:expression.value });
-const hasDraft = () => baseline !== JSON.stringify({ label:label.value, expression:expression.value }) || picked.value.length > 0;
+const rules = ref(null);
+const hasRules = computed(() => !['formula', 'lookup'].includes(props.field.type));
+const hasDraft = () => baseline !== JSON.stringify({ label:label.value, expression:expression.value }) || picked.value.length > 0 || newType.value !== props.field.type || !!rules.value?.hasDraft();
 const pending = ref(null), warning = ref(null);
 async function request(action, value) {
   const otherDraft = picked.value.length > 0 ||
@@ -27,6 +32,42 @@ async function request(action, value) {
 }
 function confirmAction() { const action = pending.value; pending.value = null; emit(action.action, action.value); }
 defineExpose({ hasDraft });
+// 改類型：選了新類型先由後端試算（不寫入），寫出會轉幾筆、清空幾筆，按「改成…」才真的轉。
+const canConvert = computed(() => convertibleTypes.includes(props.field.type));
+const newType = ref(props.field.type);
+const preview = ref(null), previewError = ref(''), previewing = ref(false);
+let previewSeq = 0;
+async function runPreview(type) {
+  preview.value = null; previewError.value = '';
+  if (type === props.field.type) return;
+  const seq = ++previewSeq;
+  previewing.value = true;
+  try {
+    const result = await api(`/api/tables/${props.table.id}/fields/${props.field.id}/convert`, {
+      method: 'POST', body: { type, expectedVersion: props.table.version, dryRun: true },
+    });
+    if (seq === previewSeq) preview.value = result;
+  } catch (error) {
+    if (seq === previewSeq) previewError.value = error.body?.code === 'field_in_use' ? usageText(error.body.usages) : error.message;
+  } finally {
+    if (seq === previewSeq) previewing.value = false;
+  }
+}
+watch(newType, runPreview);
+// 載入最新結構後（例如 409）重新試算，避免照舊的筆數清空資料。
+watch(() => props.table.version, () => { if (newType.value !== props.field.type) runPreview(newType.value); });
+const previewText = computed(() => conversionSummary(preview.value, newType.value));
+function convert() {
+  if (!preview.value) return;
+  emit('convert', { type: newType.value, clearInvalid: preview.value.failed > 0 });
+}
+// 小數位數：選了就套用並重算（後端存四捨五入後的值）。
+const decimalChoices = [0, 1, 2, 3, 4, 6];
+function changeDecimals(event) {
+  const value = event.target.value === '' ? null : Number(event.target.value);
+  if (value !== (props.field.decimals ?? null)) emit('change-decimals', value);
+}
+
 // 帶入欄：寫出從哪個連結欄帶入，點了打開那個連結欄的設定（要多帶或取消帶入都在那裡）。
 const lookupLink = computed(() => props.field.type === 'lookup' ? props.table.fields.find(item => item.id === props.field.lookupSourceFieldId) || null : null);
 function keepEditing() { pending.value = null; }
@@ -84,12 +125,31 @@ function addLookups() {
       <button class="btn btn-link" type="button" @click="$emit('open-field', lookupLink)">{{ lookupLink.label }}</button>
       <span class="text-secondary">帶入</span>
     </p>
+    <div v-else-if="canConvert" class="field-type-change">
+      <label class="field-inline-row">
+        <span class="small text-secondary">類型</span>
+        <select v-model="newType" class="form-select form-select-sm" aria-label="欄位類型">
+          <option v-for="type in convertibleTypes" :key="type" :value="type">{{ fieldTypeNames[type] }}</option>
+        </select>
+      </label>
+      <template v-if="newType !== field.type">
+        <p v-if="previewing" class="small text-secondary mb-1" role="status">檢查資料中…</p>
+        <p v-else-if="previewError" class="small text-danger mb-1" role="alert">{{ previewError }}</p>
+        <p v-else-if="preview" class="small mb-1" role="status">{{ previewText }}</p>
+        <div class="d-flex gap-2">
+          <button class="btn btn-mint btn-sm" type="button" :disabled="busy || !preview" @click="convert">改成{{ fieldTypeNames[newType] }}</button>
+          <button class="btn btn-outline-secondary btn-sm" type="button" @click="newType = field.type">取消</button>
+        </div>
+      </template>
+    </div>
     <p v-else class="small text-secondary">類型：{{ typeName }}</p>
     <p v-if="rollupText" class="field-rollup-summary">{{ rollupText }}</p>
     <form class="field-rename" @submit.prevent="label.trim() && request('rename', label.trim())">
       <input v-model="label" class="form-control" required maxlength="200" aria-label="欄位名稱">
       <button class="btn btn-mint" type="submit" :disabled="busy || !label.trim() || label.trim() === field.label">改名稱</button>
     </form>
+
+    <FieldRules v-if="hasRules" ref="rules" :key="`${field.id}-${table.version}`" class="mt-3" :field="field" :busy="busy" @save="$emit('update-rules', $event)" />
 
     <form v-if="field.type === 'formula' && field.expression" class="mt-3" @submit.prevent="formulaValid && expression !== field.expression && request('change-formula', expression)">
       <span class="small fw-semibold">算式</span>
@@ -98,6 +158,14 @@ function addLookups() {
         <button class="btn btn-mint btn-sm" type="submit" :disabled="busy || !formulaValid || expression === field.expression">儲存並重算</button>
       </div>
     </form>
+
+    <label v-if="field.type === 'formula'" class="field-inline-row mt-3">
+      <span class="small fw-semibold">小數位數</span>
+      <select class="form-select form-select-sm" aria-label="小數位數" :disabled="busy" @change="changeDecimals">
+        <option value="" :selected="field.decimals == null">不限</option>
+        <option v-for="n in decimalChoices" :key="n" :value="n" :selected="field.decimals === n">{{ n === 0 ? '整數' : `${n} 位` }}</option>
+      </select>
+    </label>
 
     <fieldset v-if="isLink && !field.isDetail" class="field-lookups">
       <legend class="form-legend">自動帶入</legend>
@@ -119,6 +187,7 @@ function addLookups() {
     </fieldset>
 
     <div class="field-settings-actions mt-3">
+      <button v-if="canConvert" class="btn btn-outline-secondary btn-sm" type="button" :disabled="busy" @click="$emit('save-preset')">存成常用欄位</button>
       <button class="btn btn-outline-danger btn-sm ms-auto" type="button" :disabled="busy" @click="request('remove')">刪除欄位</button>
     </div>
   </fieldset></div>

@@ -115,13 +115,14 @@ public sealed class TransferTests
         var table = await tables.CreateAsync(new("Export/Test", [AddFieldRequest.Text("code", "Code", false, 1)]));
         for (var index = 0; index < 101; index++)
             await records.CreateAsync(table.Id, new(J(new { code = index == 0 ? "=1+1" : $"00{index}" })));
-        var export = new WorkbookExport(tables, records, db);
+        var export = new WorkbookExport(tables, records, db, new PostgresTableRepository(db), new Tenant(tenant));
         var bytes = await export.ExportAsync([table.Id], default);
         using var workbook = new XLWorkbook(new MemoryStream(bytes));
         var sheet = workbook.Worksheet(1);
         Assert.Equal(102, sheet.LastRowUsed()!.RowNumber());
         Assert.Contains(sheet.Column(1).CellsUsed(), cell => cell.GetString() == "=1+1" && !cell.HasFormula);
-        var other = new WorkbookExport(Tables(db, Guid.NewGuid()), records, db);
+        var outsider = Guid.NewGuid();
+        var other = new WorkbookExport(Tables(db, outsider), records, db, new PostgresTableRepository(db), new Tenant(outsider));
         await Assert.ThrowsAsync<NotFoundException>(() => other.ExportAsync([table.Id], default));
     }
 }

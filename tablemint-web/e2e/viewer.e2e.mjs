@@ -40,6 +40,12 @@ const groupFrom=async label=>{const th=page.locator('.grid-table thead th').filt
  const createdEntry=await page.locator('.side-panel .history-item').first().innerText();assert.ok(createdEntry.startsWith('新增')&&createdEntry.includes(admin)&&createdEntry.includes('名稱：可讀不可改'),createdEntry);
  await page.getByRole('button',{name:'關閉',exact:true}).last().click();
  assert.equal(await page.getByRole('button',{name:'回收區',exact:true}).count(),0);
+ // 流程七：唯讀者的資料表「⋯」只有匯出，沒有匯入；直接呼叫匯入 API 回 403。
+ await page.getByLabel('資料表選單').click();
+ assert.equal(await page.getByRole('button',{name:'匯出 Excel',exact:true}).count(),1);
+ assert.equal(await page.getByRole('button',{name:'匯入資料…',exact:true}).count(),0);
+ await page.keyboard.press('Escape');
+ assert.equal((await page.request.post(base+`/api/tables/${table.id}/import-rows`,{data:{fieldIds:[],rows:[['x']]}})).status(),403);
  assert.equal((await page.request.get(base+`/api/tables/${table.id}/records/deleted`)).status(),403);
  assert.equal((await page.request.post(base+`/api/tables/${table.id}/records/${record.id}/restore`,{data:{expectedVersion:1}})).status(),403);
  await page.getByLabel('檢視',{exact:true}).selectOption(shared.id);

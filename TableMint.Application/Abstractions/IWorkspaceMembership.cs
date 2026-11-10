@@ -15,6 +15,17 @@ public interface IWorkspaceMembership
         string createdByUserId,
         CancellationToken cancellationToken);
 
+    /// <summary>還沒被接受、也還沒過期的邀請（不含 Token，連結只在建立時出現一次）。</summary>
+    Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(
+        Guid workspaceId,
+        CancellationToken cancellationToken);
+
+    /// <summary>作廢邀請：之後用這個連結加入會回 invitation_not_found。已接受或不存在回 404。</summary>
+    Task RevokeInvitationAsync(
+        Guid workspaceId,
+        Guid invitationId,
+        CancellationToken cancellationToken);
+
     Task<WorkspaceAccess> AcceptInvitationAsync(
         string token,
         string userId,
@@ -54,6 +65,12 @@ public sealed record WorkspaceInvitation(
     string Role,
     DateTimeOffset ExpiresAt,
     string Token);
+
+public sealed record PendingInvitation(
+    Guid Id,
+    string Role,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt);
 
 public static class WorkspaceRoles
 {

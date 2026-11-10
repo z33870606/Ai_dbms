@@ -78,7 +78,7 @@ public static class FormulaApplier
                 recordId,
                 formula,
                 cancellationToken);
-            values[formula.FieldKey] = NumberElement(sum);
+            values[formula.FieldKey] = NumberElement(RoundTo(formula, sum));
         }
 
         var lookupNumbers = await LookupNumbersAsync(
@@ -104,7 +104,7 @@ public static class FormulaApplier
 
             values[formula.FieldKey] = result is null
                 ? JsonSerializer.SerializeToElement<decimal?>(null)
-                : NumberElement(result.Value);
+                : NumberElement(RoundTo(formula, result.Value));
         }
 
         return JsonSerializer.SerializeToElement(values);
@@ -470,6 +470,10 @@ public static class FormulaApplier
         number = 0;
         return value.ValueKind is JsonValueKind.Number && value.TryGetDecimal(out number);
     }
+
+    /// <summary>欄位設了小數位數時四捨五入（遠離零，與 ROUND 相同），存入的就是畫面看到的數字。</summary>
+    public static decimal RoundTo(FieldDefinition formula, decimal value) =>
+        formula.Decimals is int decimals ? Math.Round(value, decimals, MidpointRounding.AwayFromZero) : value;
 
     private static JsonElement NumberElement(decimal value) =>
         value == decimal.Truncate(value) && value is >= long.MinValue and <= long.MaxValue

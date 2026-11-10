@@ -21,7 +21,7 @@ public static class CsvGridReader
             {
                 var values = parser.ReadFields() ?? [];
                 if (values.Length > SpreadsheetPreviewBuilder.MaxColumns || rows.Count > SpreadsheetPreviewBuilder.MaxDataRows)
-                    throw new RequestValidationException("spreadsheet_too_large", "CSV supports 500 data rows and 40 columns.");
+                    throw new RequestValidationException("spreadsheet_too_large", $"CSV supports {SpreadsheetPreviewBuilder.MaxDataRows} data rows and {SpreadsheetPreviewBuilder.MaxColumns} columns.");
                 rows.Add(values.Select(value => rows.Count == 0 ? SpreadsheetCell.FromText(value) : Cell(value)).ToArray());
             }
             return rows;
