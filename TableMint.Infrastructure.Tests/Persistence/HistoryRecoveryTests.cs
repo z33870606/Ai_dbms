@@ -140,6 +140,7 @@ public sealed class HistoryRecoveryTests
         // 母筆送審後鎖定：還原一筆連到它的明細等同新增明細，被簽核鎖擋下。
         var parent = (await records.GetAsync(s.Customers.Id, customer.Id))!;
         var approvals = new ApprovalManagement(new PostgresApprovalRepository(db), new PostgresRecordRepository(db), new PostgresTableRepository(db), new Tenant(s.Tenant), new Clock(), new EfUnitOfWork(db));
+        await tables.UpdateAsync(s.Customers.Id, new(null, (await tables.GetAsync(s.Customers.Id))!.Version, ApprovalEnabled: true));
         await approvals.TransitionAsync(s.Customers.Id, customer.Id, new("submit", parent.Version), "editor", false, default);
         var item = (await History(db, s.Tenant).ListDeletedAsync(s.Orders.Id, 1, 20, default)).Items.Single();
         Assert.False(item.Data.TryGetProperty("memo", out _)); // 刪除欄位時已從回收區資料一併移除

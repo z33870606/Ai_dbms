@@ -23,7 +23,8 @@ public sealed class FieldDefinition
         string? expression = null,
         Guid? rollupLinkFieldId = null,
         Guid? rollupSourceFieldId = null,
-        bool isDetail = false)
+        bool isDetail = false,
+        int? decimals = null)
     {
         Id = id;
         FieldKey = fieldKey;
@@ -46,7 +47,34 @@ public sealed class FieldDefinition
         RollupLinkFieldId = rollupLinkFieldId;
         RollupSourceFieldId = rollupSourceFieldId;
         IsDetail = type is FieldType.Link && isDetail;
+        Decimals = type is FieldType.Formula ? decimals : null;
     }
+
+    /// <summary>計算結果四捨五入到幾位小數（0–10）；null 表示不限。只對計算欄（含加總）有意義。</summary>
+    public int? Decimals { get; private set; }
+
+    public const int MaxDecimals = 10;
+
+    public void SetDecimals(int? decimals)
+    {
+        if (Type is not FieldType.Formula)
+        {
+            throw new InvalidOperationException("Only formula fields have decimals.");
+        }
+
+        Decimals = decimals;
+    }
+
+    /// <summary>以同一個 Id、FieldKey、名稱與位置建立另一種一般欄位，用於「改欄位類型」。</summary>
+    public FieldDefinition ConvertTo(FieldType type, bool required, IReadOnlyList<SelectOption> options) =>
+        type switch
+        {
+            FieldType.Text => CreateText(Id, FieldKey, Label, required, position: Position, isActive: IsActive),
+            FieldType.Number => CreateNumber(Id, FieldKey, Label, required, global::TableMint.Domain.Tables.NumberMode.Decimal, position: Position, isActive: IsActive),
+            FieldType.Date => CreateDate(Id, FieldKey, Label, required, Position, IsActive),
+            FieldType.SingleSelect => CreateSingleSelect(Id, FieldKey, Label, required, options, Position, IsActive),
+            _ => throw new InvalidOperationException($"Fields cannot be converted to {type}."),
+        };
 
     public Guid Id { get; }
 
@@ -289,7 +317,8 @@ public sealed class FieldDefinition
         Guid? rollupLinkFieldId = null,
         Guid? rollupSourceFieldId = null,
         int position = 0,
-        bool isActive = true) =>
+        bool isActive = true,
+        int? decimals = null) =>
         new(
             id,
             fieldKey,
@@ -310,7 +339,8 @@ public sealed class FieldDefinition
             lookupTargetFieldId: null,
             expression,
             rollupLinkFieldId,
-            rollupSourceFieldId);
+            rollupSourceFieldId,
+            decimals: decimals);
 
     public void Rename(string label) => Label = label;
 

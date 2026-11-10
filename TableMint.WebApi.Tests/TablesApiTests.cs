@@ -2115,12 +2115,37 @@ public sealed class TablesApiTests
                 Assert.Equal(HttpStatusCode.BadRequest, (await member.PostAsJsonAsync($"/api/tables/{id}/records/query", new { definition = new { }, page = 0 })).StatusCode);
             }
             if (role == "editor")
+            {
                 Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync($"/api/tables/{id}/records/{Guid.NewGuid()}/approval", new { action = "approve", expectedVersion = 1 })).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await member.PostAsJsonAsync($"/api/tables/{id}/records/{Guid.NewGuid()}/approval", new { action = "reopen", expectedVersion = 1 })).StatusCode);
+                // 開關簽核是結構設定，只有管理者可以。
+                var current = (await admin.GetFromJsonAsync<JsonElement>($"/api/tables/{id}")).GetProperty("version").GetInt32();
+                Assert.Equal(HttpStatusCode.Forbidden, (await member.PatchAsJsonAsync($"/api/tables/{id}", new { expectedVersion = current, approvalEnabled = true })).StatusCode);
+            }
         }
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.PostAsJsonAsync($"/api/tables/{id}/records/query", new { definition = new { } })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/views")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/automations")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/automations/logs")).StatusCode);
+
+        // 簽核開關：預設關閉，送審回 409 approval_disabled；管理者打開後設定隨資料表讀出（開啟後送審見 ApprovalSettingTests）。
+        var record = await (await admin.PostAsJsonAsync($"/api/tables/{id}/records", new { data = new { name = "簽核", qty = 1 } })).Content.ReadFromJsonAsync<JsonElement>();
+        var recordId = record.GetProperty("id").GetGuid();
+        Assert.False((await admin.GetFromJsonAsync<JsonElement>($"/api/tables/{id}")).GetProperty("approvalEnabled").GetBoolean());
+        var blocked = await admin.PostAsJsonAsync($"/api/tables/{id}/records/{recordId}/approval", new { action = "submit", expectedVersion = record.GetProperty("version").GetInt32() });
+        Assert.Equal(HttpStatusCode.Conflict, blocked.StatusCode);
+        Assert.Equal("approval_disabled", (await blocked.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        var tableVersion = (await admin.GetFromJsonAsync<JsonElement>($"/api/tables/{id}")).GetProperty("version").GetInt32();
+        var enabled = await admin.PatchAsJsonAsync($"/api/tables/{id}", new { expectedVersion = tableVersion, approvalEnabled = true });
+        Assert.Equal(HttpStatusCode.OK, enabled.StatusCode);
+        Assert.True((await enabled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("approvalEnabled").GetBoolean());
+        Assert.Equal(HttpStatusCode.Conflict, (await admin.PatchAsJsonAsync($"/api/tables/{id}", new { expectedVersion = tableVersion, approvalEnabled = false })).StatusCode);
+        Assert.True((await admin.GetFromJsonAsync<JsonElement>($"/api/tables/{id}")).GetProperty("approvalEnabled").GetBoolean());
+
+        // 刪除前檢查：可以刪回 204、不會真的刪；跨工作區 404。
+        Assert.Equal(HttpStatusCode.NoContent, (await admin.GetAsync($"/api/tables/{id}/records/{recordId}/delete-check")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync($"/api/tables/{id}/records/{recordId}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await outsider.GetAsync($"/api/tables/{id}/records/{recordId}/delete-check")).StatusCode);
     }
 
     private static async Task<Guid> CreateQuantityTableAsync(HttpClient client)
@@ -2252,6 +2277,12 @@ public sealed class TablesApiTests
                             access.Role,
                             default)))
                     .ToArray());
+
+        public Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(Guid workspaceId, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<PendingInvitation>>([]);
+
+        public Task RevokeInvitationAsync(Guid workspaceId, Guid invitationId, CancellationToken cancellationToken) =>
+            Task.CompletedTask;
 
         public Task<WorkspaceInvitation> CreateInvitationAsync(
             Guid workspaceId,

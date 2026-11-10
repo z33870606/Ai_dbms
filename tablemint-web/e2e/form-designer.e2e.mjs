@@ -20,9 +20,12 @@ const detail = () => page.locator('.record-detail-entry:visible');
 const field = name => detail().locator('label.form-field').filter({ hasText: name });
 const taipeiToday = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
 async function moveUp(locator, times) { for (let i = 0; i < times; i++) await locator.getByRole('button', { name: '往上移' }).click(); }
+// 表單設定在資料詳情裡：打開表單 →「調整版面」。
 async function openDesigner() {
-  await page.getByRole('button', { name: '設計', exact: true }).click();
-  await page.getByRole('button', { name: '表單設定', exact: true }).click();
+  if (await page.locator('.side-panel').count()) await page.getByRole('button', { name: '關閉資料詳情' }).click();
+  await page.getByRole('button', { name: '資料', exact: true }).click();
+  await page.getByRole('button', { name: '＋ 用表單新增', exact: true }).click();
+  await page.getByRole('button', { name: '調整版面', exact: true }).click();
 }
 
 try {
@@ -105,6 +108,7 @@ try {
   console.log('PASS save, reload persistence, field definitions untouched');
 
   // 實際新增：預設值帶入、隱藏的必填不擋。
+  await page.getByRole('button', { name: '關閉資料詳情' }).click(); await page.locator('.side-panel').waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '資料', exact: true }).click();
   await page.getByRole('button', { name: '＋ 用表單新增', exact: true }).click();
   await field('類型').waitFor();

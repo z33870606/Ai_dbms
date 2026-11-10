@@ -50,8 +50,8 @@ public static class AutomationRules
             throw new RequestValidationException("invalid_automation", "Use a supported trigger, at most 10 conditions, at most 10 field actions and 3 record creations, and at least one action.");
         if (definition.Trigger == "update") Writable(table, definition.TriggerFieldId ?? Guid.Empty);
         else if (definition.TriggerFieldId is not null) throw new RequestValidationException("invalid_automation", "Only update triggers can specify a changed field.");
-        if ((definition.Conditions ?? []).Any(c => c is null || c.Operator is not ("eq" or "gt" or "lt" or "empty")))
-            throw new RequestValidationException("invalid_automation", "Conditions support eq, gt, lt and empty.");
+        if ((definition.Conditions ?? []).Any(c => c is null || c.Operator is not ("eq" or "ne" or "gt" or "lt" or "empty" or "notEmpty")))
+            throw new RequestValidationException("invalid_automation", "Conditions support eq, ne, gt, lt, empty and notEmpty.");
         foreach (var condition in definition.Conditions ?? []) Writable(table, condition.FieldId);
         var ids = new HashSet<Guid>();
         var validator = new DynamicValidator();
@@ -147,8 +147,10 @@ public static class AutomationRules
     public static bool Matches(QueryFilter filter, JsonElement data)
     {
         var exists = data.TryGetProperty(filter.Key, out var value) && value.ValueKind != JsonValueKind.Null;
-        if (filter.Operator == "empty") return !exists || value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString());
-        if (!exists) return false;
+        var blank = !exists || value.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(value.GetString());
+        if (filter.Operator == "empty") return blank;
+        if (filter.Operator == "notEmpty") return !blank;
+        if (!exists) return filter.Operator == "ne";
         int comparison;
         if (filter.Value is decimal number)
         {
@@ -156,7 +158,7 @@ public static class AutomationRules
             comparison = actual.CompareTo(number);
         }
         else comparison = string.Compare(value.GetString(), (string?)filter.Value, StringComparison.Ordinal);
-        return filter.Operator switch { "eq" => comparison == 0, "gt" => comparison > 0, "lt" => comparison < 0, _ => false };
+        return filter.Operator switch { "eq" => comparison == 0, "ne" => comparison != 0, "gt" => comparison > 0, "lt" => comparison < 0, _ => false };
     }
 }
 public sealed class AutomationManagement(IAutomationStore store, ITableRepository tables, ITenantContext tenant)

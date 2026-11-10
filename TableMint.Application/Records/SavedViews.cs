@@ -34,7 +34,8 @@ public sealed class SavedViewManagement(IViewRepository views, ITableRepository 
                 ?? throw new NotFoundException("view_not_found", "View was not found.");
             if (existing.Version != request.ExpectedVersion) throw new ConflictException("view_version_conflict", "View has changed.");
         }
-        var view = new SavedView(id ?? Guid.NewGuid(), tenant.TenantId, tableId, request.Name.Trim(), request.Definition!, id is null ? 1 : request.ExpectedVersion + 1);
+        // 搜尋文字只在當下的畫面，不存進檢視。
+        var view = new SavedView(id ?? Guid.NewGuid(), tenant.TenantId, tableId, request.Name.Trim(), request.Definition! with { Search = null }, id is null ? 1 : request.ExpectedVersion + 1);
         await views.SaveAsync(view, id is null, token);
         return view;
     }

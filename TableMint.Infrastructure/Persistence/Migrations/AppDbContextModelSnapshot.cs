@@ -93,6 +93,9 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
+                    b.Property<int?>("Decimals")
+                        .HasColumnType("integer");
+
                     b.Property<string>("Expression")
                         .HasMaxLength(500)
                         .HasColumnType("character varying(500)");
@@ -225,6 +228,9 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("ApprovalEnabled")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -236,6 +242,10 @@ namespace TableMint.Infrastructure.Persistence.Migrations
 
                     b.Property<JsonElement?>("FormLayout")
                         .HasColumnType("jsonb");
+
+                    b.Property<Guid[]>("HiddenTotalFieldIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
 
                     b.Property<string>("Name")
                         .IsRequired()

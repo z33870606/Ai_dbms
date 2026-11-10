@@ -35,8 +35,8 @@ const moreItems = [
 ];
 // 子表格的數字欄：點了就加總進來。已有同樣的加總欄就直接放入；新計算欄的算式還空著時，這欄本身就是加總；
 // 否則先在這張表加一欄「小計加總」再放入算式（加總先算，算式可以再用它）。
+// 一般連結也算：例如供應商可以加「連到這裡的商品」筆數。子表格排前面。
 const sums = computed(() => subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
-  .filter(child => child.linkField.isDetail)
   .map(child => ({
     ...child,
     sources: [
@@ -69,10 +69,17 @@ function pickSum(child, source) {
     label: source.count ? `${child.table.name}筆數` : `${shortLabel(source.label)}加總`,
   });
 }
-const changed = computed(() => !props.field || toStored(text.value, activeFields.value).stored !== props.field.expression);
+// 小數位數跟算式一起按「套用／建立」才生效（後端存四捨五入後的值）。
+const decimals = ref(props.field?.decimals ?? '');
+const decimalChoices = [0, 1, 2, 3, 4, 6];
+const decimalsChanged = computed(() => String(decimals.value) !== String(props.field?.decimals ?? ''));
+const exprChanged = computed(() => !props.field || toStored(text.value, activeFields.value).stored !== props.field.expression);
+const changed = computed(() => exprChanged.value || decimalsChanged.value);
 const canApply = computed(() => !props.busy && !!name.value.trim() && (rollup.value
   ? true
   : valid.value && !checking.value && !!text.value.trim() && changed.value));
+const decimalsValue = () => decimals.value === '' ? null : Number(decimals.value);
+watch(decimals, () => emit('preview', { decimals: decimalsValue() }), { immediate: true });
 
 let lastCaret = null;
 function remember() {
@@ -139,10 +146,14 @@ onUnmounted(() => window.clearTimeout(timer));
 function apply() {
   if (!canApply.value) return;
   if (rollup.value) {
-    emit('apply', { label: name.value.trim(), rollupLinkFieldId: rollup.value.child.linkField.id, rollupSourceFieldId: rollup.value.source.id });
+    emit('apply', { label: name.value.trim(), rollupLinkFieldId: rollup.value.child.linkField.id, rollupSourceFieldId: rollup.value.source.id, decimals: decimalsValue() });
     return;
   }
-  emit('apply', { label: name.value.trim(), expression: toStored(text.value, activeFields.value).stored });
+  emit('apply', {
+    label: name.value.trim(),
+    expression: exprChanged.value ? toStored(text.value, activeFields.value).stored : null,
+    decimals: decimalsChanged.value || !props.field ? decimalsValue() : undefined,
+  });
 }
 function onKeydown(event) {
   if (event.key === 'Escape') { event.preventDefault(); emit('cancel'); }
@@ -190,10 +201,16 @@ function onKeydown(event) {
         <template v-else-if="!text.trim()">點或拖表頭放入欄位，按 Enter {{ field ? '套用' : '建立' }}</template>
         <template v-else-if="field && !changed">算式沒有改變</template>
       </span>
-      <button v-if="field" class="btn btn-sm btn-link ms-auto" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>
+      <label class="gfb-decimals ms-auto"><span>小數</span>
+        <select v-model="decimals" class="form-select form-select-sm" aria-label="小數位數">
+          <option value="">不限</option>
+          <option v-for="n in decimalChoices" :key="n" :value="n">{{ n === 0 ? '整數' : `${n} 位` }}</option>
+        </select>
+      </label>
+      <button v-if="field" class="btn btn-sm btn-link" type="button" @click="$emit('settings', field)">改名稱、刪除…</button>
     </div>
     <div v-for="child in sums" :key="child.linkField.id" class="gfb-row gfb-sums">
-      <span class="gfb-sums-label">子表格「{{ child.table.name }}」</span>
+      <span class="gfb-sums-label">{{ child.linkField.isDetail ? '子表格' : '連到這裡的' }}「{{ child.table.name }}」</span>
       <button v-for="source in child.sources" :key="source.id" class="btn btn-sm btn-light" type="button" :disabled="busy"
         :title="source.count ? `算每筆底下有幾列「${child.table.name}」` : `加總每筆底下「${child.table.name}」的「${source.label}」`"
         @mousedown.prevent @click="pickSum(child, source)">{{ source.count ? '筆數' : `Σ ${shortLabel(source.label)}` }}</button>

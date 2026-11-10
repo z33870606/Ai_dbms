@@ -8,6 +8,13 @@ const computed = new Set(['formula', 'lookup']);
 
 export const triggerNames = { create: '新增資料時', update: '欄位被修改時', submit: '送審時', approve: '核准時', reject: '退回時' };
 export const approvalTriggers = ['submit', 'approve', 'reject'];
+// 規則條件的說法與表單設定一致：沒填／有填，不說「為空」。
+export const conditionNames = { eq: '等於', ne: '不等於', gt: '大於', lt: '小於', empty: '沒填', notEmpty: '有填' };
+export const valuelessConditions = ['empty', 'notEmpty'];
+export function conditionOperators(field) {
+  const ops = ['eq', 'ne', 'empty', 'notEmpty'];
+  return ['number', 'date'].includes(field?.type) ? ['eq', 'ne', 'gt', 'lt', 'empty', 'notEmpty'] : ops;
+}
 
 export function sortRules(rules) {
   return [...rules].sort((a, b) => (a.id.toLowerCase() < b.id.toLowerCase() ? -1 : a.id.toLowerCase() > b.id.toLowerCase() ? 1 : 0));
@@ -60,8 +67,8 @@ export function describeRule(rule, fields, tables = []) {
   if (definition.trigger === 'update') trigger = `「${use(definition.triggerFieldId).name}」被修改時`;
   const conditions = (definition.conditions || []).map(c => {
     const info = use(c.fieldId);
-    const op = operatorNames[c.operator] || c.operator;
-    return c.operator === 'empty' ? `「${info.name}」${op}` : `「${info.name}」${op}「${formatValue(info.field, c.value)}」`;
+    const op = conditionNames[c.operator] || operatorNames[c.operator] || c.operator;
+    return valuelessConditions.includes(c.operator) ? `「${info.name}」${op}` : `「${info.name}」${op}「${formatValue(info.field, c.value)}」`;
   });
   const actions = (definition.actions || []).map(a => {
     const info = use(a.fieldId);

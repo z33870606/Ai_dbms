@@ -1,8 +1,9 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, visibleFieldKeys } from '../columns';
-import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, firstTextField, getTable, loadTables, recordLabel, showToast, store } from '../store';
+import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, getTable, loadTables, recordLabel, showToast, store } from '../store';
+import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
 import { fieldSource } from '../fieldSource';
 import DataGrid from './DataGrid.vue';
@@ -12,11 +13,12 @@ import ViewPanel from './ViewPanel.vue';
 import ReportPanel from './ReportPanel.vue';
 import SidePanel from './SidePanel.vue';
 import RecycleBin from './RecycleBin.vue';
+import RecordImportPanel from './RecordImportPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
 });
-const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'field-menu', 'table-updated', 'open-dashboard']);
+const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'add-link', 'field-menu', 'table-updated', 'open-dashboard']);
 
 const page = ref(1);
 const pageSize = 50;
@@ -27,9 +29,17 @@ const labels = ref({});
 const error = ref('');
 const loading = ref(false);
 const viewDefinition = ref(null);
-const viewPanel = ref(null);
+const viewPanel = ref(null), mainGrid = ref(null);
+// 新增列填了還沒建立：重新整理或關分頁前也要提醒（離開資料表的確認由 App 透過 hasViewDraft 處理）。
+let unloadAllowed = false;
+function guardUnload(event) {
+  if (!unloadAllowed && mainGrid.value?.hasPendingRow()) { event.preventDefault(); event.returnValue = ''; }
+}
+onMounted(() => window.addEventListener('beforeunload', guardUnload));
+onBeforeUnmount(() => window.removeEventListener('beforeunload', guardUnload));
 const reportRevision = ref(0);
 const recycleOpen = ref(false);
+const importOpen = ref(false);
 // 分組統計：表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
 const groupStart = ref(null); // { groupId, sumId }
 // field 為 null 時（工具列按鈕）：預設依第一個單選或連結欄分組，只算筆數。
@@ -39,14 +49,23 @@ function openGroup(field) {
   groupStart.value = numeric ? { sumId: field.id, groupId: firstGroup?.id || '' } : { sumId: '', groupId: field?.id || firstGroup?.id || '' };
 }
 watch(() => props.table.id, () => { groupStart.value = null; });
-function applyView(definition) { viewDefinition.value = definition; page.value = 1; load(); }
+// 只換了欄位順序或顯示欄位時不重讀資料（拖拉表頭不會閃一下「正在讀取」）。
+function applyView(definition) {
+  const query = d => JSON.stringify(d ? { ...d, visibleFieldIds: undefined } : null);
+  const same = query(definition) === query(viewDefinition.value);
+  viewDefinition.value = definition;
+  if (same) return;
+  page.value = 1; load();
+}
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const storedKeys = ref(null);
-const textField = computed(() => firstTextField(props.table));
-const reportDefinition = computed(() => ({ filters: [
-  ...(viewDefinition.value?.filters || []),
-  ...(search.value.trim() && textField.value ? [{ fieldId: textField.value.id, operator: 'contains', value: search.value.trim() }] : []),
-] }));
+// 工具列搜尋：後端比對所有文字、數字、日期、計算欄與單選名稱（不只第一個文字欄）。沒有文字欄的表不顯示搜尋框。
+const searchable = computed(() => fields.value.some(field => field.type === 'text'));
+const searchText = computed(() => searchable.value ? search.value.trim() : '');
+const reportDefinition = computed(() => ({
+  filters: [...(viewDefinition.value?.filters || [])],
+  ...(searchText.value ? { search: searchText.value } : {}),
+}));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
 const shownFields = computed(() => {
   if (viewDefinition.value?.visibleFieldIds) return viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean);
@@ -92,25 +111,42 @@ function onCalcPreview(update) {
   if (!calc.value) return;
   calc.value = { ...calc.value, ...update };
 }
-async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFieldId }) {
+async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFieldId, decimals }) {
   const current = calc.value;
   if (!current) return;
   calcBusy.value = true;
   try {
     const latest = await api(`/api/tables/${props.table.id}`);
+    // 小數位數另一支 API（同樣重算整張表）；跟算式一起套用時接在後面送。
+    const setDecimals = async (fieldId, version) => (await api(`/api/tables/${props.table.id}/fields/${fieldId}/decimals`, {
+      method: 'PUT', body: { decimals, expectedVersion: version },
+    }));
     if (current.field) {
-      const result = await api(`/api/tables/${props.table.id}/fields/${current.field.id}/formula`, {
-        method: 'PUT', body: { expression, expectedVersion: latest.version },
-      });
-      emit('table-updated', result.table);
-      showToast(`已更新「${current.field.label}」，重算 ${result.recomputed} 筆`);
+      let table = latest, recomputed = 0;
+      if (expression) {
+        const result = await api(`/api/tables/${props.table.id}/fields/${current.field.id}/formula`, {
+          method: 'PUT', body: { expression, expectedVersion: table.version },
+        });
+        table = result.table; recomputed = result.recomputed;
+      }
+      if (decimals !== undefined) {
+        const result = await setDecimals(current.field.id, table.version);
+        table = result.table; recomputed = Math.max(recomputed, result.recomputed);
+      }
+      emit('table-updated', table);
+      showToast(`已更新「${current.field.label}」，重算 ${recomputed} 筆`);
     } else {
       const fieldKey = allocateFieldKey(latest.fields.map(field => field.fieldKey));
       const formula = rollupLinkFieldId ? { rollupLinkFieldId, rollupSourceFieldId } : { expression };
-      const table = await api(`/api/tables/${props.table.id}/fields`, {
+      let table = await api(`/api/tables/${props.table.id}/fields`, {
         method: 'POST',
         body: { fieldKey, label, type: 'formula', required: false, ...formula, expectedVersion: latest.version },
       });
+      if (decimals != null) {
+        const created = table.fields.find(field => field.fieldKey === fieldKey);
+        try { table = (await setDecimals(created.id, table.version)).table; }
+        catch (error) { showToast(`已新增「${label}」，小數位數沒有套用：${error.message}`, 'error'); }
+      }
       // 已存過個人顯示欄位時，把新欄加進去，否則建完會看不到。
       if (Array.isArray(storedKeys.value)) {
         storedKeys.value = [...storedKeys.value, fieldKey];
@@ -127,8 +163,24 @@ async function applyCalc({ label, expression, rollupLinkFieldId, rollupSourceFie
     calcBusy.value = false;
   }
 }
+// 主格線最後的「▤ 子表格」欄：每個子表格一欄，表頭選單列出可加總的數字欄與筆數（已有的標出名稱）。
+const detailColumns = computed(() => subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
+  .filter(child => child.linkField.isDetail)
+  .map(child => {
+    const existing = sourceId => props.table.fields.find(field => field.isActive && field.type === 'formula'
+      && field.rollupLinkFieldId === child.linkField.id && field.rollupSourceFieldId === sourceId)?.label || '';
+    return {
+      ...child,
+      sources: [
+        ...child.table.fields.filter(field => field.isActive && ['number', 'formula'].includes(field.type))
+          .map(field => ({ id: field.id, label: field.label, existing: existing(field.id) })),
+        { id: child.linkField.id, label: '筆數', count: true, existing: existing(child.linkField.id) },
+      ],
+    };
+  }));
 // 計算列裡點子表格的「Σ」而算式已有內容時：先加一欄加總（同新增欄位 API），再把它放進算式。
-async function addRollupForCalc({ linkField, sourceFieldId, label }) {
+// 從「▤ 子表格」欄表頭加的不放進算式，只加欄位。
+async function addRollupForCalc({ linkField, sourceFieldId, label }, insert = true) {
   if (calcBusy.value) return;
   calcBusy.value = true;
   try {
@@ -147,9 +199,12 @@ async function addRollupForCalc({ linkField, sourceFieldId, label }) {
     }
     emit('table-updated', table);
     await nextTick();
-    calcBar.value?.insert(`[${name}]`);
+    if (insert) calcBar.value?.insert(`[${name}]`);
     showToast(`已加上「${name}」欄`);
-    load();
+    await load();
+    // 從「▤」欄加的：直接選第一筆的新欄，ƒx 列示範它是怎麼加出來的。
+    const created = table.fields.find(field => field.fieldKey === fieldKey);
+    if (!insert && created && items.value.length) inspected.value = { fieldId: created.id, recordId: items.value[0].id, total: false };
   } catch (error) {
     showToast(error.message, 'error');
   } finally {
@@ -188,7 +243,21 @@ const hasSourceBar = computed(() => gridFields.value.some(field => ['formula', '
 
 // 底部合計列：數字欄的全部資料合計（跟著檢視條件與搜尋），由伺服器計算，不是只加目前這一頁。
 const totals = ref(null); // { count, sums: fieldId → 合計, filtered }
-const totalFields = computed(() => gridFields.value.filter(field => ['number', 'formula'].includes(field.type)));
+const hiddenTotals = computed(() => props.table.hiddenTotalFieldIds || []);
+const totalFields = computed(() => gridFields.value.filter(field => ['number', 'formula'].includes(field.type) && !hiddenTotals.value.includes(field.id)));
+// 表頭「⋯ → 不顯示合計／顯示合計」：存在資料表上，所有人看到的都一樣。
+async function toggleTotal(field) {
+  const hidden = hiddenTotals.value.includes(field.id);
+  const next = hidden ? hiddenTotals.value.filter(id => id !== field.id) : [...hiddenTotals.value, field.id];
+  try {
+    const table = await api(`/api/tables/${props.table.id}`, { method: 'PATCH', body: { expectedVersion: props.table.version, hiddenTotalFieldIds: next } });
+    emit('table-updated', table);
+    showToast(hidden ? `「${field.label}」顯示合計` : `「${field.label}」不顯示合計`);
+  } catch (caught) {
+    if (caught.status === 409) { emit('table-updated', await api(`/api/tables/${props.table.id}`)); showToast('資料表剛被改過，已重新載入，請再試一次。', 'error'); }
+    else showToast(caught.message, 'error');
+  }
+}
 const isTotalField = field => totalFields.value.some(item => item.id === field.id);
 let totalsSeq = 0;
 async function loadTotals() {
@@ -199,12 +268,13 @@ async function loadTotals() {
     const result = await api(`/api/tables/${props.table.id}/reports/totals`, {
       method: 'POST', body: { definition, fieldIds: totalFields.value.map(field => field.id) },
     });
-    if (seq === totalsSeq) totals.value = { count: result.count, sums: result.sums || {}, filtered: definition.filters.length > 0 };
+    if (seq === totalsSeq) totals.value = { count: result.count, sums: result.sums || {}, filtered: definition.filters.length > 0 || !!definition.search };
   } catch {
     if (seq === totalsSeq) totals.value = null; // 合計讀不到不影響資料，下次重新讀取時再試
   }
 }
-const numberText = value => value == null ? '' : Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 }).replace(/,/g, '');
+const numberText = (value, field) => value == null ? '' : field?.type === 'formula' && field.decimals != null
+  ? fixedNumber(field, value) : Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 }).replace(/,/g, '');
 watch(() => totalFields.value.map(field => field.id).join(','), () => loadTotals());
 watch(reportRevision, () => loadTotals());
 
@@ -235,14 +305,10 @@ async function load() {
       sortBy: 'createdAt',
       sortDirection: 'ascending',
     };
-    if (search.value.trim() && textField.value) {
-      query.searchField = textField.value.fieldKey;
-      query.search = search.value.trim();
-    }
     let result;
-    if (viewDefinition.value) {
-      const definition = JSON.parse(JSON.stringify(viewDefinition.value));
-      if (search.value.trim() && textField.value) definition.filters = [...(definition.filters || []), { fieldId: textField.value.id, operator: 'contains', value: search.value.trim() }];
+    if (viewDefinition.value || searchText.value) {
+      const definition = viewDefinition.value ? JSON.parse(JSON.stringify(viewDefinition.value)) : {};
+      if (searchText.value) definition.search = searchText.value;
       result = await api(`/api/tables/${props.table.id}/records/query`, { method: 'POST', body: { definition, page: page.value, pageSize } });
     } else result = await api(`/api/tables/${props.table.id}/records?${buildQuery(query)}`);
     if (seq !== loadSeq) return;
@@ -296,6 +362,15 @@ async function remove(record) {
   const children = subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
     .filter(child => child.linkField.isDetail).map(child => `「${child.table.name}」`);
   const note = children.length ? `底下${[...new Set(children)].join('、')}的資料會一起移到回收區，可一起還原。` : '可從回收區還原。';
+  const blocked = caught => {
+    const body = caught.body;
+    const target = body?.code === 'record_referenced' && body.referencingTableId && body.referencingRecordId
+      ? { tableId: body.referencingTableId, recordId: body.referencingRecordId } : null;
+    showToast(caught.message, 'error', target ? { label: '查看', run: () => emit('open-link', target) } : null);
+  };
+  // 先問能不能刪：被其他資料連到就直接說明，不先跳確認框。
+  try { await api(`/api/tables/${props.table.id}/records/${record.id}/delete-check`); }
+  catch (caught) { blocked(caught); return; }
   if (!await confirmAction(`刪除「${recordLabel(props.table, record, labels.value)}」？`, note)) return;
   try {
     await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
@@ -303,12 +378,7 @@ async function remove(record) {
     showToast('已移到回收區');
     emit('changed');
     await load();
-  } catch (caught) {
-    const body = caught.body;
-    const target = body?.code === 'record_referenced' && body.referencingTableId && body.referencingRecordId
-      ? { tableId: body.referencingTableId, recordId: body.referencingRecordId } : null;
-    showToast(caught.message, 'error', target ? { label: '查看', run: () => emit('open-link', target) } : null);
-  }
+  } catch (caught) { blocked(caught); }
 }
 
 async function onCreated() {
@@ -325,6 +395,7 @@ watch(search, () => {
 });
 watch(() => props.table.id, () => {
   recycleOpen.value = false;
+  importOpen.value = false;
   viewDefinition.value = null;
   page.value = 1;
   search.value = '';
@@ -338,7 +409,7 @@ onMounted(() => {
   collapsedLinks.value = readCollapsed();
   load();
 });
-defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || false, allowViewUnload: value => viewPanel.value?.allowUnload(value) });
+defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, openImport: () => { importOpen.value = true; }, load: () => { reportRevision.value++; return load(); }, hasViewDraft: () => viewPanel.value?.hasDraft() || mainGrid.value?.hasPendingRow() || false, allowViewUnload: value => { unloadAllowed = value; viewPanel.value?.allowUnload(value); } });
 </script>
 
 <template>
@@ -346,14 +417,13 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
     <ViewPanel ref="viewPanel" :key="table.id" :table="table" :default-ids="personalIds" @apply="applyView" @personal-ids="savePersonalIds">
       <template #search>
         <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
-        <label class="toolbar-search">
-          <span class="visually-hidden">{{ textField ? `搜尋 ${textField.label}` : '搜尋資料' }}</span>
+        <label v-if="searchable" class="toolbar-search">
+          <span class="visually-hidden">搜尋資料</span>
           <input
             v-model="search"
             class="form-control"
             type="search"
-            :placeholder="textField ? `搜尋 ${textField.label}` : '沒有可搜尋的文字欄'"
-            :disabled="!textField">
+            placeholder="搜尋">
         </label>
       </template>
       <template #actions>
@@ -361,6 +431,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
       </template>
     </ViewPanel>
     <RecycleBin v-if="recycleOpen" :table="table" @close="recycleOpen = false" @restored="reportRevision++; load(); emit('changed')" />
+    <RecordImportPanel v-if="importOpen" :table="table" @close="importOpen = false" @imported="reportRevision++; load(); emit('changed')" />
     <SidePanel v-if="groupStart" title="分組統計" wide @close="groupStart = null">
       <ReportPanel :table="table" :definition="reportDefinition" :revision="reportRevision" :start="groupStart"
         @edit-filters="groupStart = null; viewPanel?.openSettings()" @open-dashboard="groupStart = null; emit('open-dashboard')" />
@@ -401,6 +472,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @settings="$emit('field-menu', $event)"
         @open-record="$emit('edit', $event)" />
       <DataGrid
+        ref="mainGrid"
         :table="table"
         :fields="gridFields"
         :link-toggles="linkToggles"
@@ -419,6 +491,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         :calc="calc"
         @add-field="$emit('add-field')"
         @add-detail="$emit('add-detail')"
+        @add-link="$emit('add-link')"
         @add-calc="startCalc()"
         @calc-pick="calcBar?.insert(`[${$event.label}]`)"
         @calc-edit="startCalc($event)"
@@ -431,13 +504,19 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, load
         @sort="viewPanel?.sortBy($event.field.id, $event.direction)"
         @filter="viewPanel?.filterBy($event.id)"
         @group="openGroup"
+        :hidden-totals="hiddenTotals"
+        :can-reorder="true"
+        @reorder="viewPanel?.moveBefore($event.fieldId, $event.beforeId)"
+        :detail-columns="calc ? [] : detailColumns"
+        @add-rollup="addRollupForCalc($event, false)"
+        @toggle-total="toggleTotal"
         @inspect="onInspect">
-        <template v-if="totals && items.length" #footer-head><span class="grid-total-head">合計</span></template>
+        <template v-if="totals && items.length" #footer-head><span class="grid-total-head">合計（{{ totals.count }} 筆）</span></template>
         <template v-if="totals && items.length" #footer-cell="{ field }">
           <button v-if="isTotalField(field)" class="grid-total" type="button"
             :class="{ active: inspected?.total && inspected.fieldId === field.id }"
-            :aria-label="`${field.label}合計 ${numberText(totals.sums[field.id])}`"
-            @click="inspectTotal(field)">{{ numberText(totals.sums[field.id]) }}</button>
+            :aria-label="`${field.label}合計 ${numberText(totals.sums[field.id], field)}`"
+            @click="inspectTotal(field)">{{ numberText(totals.sums[field.id], field) }}</button>
         </template>
       </DataGrid>
       <div class="d-flex justify-content-between align-items-center px-3 py-2">

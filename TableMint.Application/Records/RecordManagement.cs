@@ -62,18 +62,43 @@ public sealed class RecordManagement(
     /// 一次建立或更新多筆 Record。先逐列驗證全部資料，任何一列不合法就整批拒絕；
     /// 驗證通過後在單一交易裡寫入，寫入中途發生版本衝突時整批回復。
     /// </summary>
-    public async Task<BatchRecordsResult> BatchAsync(
+    public Task<BatchRecordsResult> BatchAsync(
         Guid tableId,
         BatchRecordsRequest request,
+        CancellationToken cancellationToken = default) =>
+        BatchCoreAsync(tableId, request, MaxBatchSize, cancellationToken);
+
+    /// <summary>匯入到既有資料表一次最多的列數（全部同一交易，與批次相同的驗證）。</summary>
+    public const int MaxImportRows = 2000;
+
+    /// <summary>從檔案匯入多筆新資料：與批次貼上同一條驗證與交易，只是上限較大、紀錄來源為「匯入」。</summary>
+    public async Task<BatchRecordsResult> ImportRowsAsync(
+        Guid tableId,
+        IReadOnlyList<JsonElement> rows,
+        bool dryRun,
         CancellationToken cancellationToken = default)
+    {
+        using var source = ChangeAmbient.Use(ChangeSources.Import);
+        return await BatchCoreAsync(
+            tableId,
+            new BatchRecordsRequest(rows.Select(row => new BatchRecordOperation(null, null, row)).ToArray(), dryRun),
+            MaxImportRows,
+            cancellationToken);
+    }
+
+    private async Task<BatchRecordsResult> BatchCoreAsync(
+        Guid tableId,
+        BatchRecordsRequest request,
+        int maxRows,
+        CancellationToken cancellationToken)
     {
         using var source = ChangeAmbient.UseIfUnset(ChangeSources.Batch);
         var operations = request.Operations ?? [];
-        if (operations.Count is 0 or > MaxBatchSize)
+        if (operations.Count == 0 || operations.Count > maxRows)
         {
             throw new RequestValidationException(
                 "invalid_batch_size",
-                $"A batch must contain between 1 and {MaxBatchSize} rows.");
+                $"A batch must contain between 1 and {maxRows} rows.");
         }
 
         var table = await tables.GetAsync(tenantContext.TenantId, tableId, cancellationToken)
@@ -753,6 +778,24 @@ public sealed class RecordManagement(
                 return true;
             },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// 刪除前先問一次：會被擋下時直接回 record_referenced（與刪除相同的範圍與訊息），使用者不必先確認才知道不能刪。
+    /// 只讀不寫；真正刪除時仍在交易與工作區鎖內重查一次。
+    /// </summary>
+    public async Task CheckDeleteAsync(Guid tableId, Guid recordId, CancellationToken cancellationToken = default)
+    {
+        var tenantTables = await tables.ListAsync(tenantContext.TenantId, cancellationToken);
+        var table = tenantTables.SingleOrDefault(item => item.Id == tableId)
+            ?? throw new NotFoundException("table_not_found", "Table was not found.");
+        if (await records.GetAsync(tenantContext.TenantId, tableId, recordId, cancellationToken) is null)
+            throw new NotFoundException("record_not_found", "Record was not found.");
+        var plan = new List<(Table Table, Guid RecordId)>();
+        var deleting = new HashSet<Guid>();
+        await CollectCascadeAsync(tenantTables, table, recordId, plan, deleting, cancellationToken);
+        foreach (var (owner, id) in plan)
+            await EnsureNotReferencedAsync(tenantTables, owner.Id, id, deleting, cancellationToken);
     }
 
     /// <summary>PostgreSQL 時間只到微秒；先截斷，連同還原比對刪除時間才會相等。</summary>

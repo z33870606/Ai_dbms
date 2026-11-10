@@ -54,6 +54,28 @@ public sealed class WorkspaceMembersController(
                 invitation.Token));
     }
 
+    [HttpGet("api/workspaces/{workspaceId:guid}/invitations")]
+    [ProducesResponseType<IReadOnlyList<PendingInvitation>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<PendingInvitation>>> ListInvitations(
+        Guid workspaceId,
+        CancellationToken cancellationToken)
+    {
+        await RequireAccessAsync(workspaceId, adminOnly: true, cancellationToken);
+        return Ok(await membership.ListInvitationsAsync(workspaceId, cancellationToken));
+    }
+
+    [HttpDelete("api/workspaces/{workspaceId:guid}/invitations/{invitationId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> RevokeInvitation(
+        Guid workspaceId,
+        Guid invitationId,
+        CancellationToken cancellationToken)
+    {
+        await RequireAccessAsync(workspaceId, adminOnly: true, cancellationToken);
+        await membership.RevokeInvitationAsync(workspaceId, invitationId, cancellationToken);
+        return NoContent();
+    }
+
     [HttpPut("api/workspaces/{workspaceId:guid}/members/{userId}")]
     [ProducesResponseType<WorkspaceMemberView>(StatusCodes.Status200OK)]
     public async Task<ActionResult<WorkspaceMemberView>> UpdateRole(

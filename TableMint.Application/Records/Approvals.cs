@@ -10,26 +10,37 @@ namespace TableMint.Application.Records;
 public sealed record ApprovalRequest(string Action, int ExpectedVersion, string? Comment = null);
 public interface IApprovalRepository
 {
-    Task<ApprovalInfo> TransitionAsync(Guid tenantId, Guid tableId, Guid recordId, ApprovalRequest request, string actor, bool canReview, CancellationToken token);
+    /// <param name="enabled">資料表是否需要簽核；關閉時只擋送審。</param>
+    Task<ApprovalInfo> TransitionAsync(Guid tenantId, Guid tableId, Guid recordId, ApprovalRequest request, string actor, bool canReview, CancellationToken token, bool enabled = true);
 }
 public static class ApprovalRules
 {
-    public static ApprovalInfo Transition(ApprovalInfo? current, ApprovalRequest request, string actor, bool canReview, DateTimeOffset now)
+    /// <summary>
+    /// 送審（草稿／已退回 → 待審）只在這張表需要簽核時可用；撤回（待審 → 草稿）限送審者或管理者；
+    /// 核准、退回、重新開啟（已核准 → 草稿）限管理者。
+    /// </summary>
+    public static ApprovalInfo Transition(ApprovalInfo? current, ApprovalRequest request, string actor, bool canReview, DateTimeOffset now, bool enabled = true)
     {
         if (string.IsNullOrWhiteSpace(actor) || request.Comment?.Length > 2000)
             throw new RequestValidationException("invalid_approval", "Actor is required and comments are limited to 2000 characters.");
         var state = current?.State ?? "draft";
         var next = request.Action switch
         {
+            "submit" when !enabled => throw new ConflictException("approval_disabled", "This table does not use approval."),
             "submit" when state is "draft" or "rejected" => "pending",
+            "withdraw" when state == "pending" && (canReview || LastSubmitter(current) == actor) => "draft",
             "approve" when canReview && state == "pending" => "approved",
             "reject" when canReview && state == "pending" => "rejected",
+            "reopen" when canReview && state == "approved" => "draft",
             _ => throw new ConflictException("invalid_approval_transition", "Action is not allowed for the current state or role."),
         };
         if (next == "rejected" && string.IsNullOrWhiteSpace(request.Comment))
             throw new RequestValidationException("approval_comment_required", "A rejection requires a comment.");
-        return new(next, [.. current?.History ?? [], new(next, actor, now, request.Comment?.Trim())]);
+        return new(next, [.. current?.History ?? [], new(next, actor, now, request.Comment?.Trim(), request.Action)]);
     }
+
+    private static string? LastSubmitter(ApprovalInfo? current) =>
+        current?.History.LastOrDefault(e => e.State == "pending")?.Actor;
 }
 
 /// <summary>
@@ -51,9 +62,11 @@ public sealed class ApprovalManagement(
         transaction.ExecuteAsync(async token =>
         {
             await records.LockWorkspaceWritesAsync(tenant.TenantId, token);
-            var approval = await approvals.TransitionAsync(tenant.TenantId, tableId, recordId, request, actor, canReview, token);
-            if (automations is null || !AutomationRules.IsApprovalTrigger(request.Action)) return approval;
             var table = await tables.GetAsync(tenant.TenantId, tableId, token) ?? throw new NotFoundException("table_not_found", "Table was not found.");
+            if (request.Action == "submit" && !table.ApprovalEnabled)
+                throw new ConflictException("approval_disabled", "This table does not use approval.");
+            var approval = await approvals.TransitionAsync(tenant.TenantId, tableId, recordId, request, actor, canReview, token, table.ApprovalEnabled);
+            if (automations is null || !AutomationRules.IsApprovalTrigger(request.Action)) return approval;
             var record = await records.GetAsync(tenant.TenantId, tableId, recordId, token) ?? throw new NotFoundException("record_not_found", "Record was not found.");
             using var exemption = records.ExemptFromApprovalLock(recordId);
             using var source = ChangeAmbient.Use(ChangeSources.Automation);

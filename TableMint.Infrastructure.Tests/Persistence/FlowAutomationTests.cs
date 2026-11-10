@@ -33,6 +33,7 @@ public sealed class FlowAutomationTests
             AddFieldRequest.SingleSelect("kind", "類型", false, 1, [new("a", "檢查", true), new("b", "維修", true)]),
             AddFieldRequest.Text("title", "品項", true, 1), AddFieldRequest.Date("date", "出貨日", false, 1), AddFieldRequest.Text("status", "狀態", false, 1)]));
         var link = shipments.Fields[0].Id;
+        orders = await tables.UpdateAsync(orders.Id, new(null, orders.Version, ApprovalEnabled: true));
         orders = await tables.AddFieldAsync(orders.Id, AddFieldRequest.Formula("ships", "出貨筆數", orders.Version, null, link, link));
         return new(tenant, orders, shipments, orders.Fields[0].Id, orders.Fields[1].Id, orders.Fields[2].Id, orders.Fields[3].Id,
             link, shipments.Fields[1].Id, shipments.Fields[2].Id, shipments.Fields[3].Id, shipments.Fields[4].Id, orders.Fields[4].Id);

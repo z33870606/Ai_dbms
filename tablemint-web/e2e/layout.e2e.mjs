@@ -18,8 +18,8 @@ try {
   const record = await api(`/api/tables/${table.id}/records`, 'POST', { data: { name: '保留資料', qty: 7 } });
   await page.goto(base);
   await page.getByRole('link', { name: table.name, exact: true }).click();
-  await page.getByRole('button', { name: '設計', exact: true }).click();
-  await page.getByRole('button', { name: '表單設定', exact: true }).click();
+  await page.locator('.grid-open').first().click();
+  await page.getByRole('button', { name: '調整版面', exact: true }).click();
   const cards = page.locator('.layout-card');
   await cards.nth(1).dragTo(cards.nth(0), { sourcePosition: { x: 10, y: 10 }, targetPosition: { x: 10, y: 10 } });
   assert.match(await cards.first().innerText(), /數量/);
@@ -34,8 +34,8 @@ try {
   await page.getByText('表單設定已儲存。', { exact: true }).waitFor();
   console.log('PASS drag, widths, heading, live preview, save');
   await page.reload();
-  await page.getByRole('button', { name: '設計', exact: true }).click();
-  await page.getByRole('button', { name: '表單設定', exact: true }).click();
+  await page.locator('.grid-open').first().click();
+  await page.getByRole('button', { name: '調整版面', exact: true }).click();
   assert.equal(await page.getByLabel('群組名稱', { exact: true }).inputValue(), '基本資訊');
   assert.equal(await page.getByLabel('數量寬度').inputValue(), '2');
   const stored = await api(`/api/tables/${table.id}`);
@@ -52,8 +52,7 @@ try {
   await page.getByText('已載入最新表單設定。', { exact: true }).waitFor();
   assert.equal(await page.getByLabel('群組名稱', { exact: true }).inputValue(), '基本資訊');
   console.log('PASS conflict retains draft, explicit reload restores latest');
-  await page.getByRole('button', { name: '資料', exact: true }).click();
-  await page.locator('.grid-table tbody tr').first().locator('.grid-rowhead button').first().click();
+  await page.getByRole('button', { name: '回到表單', exact: true }).click();
   assert.equal(await page.locator('.side-panel .form-section-title').innerText(), '基本資訊');
   assert.match(await page.locator('.side-panel .record-fields .form-field').first().innerText(), /數量/);
   await page.screenshot({ path: 'e2e-layout.png', fullPage: true });

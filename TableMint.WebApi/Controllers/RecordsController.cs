@@ -137,6 +137,17 @@ public sealed class RecordsController(RecordManagement records, RecordHistoryMan
         return Ok(record);
     }
 
+    /// <summary>刪除前檢查：可以刪回 204；被其他資料連到時回 409 record_referenced（與刪除相同）。</summary>
+    [HttpGet("{recordId:guid}/delete-check")]
+    [Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteCheck(Guid tableId, Guid recordId, CancellationToken cancellationToken)
+    {
+        await records.CheckDeleteAsync(tableId, recordId, cancellationToken);
+        return NoContent();
+    }
+
     [HttpDelete("{recordId:guid}")]
     [Authorize(Policy = AuthorizationPolicies.EditRecords)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

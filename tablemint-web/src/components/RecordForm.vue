@@ -1,7 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
-import { allocateFieldKey, canManageSchema, getTable, loadTables, lookupDisplay, showToast, store } from '../store';
+import { canManageSchema, getTable, lookupDisplay, showToast, store } from '../store';
+import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtableTitle, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
@@ -189,37 +190,6 @@ watch(
   { immediate: true },
 );
 
-// 一鍵在上層加「加總／筆數」欄（沿用新增欄位 API 與後端規則），建好後更新上層的結構與值。
-const schemaBusy = ref(false);
-async function addRollup({ linkField, sourceFieldId, label }) {
-  if (schemaBusy.value) return;
-  schemaBusy.value = true;
-  try {
-    const latest = await api(`/api/tables/${props.table.id}`);
-    const taken = new Set(latest.fields.map(field => field.label));
-    let name = label;
-    for (let index = 2; taken.has(name); index++) name = `${label} ${index}`;
-    const updated = await api(`/api/tables/${props.table.id}/fields`, {
-      method: 'POST',
-      body: {
-        fieldKey: allocateFieldKey(latest.fields.map(field => field.fieldKey)),
-        label: name, type: 'formula', required: false,
-        rollupLinkFieldId: linkField.id, rollupSourceFieldId: sourceFieldId,
-        expectedVersion: latest.version,
-      },
-    });
-    store.tableCache[updated.id] = updated;
-    emit('schema-changed', updated);
-    await loadTables();
-    await nextTick();
-    await onChildChanged();
-    showToast(`已在「${props.table.name}」加上「${name}」`);
-  } catch (caught) {
-    showToast(caught.message, 'error');
-  } finally {
-    schemaBusy.value = false;
-  }
-}
 
 async function onChildChanged() {
   if (!props.record?.id) return;
@@ -325,7 +295,7 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
 <template>
   <form ref="formRef" class="record-fields" @submit.prevent="submit">
     <fieldset class="record-form-controls" :disabled="busy || preparing">
-    <ApprovalPanel ref="approvalRef" v-if="record && !preview" :table="table" :record="record" :dirty="hasDataDraft() || busy" @changed="syncRecord" />
+    <ApprovalPanel ref="approvalRef" v-if="record && !preview && (table.approvalEnabled || (record.approval?.state || 'draft') !== 'draft')" :table="table" :record="record" :dirty="hasDataDraft() || busy" @changed="syncRecord" />
     <template v-for="(item, index) in layout" :key="item.fieldId || `heading-${index}`">
     <h3 v-if="!item.fieldId && headingVisible(index)" class="wide h5 form-section-title">
       <button type="button" class="section-toggle" :class="{ closed: collapsed[index] }" :aria-expanded="String(!collapsed[index])" @click="toggleGroup(index)">{{ item.title }}</button>
@@ -354,7 +324,7 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
       <template v-else-if="field.type === 'lookup' || field.type === 'formula'">
         <input
           class="form-control lookup-value"
-          :value="field.type === 'formula' ? (values[field.fieldKey] || '') : (lookupText[field.fieldKey] || '')"
+          :value="field.type === 'formula' ? fixedNumber(field, values[field.fieldKey]) : (lookupText[field.fieldKey] || '')"
           disabled
           readonly
           tabindex="-1"
@@ -388,7 +358,6 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
       :reference="!child.linkField.isDetail"
       :parent-table="table"
       :parent-values="values"
-      @add-rollup="addRollup"
       @open-link="emit('open-source', $event)"
       @changed="onChildChanged" />
     <div v-if="!preview" class="wide d-flex justify-content-end gap-2 mt-2">

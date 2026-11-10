@@ -34,12 +34,18 @@ const groupFrom=async label=>{const th=page.locator('.grid-table thead th').filt
  assert.equal(await page.locator('.grid-delete').count(),0);
  await page.locator('.grid-table tbody td').first().dblclick();assert.equal(await page.locator('.grid-editor').count(),0);
  await page.locator('.grid-open').first().click();assert.ok(await page.locator('.side-panel .record-fields .form-field input').first().isDisabled());
- assert.equal(await page.getByRole('button',{name:'提交已儲存版本',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'送審',exact:true}).count(),0);
  // 第 8 階段：唯讀者可看修改紀錄（含建立者），但沒有回收區入口，直接呼叫回收區／還原 API 回 403。
  await page.locator('.side-panel .record-history summary').click();
  const createdEntry=await page.locator('.side-panel .history-item').first().innerText();assert.ok(createdEntry.startsWith('新增')&&createdEntry.includes(admin)&&createdEntry.includes('名稱：可讀不可改'),createdEntry);
  await page.getByRole('button',{name:'關閉',exact:true}).last().click();
  assert.equal(await page.getByRole('button',{name:'回收區',exact:true}).count(),0);
+ // 流程七：唯讀者的資料表「⋯」只有匯出，沒有匯入；直接呼叫匯入 API 回 403。
+ await page.getByLabel('資料表選單').click();
+ assert.equal(await page.getByRole('button',{name:'匯出 Excel',exact:true}).count(),1);
+ assert.equal(await page.getByRole('button',{name:'匯入資料…',exact:true}).count(),0);
+ await page.keyboard.press('Escape');
+ assert.equal((await page.request.post(base+`/api/tables/${table.id}/import-rows`,{data:{fieldIds:[],rows:[['x']]}})).status(),403);
  assert.equal((await page.request.get(base+`/api/tables/${table.id}/records/deleted`)).status(),403);
  assert.equal((await page.request.post(base+`/api/tables/${table.id}/records/${record.id}/restore`,{data:{expectedVersion:1}})).status(),403);
  await page.getByLabel('檢視',{exact:true}).selectOption(shared.id);
@@ -56,7 +62,7 @@ const groupFrom=async label=>{const th=page.locator('.grid-table thead th').filt
  console.log('PASS real viewer reads aggregate report and grouping without write controls');
  const deniedView=await page.request.post(base+`/api/tables/${table.id}/views`,{data:{name:'forbidden',definition:shared.definition}});assert.equal(deniedView.status(),403);
  await page.getByRole('button',{name:'流程',exact:true}).click();assert.equal(await page.getByRole('button',{name:'儲存規則',exact:true}).count(),0);
- await page.getByText('尚未建立規則。',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'＋ 新增規則',exact:true}).count(),0);await page.locator('.flow-pipeline').waitFor();
+ await page.getByText('還沒有規則。',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'＋ 新增規則',exact:true}).count(),0);
  const deniedRule=await page.request.post(base+`/api/tables/${table.id}/automations`,{data:{name:'forbidden',enabled:true,definition:{trigger:'create',conditions:[],actions:[{fieldId:table.fields[0].id,value:'blocked'}]}}});assert.equal(deniedRule.status(),403);
  const denied=await page.request.patch(base+`/api/tables/${table.id}/records/${record.id}`,{data:{data:{name:'forbidden'},expectedVersion:record.version}});assert.equal(denied.status(),403);
  console.log('PASS membership-backed viewer UI: no edit/create/delete/layout/approval/rule/recycle-bin controls, history readable; API returns 403. External Authgear login not tested.');

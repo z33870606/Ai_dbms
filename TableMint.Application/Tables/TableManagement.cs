@@ -113,11 +113,11 @@ public sealed class TableManagement
         UpdateTableRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField)
+        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField && request.ApprovalEnabled is null && request.HiddenTotalFieldIds is null)
         {
             throw new RequestValidationException(
                 "empty_table_update",
-                "Provide a new name or a display field.");
+                "Provide a new name, a display field or the approval setting.");
         }
 
         if (request.Name is not null)
@@ -140,10 +140,22 @@ public sealed class TableManagement
             }
         }
 
-        table.Configure(
-            request.Name ?? table.Name,
-            request.ClearDisplayField ? null : request.DisplayFieldId ?? table.DisplayFieldId,
-            clock.UtcNow);
+        if (request.HiddenTotalFieldIds is { } hidden)
+        {
+            if (hidden.Count > 100 || hidden.Any(id => !table.Fields.Any(field => field.Id == id && field.IsActive && field.Type is FieldType.Number or FieldType.Formula)))
+                throw new RequestValidationException("invalid_hidden_totals", "Hidden totals must be active number or formula fields of this table.");
+        }
+
+        var configure = request.Name is not null || request.DisplayFieldId is not null || request.ClearDisplayField;
+        if (configure)
+            table.Configure(
+                request.Name ?? table.Name,
+                request.ClearDisplayField ? null : request.DisplayFieldId ?? table.DisplayFieldId,
+                clock.UtcNow);
+        else
+            table.MarkChanged(clock.UtcNow);
+        if (request.ApprovalEnabled is bool approval) table.RestoreApproval(approval);
+        if (request.HiddenTotalFieldIds is { } hiddenTotals) table.RestoreHiddenTotals(hiddenTotals);
         await tables.UpdateAsync(table, cancellationToken);
 
         return ToView(table);
@@ -486,51 +498,99 @@ public sealed class TableManagement
 
             table.ChangeFormula(field.Id, expression, clock.UtcNow);
             await tables.UpdateAsync(table, token);
-
-            var recomputed = 0;
-            for (var page = 1; ; page++)
-            {
-                var batch = await records.QueryAsync(
-                    tenantContext.TenantId,
-                    table.Id,
-                    new RecordQuery(page, RecomputePageSize, RecordSortBy.CreatedAt, SortDirection.Ascending),
-                    token);
-                foreach (var record in batch.Items)
-                {
-                    var before = record.Data.Clone();
-                    JsonElement computed;
-                    try
-                    {
-                        computed = await FormulaApplier.ApplyAsync(
-                            tables, records, tenantContext.TenantId, table, record.Id, before, token);
-                    }
-                    catch (RecordValidationException error)
-                    {
-                        throw new RequestValidationException(
-                            "formula_recompute_failed",
-                            $"Existing record {record.Id:D} cannot be recalculated: {error.Errors.First().Message}");
-                    }
-
-                    if (JsonElement.DeepEquals(before, computed))
-                    {
-                        continue;
-                    }
-
-                    record.Update(computed, table.SchemaVersion, clock.UtcNow);
-                    await records.UpdateAsync(record, token);
-                    await FormulaApplier.RefreshParentsAsync(
-                        tables, records, tenantContext.TenantId, table, before, computed, clock.UtcNow, token);
-                    recomputed++;
-                }
-
-                if (batch.Items.Count < RecomputePageSize)
-                {
-                    break;
-                }
-            }
-
+            var recomputed = await RecomputeAllAsync(table, token);
             return new FormulaChangeResult(ToView(table), recomputed);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// 設定計算欄（含加總／筆數）結果的小數位數並重算整張表；null 表示不限。
+    /// 任一筆重算失敗就整批回復。
+    /// </summary>
+    public async Task<FormulaChangeResult> ChangeDecimalsAsync(
+        Guid tableId,
+        Guid fieldId,
+        ChangeDecimalsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (records is null)
+        {
+            throw new InvalidOperationException("Changing decimals requires record access.");
+        }
+
+        if (request.Decimals is < 0 or > FieldDefinition.MaxDecimals)
+        {
+            throw new RequestValidationException(
+                "invalid_decimals",
+                "Decimals must be between 0 and 10.");
+        }
+
+        return await transaction.ExecuteAsync(async token =>
+        {
+            using var source = ChangeAmbient.Use(ChangeSources.Schema);
+            var table = await GetTableOrThrowAsync(tableId, token);
+            EnsureCurrentVersion(table, request.ExpectedVersion);
+            var field = table.Fields.SingleOrDefault(candidate => candidate.Id == fieldId)
+                ?? throw new NotFoundException("field_not_found", "Field was not found.");
+            if (field.Type is not FieldType.Formula)
+            {
+                throw new RequestValidationException(
+                    "decimals_require_formula",
+                    "Only formula fields have decimals.");
+            }
+
+            table.SetDecimals(field.Id, request.Decimals, clock.UtcNow);
+            await tables.UpdateAsync(table, token);
+            var recomputed = await RecomputeAllAsync(table, token);
+            return new FormulaChangeResult(ToView(table), recomputed);
+        }, cancellationToken);
+    }
+
+    /// <summary>逐頁重算整張表的計算欄並連帶更新母表；任一筆失敗丟出 formula_recompute_failed。</summary>
+    private async Task<int> RecomputeAllAsync(Table table, CancellationToken token)
+    {
+        var recordRepository = records!;
+        var recomputed = 0;
+        for (var page = 1; ; page++)
+        {
+            var batch = await recordRepository.QueryAsync(
+                tenantContext.TenantId,
+                table.Id,
+                new RecordQuery(page, RecomputePageSize, RecordSortBy.CreatedAt, SortDirection.Ascending),
+                token);
+            foreach (var record in batch.Items)
+            {
+                var before = record.Data.Clone();
+                JsonElement computed;
+                try
+                {
+                    computed = await FormulaApplier.ApplyAsync(
+                        tables, recordRepository, tenantContext.TenantId, table, record.Id, before, token);
+                }
+                catch (RecordValidationException error)
+                {
+                    throw new RequestValidationException(
+                        "formula_recompute_failed",
+                        $"Existing record {record.Id:D} cannot be recalculated: {error.Errors.First().Message}");
+                }
+
+                if (JsonElement.DeepEquals(before, computed))
+                {
+                    continue;
+                }
+
+                record.Update(computed, table.SchemaVersion, clock.UtcNow);
+                await recordRepository.UpdateAsync(record, token);
+                await FormulaApplier.RefreshParentsAsync(
+                    tables, recordRepository, tenantContext.TenantId, table, before, computed, clock.UtcNow, token);
+                recomputed++;
+            }
+
+            if (batch.Items.Count < RecomputePageSize)
+            {
+                return recomputed;
+            }
+        }
     }
 
     private static AddFieldRequest BindLookupSource(
@@ -967,7 +1027,8 @@ public sealed class TableManagement
             request.Max is not null ||
             request.Options is not null ||
             request.Required is not null ||
-            request.Format is not null;
+            request.Format is not null ||
+            request.ReplaceLimits;
         if (request.Label is null && request.IsActive is null && request.IsDetail is null && !hasRuleChanges)
         {
             throw new RequestValidationException(
@@ -1051,7 +1112,8 @@ public sealed class TableManagement
                 request.Max,
                 request.Options,
                 clock.UtcNow,
-                request.IsDetail))
+                request.IsDetail,
+                request.ReplaceLimits))
         {
             throw new NotFoundException(
                 "field_not_found",
@@ -1077,8 +1139,8 @@ public sealed class TableManagement
         if (field.Type is FieldType.Text)
         {
             ValidateTextLengthRules(
-                request.MinLength ?? field.MinLength,
-                request.MaxLength ?? field.MaxLength);
+                request.ReplaceLimits ? request.MinLength : request.MinLength ?? field.MinLength,
+                request.ReplaceLimits ? request.MaxLength : request.MaxLength ?? field.MaxLength);
             ValidateRequestedTextLengthLimit(request.MinLength, request.MaxLength);
         }
 
@@ -1092,8 +1154,8 @@ public sealed class TableManagement
 
         if (field.Type is FieldType.Number)
         {
-            var min = request.Min ?? field.NumberMin;
-            var max = request.Max ?? field.NumberMax;
+            var min = request.ReplaceLimits ? request.Min : request.Min ?? field.NumberMin;
+            var max = request.ReplaceLimits ? request.Max : request.Max ?? field.NumberMax;
             if (min is not null && max is not null && min > max)
             {
                 throw new RequestValidationException(
@@ -1144,8 +1206,8 @@ public sealed class TableManagement
                 field.FieldKey,
                 request.Label ?? field.Label,
                 request.Required ?? field.Required,
-                request.MinLength ?? field.MinLength,
-                request.MaxLength ?? field.MaxLength,
+                request.ReplaceLimits ? request.MinLength : request.MinLength ?? field.MinLength,
+                request.ReplaceLimits ? request.MaxLength : request.MaxLength ?? field.MaxLength,
                 request.Format ?? field.TextFormat ?? TextFormat.Plain,
                 field.Position,
                 request.IsActive ?? field.IsActive),
@@ -1155,8 +1217,8 @@ public sealed class TableManagement
                 request.Label ?? field.Label,
                 request.Required ?? field.Required,
                 field.NumberMode ?? NumberMode.Decimal,
-                request.Min ?? field.NumberMin,
-                request.Max ?? field.NumberMax,
+                request.ReplaceLimits ? request.Min : request.Min ?? field.NumberMin,
+                request.ReplaceLimits ? request.Max : request.Max ?? field.NumberMax,
                 field.Position,
                 request.IsActive ?? field.IsActive),
             FieldType.Date => FieldDefinition.CreateDate(
@@ -1305,7 +1367,7 @@ public sealed class TableManagement
         }
     }
 
-    private static TableView ToView(Table table) =>
+    internal static TableView ToView(Table table) =>
         new(
             table.Id,
             table.TenantId,
@@ -1337,10 +1399,13 @@ public sealed class TableManagement
                     field.Expression,
                     field.RollupLinkFieldId,
                     field.RollupSourceFieldId,
-                    field.IsDetail))
+                    field.IsDetail,
+                    field.Decimals))
                 .ToArray(),
             table.DisplayFieldId,
-            table.FormLayout);
+            table.FormLayout,
+            table.ApprovalEnabled,
+            table.HiddenTotalFieldIds);
 
     private async Task EnsureFormulaAsync(
         Table table,

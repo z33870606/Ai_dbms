@@ -22,11 +22,12 @@ test('formatValue shows labels, short link ids and blanks', () => {
 test('describeRule writes trigger, conditions and actions in plain words', () => {
   const described = describeRule(rule('a', 'update', {
     triggerFieldId: '狀態',
-    conditions: [{ fieldId: '狀態', operator: 'eq', value: 'o2' }, { fieldId: '備註', operator: 'empty' }, { fieldId: '金額', operator: 'gt', value: 100 }],
+    conditions: [{ fieldId: '狀態', operator: 'eq', value: 'o2' }, { fieldId: '備註', operator: 'empty' }, { fieldId: '金額', operator: 'gt', value: 100 },
+      { fieldId: '狀態', operator: 'ne', value: 'o2' }, { fieldId: '備註', operator: 'notEmpty' }],
     actions: [{ fieldId: '備註', value: '完成' }, { fieldId: '金額', value: null }],
   }), fields);
   assert.equal(described.trigger, '「狀態」被修改時');
-  assert.deepEqual(described.conditions, ['「狀態」等於「已完成」', '「備註」為空', '「金額」大於「100」']);
+  assert.deepEqual(described.conditions, ['「狀態」等於「已完成」', '「備註」沒填', '「金額」大於「100」', '「狀態」不等於「已完成」', '「備註」有填']);
   assert.deepEqual(described.actions, ['把「備註」設為「完成」', '清空「金額」']);
   assert.deepEqual(described.issues, []);
   assert.equal(describeRule(rule('b', 'create'), fields).trigger, '新增資料時');

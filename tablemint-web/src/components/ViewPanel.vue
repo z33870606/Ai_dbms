@@ -15,6 +15,10 @@ const props = defineProps({
 const emit = defineEmits(['apply', 'personal-ids']);
 const views = ref([]), selected = ref(''), version = ref(0);
 const filters = ref([]), sorts = ref([]), ids = ref([]), formats = ref([]);
+// 簽核狀態篩選（後端篩選）：空字串＝不限。
+const approvalState = ref('');
+const approvalOptions = [['draft', '草稿'], ['pending', '待審'], ['approved', '已核准'], ['rejected', '已退回']];
+const approvalPart = () => approvalState.value ? { approvalStates: [approvalState.value] } : {};
 const expanded = ref(false), busy = ref(false), error = ref(''), conflict = ref(false);
 const naming = ref(false), newName = ref(''), nameInput = ref(null);
 const baseline = ref('');
@@ -30,15 +34,16 @@ const readyFormats = () => formats.value.filter(f => f.threshold !== '' && f.thr
   .map(f => ({ fieldId: f.fieldId, operator: f.operator, threshold: Number(f.threshold) }));
 const snapshot = () => {
   const ready = readyDefinition(filters.value, sorts.value, ids.value, fields.value);
-  return JSON.stringify({ filters: ready.filters, sorts: ready.sorts, formats: readyFormats(), ids: selected.value ? ready.visibleFieldIds : null });
+  return JSON.stringify({ filters: ready.filters, sorts: ready.sorts, formats: readyFormats(), approval: approvalState.value, ids: selected.value ? ready.visibleFieldIds : null });
 };
 const changed = computed(() => baseline.value !== snapshot());
-const activeCount = computed(() => readyDefinition(filters.value, [], [], fields.value).filters.length + sorts.value.length);
+const activeCount = computed(() => readyDefinition(filters.value, [], [], fields.value).filters.length + sorts.value.length + (approvalState.value ? 1 : 0));
 
 function setState(view) {
   filters.value = JSON.parse(JSON.stringify(view?.definition.filters || []));
   sorts.value = JSON.parse(JSON.stringify(view?.definition.sorts || []));
   formats.value = JSON.parse(JSON.stringify(view?.definition.formats || []));
+  approvalState.value = view?.definition.approvalStates?.[0] || '';
   ids.value = view ? [...(view.definition.visibleFieldIds || fields.value.map(f => f.id))] : [...props.defaultIds];
   baseline.value = snapshot();
 }
@@ -60,11 +65,11 @@ function applyNow() {
   clearTimeout(timer);
   const definition = readyDefinition(filters.value, sorts.value, ids.value, fields.value);
   const highlights = readyFormats();
-  const plain = !selected.value && !definition.filters.length && !definition.sorts.length && !highlights.length;
-  emit('apply', plain ? null : { ...definition, formats: highlights });
+  const plain = !selected.value && !definition.filters.length && !definition.sorts.length && !highlights.length && !approvalState.value;
+  emit('apply', plain ? null : { ...definition, formats: highlights, ...approvalPart() });
 }
 let timer = 0;
-watch([filters, sorts, formats], () => { clearTimeout(timer); timer = setTimeout(applyNow, 300); }, { deep: true });
+watch([filters, sorts, formats, approvalState], () => { clearTimeout(timer); timer = setTimeout(applyNow, 300); }, { deep: true });
 watch(ids, () => {
   if (!selected.value) emit('personal-ids', [...ids.value]);
   applyNow();
@@ -83,7 +88,7 @@ function startNaming() {
 function definitionToSave() {
   const definition = readyDefinition(filters.value, sorts.value, ids.value, fields.value);
   if (definition.filters.length !== filters.value.length) throw new Error('有條件還沒填好');
-  return { ...definition, formats: readyFormats() };
+  return { ...definition, formats: readyFormats(), ...approvalPart() };
 }
 async function save(asNew) {
   if (busy.value) return;
@@ -137,6 +142,15 @@ function moveColumn(from, to) {
   order.splice(to, 0, item);
   ids.value = order.filter(x => ids.value.includes(x));
 }
+// 表頭直接拖拉：把一欄放到另一欄前面（與這裡的 ⠿ 拖拉同一份顯示欄位順序）。
+function moveBefore(fieldId, beforeId) {
+  const order = columns.value.map(f => f.id);
+  const from = order.indexOf(fieldId);
+  if (from < 0 || fieldId === beforeId || !order.includes(beforeId)) return;
+  order.splice(from, 1);
+  order.splice(order.indexOf(beforeId), 0, fieldId);
+  ids.value = order.filter(x => ids.value.includes(x));
+}
 const dragging = ref(-1);
 function onHandleKey(event, index) {
   if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
@@ -165,7 +179,7 @@ watch(() => props.table.id, async () => {
   setState(null);
   await load();
 }, { immediate: true });
-defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy, sortState, hasDraft: () => false, allowUnload: () => {} });
+defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy, sortState, moveBefore, hasDraft: () => false, allowUnload: () => {} });
 </script>
 
 <template>
@@ -200,6 +214,9 @@ defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy,
           <button class="btn btn-link btn-sm view-remove" type="button" :aria-label="`移除第 ${i + 1} 個篩選`" @click="filters.splice(i, 1)">×</button>
         </div>
         <button type="button" class="btn btn-sm btn-light" :disabled="!queryFields.length || filters.length >= 20" @click="filterBy(queryFields[0].id)">＋ 篩選</button>
+        <label v-if="table.approvalEnabled || approvalState" class="view-filter view-approval mt-3"><span>簽核狀態</span>
+          <select v-model="approvalState" class="form-select" aria-label="簽核狀態"><option value="">全部</option><option v-for="[value, label] in approvalOptions" :key="value" :value="value">{{ label }}</option></select>
+        </label>
 
         <h3 class="h6 mt-4">排序</h3>
         <div v-for="(sort, i) in sorts" :key="i" class="view-filter">

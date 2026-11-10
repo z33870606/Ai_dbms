@@ -1,91 +1,129 @@
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
-import { canManageSchema, roleNames, showToast, store } from '../store';
+import { canManageSchema, confirmAction, roleNames, showToast, store } from '../store';
 
-const members = ref([]);
+// 成員與權限：管理者可改任何其他成員的角色、移除成員、產生／作廢邀請連結。
+// 最後一位管理者與個人工作區的擁有者由後端擋下（409），這裡只顯示原因。
+const roleHints = { admin: '可改結構與成員', editor: '可新增、修改資料', viewer: '只能看' };
+const roles = ['admin', 'editor', 'viewer'];
+const members = ref([]), invitations = ref([]);
+const loading = ref(true), loadError = ref(''), busy = ref(false), message = ref('');
 const role = ref('editor');
-const inviteUrl = ref('');
-const loading = ref(false);
+const invite = ref(null); // { url, role, expiresAt }
+const isAdmin = computed(() => canManageSchema());
+const me = computed(() => store.user?.id);
+const dateText = value => new Date(value).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
 
 async function load() {
-  members.value = await api(`/api/workspaces/${store.currentWorkspaceId}/members`);
+  loading.value = true; loadError.value = '';
+  try {
+    const base = `/api/workspaces/${store.currentWorkspaceId}`;
+    members.value = await api(`${base}/members`);
+    invitations.value = isAdmin.value ? await api(`${base}/invitations`) : [];
+  } catch (error) { loadError.value = error.message; }
+  finally { loading.value = false; }
 }
 
-async function invite() {
-  loading.value = true;
-  try {
-    const invitation = await api(`/api/workspaces/${store.currentWorkspaceId}/invitations`, {
-      method: 'POST',
-      body: { role: role.value },
-    });
-    inviteUrl.value = `${location.origin}/?invite=${invitation.token}`;
-    showToast('邀請連結已產生');
-  } catch (error) {
-    showToast(error.message, 'error');
-  } finally {
-    loading.value = false;
-  }
+async function run(action) {
+  if (busy.value) return;
+  busy.value = true; message.value = '';
+  try { await action(); }
+  catch (error) { message.value = error.message; await load(); }
+  finally { busy.value = false; }
+}
+
+function changeRole(member, next) {
+  run(async () => {
+    const name = member.displayName || '使用者';
+    if (member.role === 'admin' && !await confirmAction(`把「${name}」改成${roleNames[next]}？`, '之後不能再改結構與成員。', '改角色')) { await load(); return; }
+    await api(`/api/workspaces/${store.currentWorkspaceId}/members/${encodeURIComponent(member.userId)}`, { method: 'PUT', body: { role: next } });
+    showToast(`「${name}」改為${roleNames[next]}`);
+    await load();
+  });
+}
+
+function remove(member) {
+  run(async () => {
+    const name = member.displayName || '使用者';
+    if (!await confirmAction(`移除「${name}」？`, '對方之後看不到這個工作區，要再邀請才能加入。', '移除')) return;
+    await api(`/api/workspaces/${store.currentWorkspaceId}/members/${encodeURIComponent(member.userId)}`, { method: 'DELETE' });
+    showToast(`已移除「${name}」`);
+    await load();
+  });
+}
+
+function createInvite() {
+  run(async () => {
+    const invitation = await api(`/api/workspaces/${store.currentWorkspaceId}/invitations`, { method: 'POST', body: { role: role.value } });
+    invite.value = { url: `${location.origin}/?invite=${invitation.token}`, role: invitation.role, expiresAt: invitation.expiresAt };
+    await load();
+  });
+}
+
+function revoke(invitation) {
+  run(async () => {
+    if (!await confirmAction('作廢這個邀請連結？', '已經拿到連結的人就不能用它加入。', '作廢')) return;
+    await api(`/api/workspaces/${store.currentWorkspaceId}/invitations/${invitation.id}`, { method: 'DELETE' });
+    showToast('邀請連結已作廢');
+    if (invite.value && invitations.value.length) invite.value = null;
+    await load();
+  });
 }
 
 async function copyLink() {
-  await navigator.clipboard.writeText(inviteUrl.value);
-  showToast('已複製邀請連結');
-}
-
-function canChange(member) {
-  return canManageSchema() && member.userId !== store.user?.id && member.role !== 'admin';
-}
-
-async function changeRole(member, nextRole) {
-  try {
-    await api(`/api/workspaces/${store.currentWorkspaceId}/members/${member.userId}`, {
-      method: 'PUT',
-      body: { role: nextRole },
-    });
-    showToast('角色已更新');
-    await load();
-  } catch (error) {
-    showToast(error.message, 'error');
-  }
+  try { await navigator.clipboard.writeText(invite.value.url); showToast('已複製邀請連結'); }
+  catch { message.value = '無法自動複製，請選取連結後自行複製。'; }
 }
 
 onMounted(load);
 </script>
 
 <template>
-  <div>
-    <ul class="list-group mb-3">
-      <li v-for="member in members" :key="member.userId" class="list-group-item d-flex justify-content-between align-items-center">
-        <span>{{ member.displayName || '使用者' }}</span>
-        <select
-          v-if="canChange(member)"
-          class="form-select form-select-sm w-auto"
-          :value="member.role"
-          :aria-label="`${member.displayName || '使用者'}的角色`"
-          @change="changeRole(member, $event.target.value)">
-          <option value="editor">可編輯</option>
-          <option value="viewer">可檢視</option>
-        </select>
-        <span v-else class="small">{{ roleNames[member.role] || member.role }}</span>
-      </li>
-    </ul>
-    <div v-if="canManageSchema()" class="mt-3">
-      <p class="text-secondary small">按下後產生邀請連結，請交給對方。</p>
-      <div class="d-flex gap-2 align-items-end">
-        <label class="form-field flex-grow-1 mb-0">
-          <span>邀請角色</span>
-          <select v-model="role" class="form-select">
-            <option value="editor">可編輯</option>
-            <option value="viewer">可檢視</option>
+  <div class="members-panel">
+    <p v-if="!store.authEnabled" class="small text-secondary">本機展示沒有登入，所有人都是管理者。</p>
+    <p v-if="loading" role="status">讀取成員中…</p>
+    <div v-else-if="loadError" class="alert alert-danger" role="alert">
+      {{ loadError }} <button type="button" class="btn btn-link" @click="load">重試</button>
+    </div>
+    <template v-else>
+      <p v-if="message" class="text-danger" role="alert">{{ message }}</p>
+      <ul class="member-list">
+        <li v-for="member in members" :key="member.userId">
+          <span class="member-name">{{ member.displayName || '使用者' }}<template v-if="member.userId === me">（你）</template></span>
+          <select v-if="isAdmin && member.userId !== me" class="form-select form-select-sm" :value="member.role" :disabled="busy"
+            :aria-label="`${member.displayName || '使用者'}的角色`" @change="changeRole(member, $event.target.value)">
+            <option v-for="item in roles" :key="item" :value="item">{{ roleNames[item] }}（{{ roleHints[item] }}）</option>
           </select>
-        </label>
-        <button class="btn btn-mint" type="button" :disabled="loading" @click="invite">產生邀請連結</button>
-      </div>
-    </div>
-    <div v-if="inviteUrl" class="input-group mt-3">
-      <input class="form-control" :value="inviteUrl" readonly>
-      <button class="btn btn-outline-secondary" type="button" @click="copyLink">複製</button>
-    </div>
+          <span v-else class="small">{{ roleNames[member.role] || member.role }}</span>
+          <button v-if="isAdmin && member.userId !== me" class="btn btn-sm btn-outline-danger" type="button" :disabled="busy"
+            :aria-label="`移除「${member.displayName || '使用者'}」`" @click="remove(member)">移除</button>
+        </li>
+      </ul>
+
+      <section v-if="isAdmin" class="mt-3">
+        <h3 class="h6">邀請</h3>
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+          <select v-model="role" class="form-select w-auto" aria-label="邀請的角色">
+            <option v-for="item in roles" :key="item" :value="item">{{ roleNames[item] }}（{{ roleHints[item] }}）</option>
+          </select>
+          <button class="btn btn-mint" type="button" :disabled="busy" @click="createInvite">產生邀請連結</button>
+        </div>
+        <div v-if="invite" class="mt-2">
+          <div class="input-group">
+            <input class="form-control" :value="invite.url" readonly aria-label="邀請連結">
+            <button class="btn btn-outline-secondary" type="button" @click="copyLink">複製</button>
+          </div>
+          <small class="text-secondary">{{ roleNames[invite.role] }}，{{ dateText(invite.expiresAt) }} 前有效，用一次就失效。</small>
+        </div>
+        <ul v-if="invitations.length" class="member-list mt-2" aria-label="還沒用的邀請">
+          <li v-for="item in invitations" :key="item.id">
+            <span class="member-name">邀請連結<small>{{ dateText(item.createdAt) }} 產生，{{ dateText(item.expiresAt) }} 到期</small></span>
+            <span class="small">{{ roleNames[item.role] }}</span>
+            <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="busy" @click="revoke(item)">作廢</button>
+          </li>
+        </ul>
+      </section>
+    </template>
   </div>
 </template>

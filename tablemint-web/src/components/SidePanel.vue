@@ -33,7 +33,8 @@ onMounted(async () => {
   previousOverflow = document.body.style.overflow;
   document.body.style.overflow = 'hidden';
   await nextTick();
-  panel.value?.focus();
+  // 內容已經把焦點放在第一個輸入框時不要搶走。
+  if (!panel.value?.contains(document.activeElement)) panel.value?.focus();
   document.addEventListener('keydown', keydown, true);
   document.addEventListener('focusin', containFocus);
 });

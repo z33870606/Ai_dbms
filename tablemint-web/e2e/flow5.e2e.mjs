@@ -138,12 +138,12 @@ try {
   await step('點底部合計：寫出加總範圍；搜尋後合計跟著變成符合條件的筆數', async () => {
     await foot().locator('.grid-total').nth(1).click();
     assert.match(await bar().innerText(), /單價合計\s*=\s*全部 60 筆「單價」相加/);
-    await page.getByPlaceholder('搜尋 單號').fill('A00');
+    await page.getByPlaceholder('搜尋', { exact: true }).fill('A00');
     await page.waitForFunction(() => document.querySelectorAll('.grid-table tbody tr').length === 10);
     await page.waitForFunction(index => document.querySelectorAll('.grid-foot td')[index]?.innerText.trim() === '45', columnIndex['數量']);
     await foot().locator('.grid-total').first().click();
     assert.match(await bar().innerText(), /數量合計\s*=\s*符合條件的 9 筆「數量」相加/);
-    await page.getByPlaceholder('搜尋 單號').fill('');
+    await page.getByPlaceholder('搜尋', { exact: true }).fill('');
     await page.waitForFunction(index => document.querySelectorAll('.grid-foot td')[index]?.innerText.trim() === '1830', columnIndex['數量']);
   });
 

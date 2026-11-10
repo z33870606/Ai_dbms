@@ -40,6 +40,34 @@ public sealed class PostgresWorkspaceMembershipTests
     }
 
     [Fact]
+    public async Task Pending_invitations_are_listed_and_a_revoked_link_no_longer_works()
+    {
+        var clock = new MutableClock(DateTimeOffset.UtcNow);
+        var (alice, bob) = (NewUserId(), NewUserId());
+        await using var context = await CreateMigratedContextAsync();
+        var workspace = await new PostgresWorkspaceProvisioner(context).CreateAsync(alice, "作廢測試", default);
+        var other = await new PostgresWorkspaceProvisioner(context).CreateAsync(bob, "別的工作區", default);
+        var membership = new PostgresWorkspaceMembership(context, clock);
+        var keep = await membership.CreateInvitationAsync(workspace.WorkspaceId, WorkspaceRoles.Viewer, alice, default);
+        var revoke = await membership.CreateInvitationAsync(workspace.WorkspaceId, WorkspaceRoles.Editor, alice, default);
+
+        var pending = await membership.ListInvitationsAsync(workspace.WorkspaceId, default);
+        Assert.Equal([keep.Id, revoke.Id], pending.Select(item => item.Id));
+        Assert.Equal(WorkspaceRoles.Editor, pending[1].Role);
+
+        // 別的工作區不能作廢這個邀請。
+        await Assert.ThrowsAsync<NotFoundException>(() => membership.RevokeInvitationAsync(other.WorkspaceId, revoke.Id, default));
+        await membership.RevokeInvitationAsync(workspace.WorkspaceId, revoke.Id, default);
+        var error = await Assert.ThrowsAsync<NotFoundException>(() => membership.AcceptInvitationAsync(revoke.Token, bob, null, default));
+        Assert.Equal("invitation_not_found", error.Code);
+        Assert.Equal([keep.Id], (await membership.ListInvitationsAsync(workspace.WorkspaceId, default)).Select(item => item.Id));
+
+        await membership.AcceptInvitationAsync(keep.Token, bob, "Bob", default);
+        Assert.Empty(await membership.ListInvitationsAsync(workspace.WorkspaceId, default));
+        await Assert.ThrowsAsync<NotFoundException>(() => membership.RevokeInvitationAsync(workspace.WorkspaceId, keep.Id, default));
+    }
+
+    [Fact]
     public async Task Expired_invitation_cannot_be_accepted()
     {
         var clock = new MutableClock(DateTimeOffset.UtcNow);

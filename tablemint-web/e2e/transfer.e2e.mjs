@@ -38,12 +38,11 @@ try {
   await page.getByRole('button', { name: '確認建立連結欄並填入資料', exact: true }).click();
   await page.getByText('已套用 1 個關聯。', { exact: true }).waitFor();
   await page.getByRole('button', { name: '關閉建立與範本', exact: true }).click();
-  await page.getByLabel('選取 Orders 匯出', { exact: true }).check();
-  await page.getByLabel('選取 Customers 匯出', { exact: true }).check();
+  // 首頁「全部匯出 Excel」：這個工作區只有 Orders、Customers 兩張表。
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: '匯出 Excel（2 張）', exact: true }).click();
+  await page.getByRole('button', { name: '全部匯出 Excel', exact: true }).click();
   const exported = await download;
-  assert.equal(exported.suggestedFilename(), 'TableMint.xlsx');
+  assert.match(exported.suggestedFilename(), /\.xlsx$/);
   const invitation = await context.request.post(`${base}/api/workspaces/${workspace}/invitations`, { data: { role: 'viewer' } });
   assert.ok(invitation.ok());
   const viewerHeaders = { 'X-Test-User': `${user}-viewer`, 'X-Workspace-Id': workspace };

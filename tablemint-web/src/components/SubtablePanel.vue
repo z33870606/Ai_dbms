@@ -30,24 +30,27 @@ const props = defineProps({
   parentTable: { type: Object, default: null },
   parentValues: { type: Object, default: () => ({}) },
 });
-const emit = defineEmits(['open-link', 'changed', 'add-rollup']);
-const canDesign = computed(() => !props.reference && !!props.parentTable && canManageSchema());
-const parentRollups = computed(() => (props.parentTable?.fields || []).filter(field =>
-  field.isActive && field.type === 'formula' && field.rollupLinkFieldId === props.linkField.id));
-const countField = computed(() => parentRollups.value.find(field => field.rollupSourceFieldId === props.linkField.id) || null);
-const summable = field => field.type === 'number' || (field.type === 'formula' && !!field.expression);
-const sumOf = field => parentRollups.value.find(item => item.rollupSourceFieldId === field.id) || null;
-const showFooter = computed(() => columns.value.some(field => sumOf(field) || (canDesign.value && summable(field))));
-const shortLabel = text => String(text || '').replace(/\s*\([^)]*\)\s*$/, '');
-function addSum(field) {
-  emit('add-rollup', { linkField: props.linkField, sourceFieldId: field.id, label: `${shortLabel(field.label)}加總` });
-}
-function addCount() {
-  emit('add-rollup', { linkField: props.linkField, sourceFieldId: props.linkField.id, label: `${props.table.name}筆數` });
-}
-function parentValue(field) {
-  const value = props.parentValues?.[field.fieldKey];
-  return value == null || value === '' ? '0' : String(value);
+const emit = defineEmits(['open-link', 'changed']);
+// 底部合計和主格線一樣：這一筆底下全部資料的數字欄合計（後端算），列首寫筆數。
+// 要在上層加「加總／筆數」欄，到上層格線的「▤ 子表格」欄表頭（同一件事只留一個入口）。
+const subTotals = ref(null); // { count, sums }
+let totalsSeq = 0;
+const numberColumns = computed(() => columns.value.filter(field => ['number', 'formula'].includes(field.type)));
+const showFooter = computed(() => !props.reference && !!subTotals.value && serverItems.value.length > 0);
+const totalText = field => {
+  const value = subTotals.value?.sums?.[field.id];
+  return value == null ? '' : Number(value).toLocaleString('zh-TW', { maximumFractionDigits: 10 });
+};
+async function loadTotals() {
+  const seq = ++totalsSeq;
+  if (!live.value || props.reference || !numberColumns.value.length) { subTotals.value = null; return; }
+  try {
+    const result = await api(`/api/tables/${props.table.id}/reports/totals`, { method: 'POST', body: {
+      definition: { filters: [{ fieldId: props.linkField.id, operator: 'eq', value: props.parentRecordId }] },
+      fieldIds: numberColumns.value.map(field => field.id),
+    } });
+    if (seq === totalsSeq) subTotals.value = result;
+  } catch { if (seq === totalsSeq) subTotals.value = null; }
 }
 const editingKey = ref('');
 const inlineIssues = reactive({});
@@ -230,6 +233,8 @@ async function commit(reapply = false) {
 
 async function remove(row, index) {
   if (live.value) {
+    try { await api(`/api/tables/${props.table.id}/records/${row.id}/delete-check`); }
+    catch (caught) { showToast(caught.message, 'error'); return; }
     if (!await confirmAction('刪除這一列？', `會移到「${props.table.name}」的回收區，之後可以還原。`)) return;
     try {
       await api(
@@ -264,6 +269,7 @@ async function load() {
     })}`);
     serverItems.value = result.items;
     total.value = result.totalCount;
+    loadTotals();
     await resolveLinks(result.items);
   } catch (caught) {
     error.value = caught.message;
@@ -506,7 +512,7 @@ watch(() => store.linkedRevision, () => {
 </script>
 
 <template>
-  <section class="subtable">
+  <section class="subtable" :class="{ 'subtable-reference': reference }">
     <div v-for="(issue,key) in inlineIssues" :key="key" class="alert alert-warning subtable-conflict" role="alert">
       {{ issue.field.label }}：{{ issue.message }}。保留的輸入：{{ issue.raw }}
       <button v-if="issue.conflict" type="button" class="btn btn-sm btn-outline-primary" :disabled="inlineBusy" @click="reapplyInline(key)">載入最新版本並重新套用此格</button>
@@ -518,9 +524,7 @@ watch(() => store.linkedRevision, () => {
     </div>
     <header class="subtable-head">
       <div>
-        <h3>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span>
-          <button v-if="canDesign && !countField" class="btn btn-sm btn-link subtable-add-count" type="button"
-            :title="`在「${parentTable.name}」加一欄顯示筆數`" @click="addCount">＋ 筆數欄</button>
+        <h3><span class="subtable-icon" aria-hidden="true">{{ reference ? '↗' : '▤' }}</span>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span>
         </h3>
         <p v-if="!live" class="subtable-note">儲存後一起建立</p>
       </div>
@@ -529,7 +533,11 @@ watch(() => store.linkedRevision, () => {
     <div v-if="error" class="alert alert-danger">{{ error }} <button type="button" class="btn btn-link" @click="load">重試</button></div>
     <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取…</p>
     <p v-else-if="!rows.length && !editorOpen && !(live && editable)" class="subtable-note">還沒有資料</p>
-    <div v-if="live && !error && !(loading && !rows.length)" class="subtable-grid" @keydown.enter.prevent>
+    <!-- 只是「連到這筆」的資料：名稱膠囊，點了打開；可編輯的格線只給子表格。 -->
+    <ul v-if="reference && live && !error && rows.length" class="reference-list">
+      <li v-for="item in serverItems" :key="item.id"><button type="button" class="reference-pill" @click="openRow(item)">{{ recordLabel(table, item, labels) }} ↗</button></li>
+    </ul>
+    <div v-if="!reference && live && !error && !(loading && !rows.length)" class="subtable-grid" @keydown.enter.prevent>
       <DataGrid
         ref="grid"
         :table="table"
@@ -544,10 +552,9 @@ watch(() => store.linkedRevision, () => {
         @created="onGridCreated"
         @reload="load"
         @open-link="emit('open-link', $event)">
+        <template v-if="showFooter" #footer-head><span class="grid-total-head">合計（{{ subTotals.count }} 筆）</span></template>
         <template v-if="showFooter" #footer-cell="{ field }">
-          <span v-if="sumOf(field)" class="subtable-total" :title="`「${parentTable.name}」的「${sumOf(field).label}」`">合計 {{ parentValue(sumOf(field)) }}</span>
-          <button v-else-if="canDesign && summable(field)" class="btn btn-sm btn-link subtable-add-sum" type="button"
-            :title="`在「${parentTable.name}」加一欄：${shortLabel(field.label)}加總`" @click="addSum(field)">Σ 加總</button>
+          <span v-if="numberColumns.includes(field)" class="subtable-total">{{ totalText(field) }}</span>
         </template>
       </DataGrid>
     </div>
@@ -598,17 +605,6 @@ watch(() => store.linkedRevision, () => {
             </td>
           </tr>
         </tbody>
-        <tfoot v-if="showFooter" class="subtable-foot">
-          <tr>
-            <td v-for="field in columns" :key="field.id">
-              <span v-if="sumOf(field)" class="subtable-total" :title="`「${parentTable.name}」的「${sumOf(field).label}」`">合計 {{ parentValue(sumOf(field)) }}</span>
-              <button v-else-if="canDesign && summable(field)" class="btn btn-sm btn-link subtable-add-sum" type="button"
-                :title="`在「${parentTable.name}」加一欄：${shortLabel(field.label)}加總`" @click="addSum(field)">Σ 加總</button>
-            </td>
-            <td v-if="reference" class="cell-actions"></td>
-            <td v-if="editable" class="cell-actions"></td>
-          </tr>
-        </tfoot>
       </table>
     </div>
     <div v-if="live && total > pageSize" class="d-flex justify-content-between align-items-center pt-2">

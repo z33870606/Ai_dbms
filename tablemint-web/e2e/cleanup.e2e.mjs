@@ -123,7 +123,7 @@ try {
 
   await step('建欄面板只有一般欄位與連結；已有資料時必填要填舊資料預設值', async () => {
     await page.locator('.grid-addcol button').click();
-    await page.getByRole('menuitem', { name: /^其他欄位/ }).click();
+    await page.getByRole('menuitem', { name: /^一般欄位/ }).click();
     const dialog = page.locator('.side-panel, [role=dialog]').last();
     await dialog.locator('.schema-modes .tab-button').first().waitFor();
     const tabs = await dialog.locator('.schema-modes .tab-button').allInnerTexts();
@@ -159,7 +159,7 @@ try {
     await amountCell.dblclick();
     await sub.locator('.grid-editor input').fill('50');
     await page.keyboard.press('Enter');
-    await sub.locator('.subtable-total', { hasText: '合計 52' }).waitFor();
+    await sub.locator('.subtable-total', { hasText: /^52$/ }).waitFor();
     await page.screenshot({ path: `${shots}/cu-03-subtable-edit.png` });
   });
 
@@ -176,7 +176,7 @@ try {
     await page.keyboard.press('Enter');
     await sub.getByRole('button', { name: '建立這一列' }).click();
     await sub.locator('[role=grid] tbody tr', { hasText: '彈簧' }).waitFor();
-    await sub.locator('.subtable-total', { hasText: '合計 60' }).waitFor();
+    await sub.locator('.subtable-total', { hasText: /^60$/ }).waitFor();
     await sub.locator('.subtable-count', { hasText: '3' }).waitFor();
     const rows = (await api(`/api/tables/${child.id}/records?page=1&pageSize=10`)).body.items;
     assert.ok(rows.some(row => row.data.item === '彈簧' && row.data.parent === order.id));
@@ -186,7 +186,7 @@ try {
     const sub = panel().locator('.subtable', { hasText: `${name}項目` });
     await sub.locator('[role=grid] tbody tr', { hasText: '墊片' }).locator('.grid-delete').click();
     await page.locator('.modal').getByRole('button', { name: '確認' }).click();
-    await sub.locator('.subtable-total', { hasText: '合計 58' }).waitFor();
+    await sub.locator('.subtable-total', { hasText: /^58$/ }).waitFor();
     await sub.locator('[role=grid] tbody tr', { hasText: '彈簧' }).locator('.grid-open').click();
     await panel().getByText(`${name}項目 › 彈簧`).waitFor();
     await page.screenshot({ path: `${shots}/cu-04-child-detail.png` });
@@ -211,28 +211,31 @@ try {
     assert.ok(rows.some(row => row.data.item === '鉚釘'));
   });
 
-  await step('代表一筆資料：欄位設定裡用下拉換，換得回來', async () => {
+  await step('代表一筆資料：在資料表選單設定（不在個別欄位裡），換得回來', async () => {
     await page.keyboard.press('Escape');
     await page.goto(`${base}/#table-${customers.id}`);
-    const openSettings = async label => {
-      const header = page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: new RegExp(`^${label}$`) }) });
-      await header.hover();
-      await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: /^(欄位設定|修改算式)$/ }).click();
-      return page.locator('.side-panel').last();
+    const openDisplay = async () => {
+      await page.getByLabel('資料表選單').click();
+      await page.getByRole('button', { name: '代表一筆資料的欄位…' }).click();
+      return panel().getByLabel(/選單和格子顯示/);
     };
-    let dialog = await openSettings('電話');
-    const select = dialog.getByLabel('代表一筆資料的欄位');
     const phone = customers.fields.find(f => f.fieldKey === 'phone').id;
     const nameField = customers.fields.find(f => f.fieldKey === 'name').id;
+    let select = await openDisplay();
     assert.equal(await select.inputValue(), nameField, '預設應是第一個文字欄');
     await page.screenshot({ path: `${shots}/cu-05-display-select.png` });
     await select.selectOption(phone);
     await page.locator('.toast', { hasText: '會顯示「電話」' }).waitFor();
     assert.equal((await api(`/api/tables/${customers.id}`)).body.displayFieldId, phone);
-    dialog = await openSettings('電話');
-    await dialog.getByLabel('代表一筆資料的欄位').selectOption(nameField);
+    select = await openDisplay();
+    await select.selectOption(nameField);
     await page.locator('.toast', { hasText: '會顯示「姓名」' }).waitFor();
     assert.equal((await api(`/api/tables/${customers.id}`)).body.displayFieldId, nameField);
+    // 欄位設定裡不再有這個選項；帶入欄的設定寫出從哪個連結欄帶入。
+    const header = page.locator('.grid-table thead th').filter({ has: page.locator('.grid-th-label', { hasText: /^電話$/ }) });
+    await header.locator('.grid-th-menu').click(); await page.getByRole('menuitem', { name: '欄位設定' }).click();
+    assert.equal(await panel().getByLabel(/代表一筆資料/).count(), 0);
+    await page.keyboard.press('Escape');
   });
 
   await step('表頭「＋」→ 子表格：建好縮排在上層下面', async () => {

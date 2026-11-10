@@ -150,8 +150,21 @@ export function layoutRelations(relations, visibleIds) {
 
   for (const group of groups) {
     const layerOf = layers(group, edges);
+    // 子表格與上層放同一欄、排在上層正下方（一張子表格只跟第一個上層）。
+    const inGroup = new Set(group);
+    const parentOf = new Map();
+    for (const edge of edges) {
+      if (edge.field.isDetail && !edge.selfLink && !edge.missingTarget && inGroup.has(edge.sourceId) && inGroup.has(edge.targetId) && !parentOf.has(edge.sourceId)) {
+        parentOf.set(edge.sourceId, edge.targetId);
+      }
+    }
+    const columnOf = id => {
+      let current = id;
+      for (let guard = 0; parentOf.has(current) && guard < 16; guard++) current = parentOf.get(current);
+      return layerOf.get(current);
+    };
     const columns = [];
-    for (const id of group) (columns[layerOf.get(id)] ||= []).push(id);
+    for (const id of group) (columns[columnOf(id)] ||= []).push(id);
     const order = new Map();
     let groupHeight = 0;
     columns.forEach((column, index) => {
@@ -162,6 +175,15 @@ export function layoutRelations(relations, visibleIds) {
         return linked.length ? linked.reduce((sum, value) => sum + value, 0) / linked.length : Number.MAX_SAFE_INTEGER;
       };
       column.sort((left, right) => (weight(left) - weight(right)) || nameOf.get(left).localeCompare(nameOf.get(right), 'zh-Hant'));
+      const members = new Set(column), placedIds = new Set(), sorted = [];
+      const visit = id => {
+        if (placedIds.has(id)) return;
+        placedIds.add(id); sorted.push(id);
+        for (const child of column) if (parentOf.get(child) === id) visit(child);
+      };
+      for (const id of column) if (!members.has(parentOf.get(id))) visit(id);
+      for (const id of column) visit(id); // 子表格互相循環時仍要放上去
+      column.splice(0, column.length, ...sorted);
       let y = top;
       column.forEach((id, position) => {
         order.set(id, position);
@@ -189,6 +211,10 @@ export function layoutRelations(relations, visibleIds) {
     if (edge.selfLink) {
       const x = source.x + source.w;
       d = `M ${x} ${sy} C ${x + 48} ${sy}, ${x + 48} ${ty}, ${x} ${ty}`;
+    } else if (edge.field.isDetail && target.x === source.x && target.y < source.y) {
+      // 子表格在上層正下方：從上層底部直直接到子表格頂端。
+      const x = source.x + 24;
+      d = `M ${x} ${source.y} L ${x} ${target.y + target.h}`;
     } else if (target.x < source.x) {
       const sx = source.x, tx = target.x + target.w, bend = Math.max(40, (sx - tx) / 2);
       d = `M ${sx} ${sy} C ${sx - bend} ${sy}, ${tx + bend} ${ty}, ${tx} ${ty}`;

@@ -116,7 +116,8 @@ try {
   await settings().getByRole('button', { name: '清除條件', exact: true }).click();
   await close();
   await page.waitForFunction(() => document.querySelectorAll('.grid-table tbody tr').length > 1);
-  const recordEndpoint = `**/api/tables/${table.id}/records?*`;
+  // 搜尋改走 records/query（所有欄位），一般讀取走 GET records。
+  const recordEndpoint = new RegExp(`/api/tables/${table.id}/records(\\?|/query)`);
   await page.route(recordEndpoint, route => route.abort());
   await page.getByRole('searchbox').fill('項目');
   await page.getByRole('button', { name: '重試載入資料', exact: true }).waitFor();

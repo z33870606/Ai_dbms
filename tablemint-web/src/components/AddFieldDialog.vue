@@ -9,6 +9,7 @@ const props = defineProps({
   table: { type: Object, required: true },
   hasRecords: { type: Boolean, default: false },
   initialMode: { type: String, default: 'batch' },
+  initialTargetId: { type: String, default: '' },
 });
 defineEmits(['save', 'detail-created', 'close']);
 const mode = ref(props.initialMode || 'batch'), editor = ref(null), pending = ref(''), warning = ref(null);
@@ -45,7 +46,7 @@ const modes = [
       <button type="button" class="btn btn-danger" @click="discardMode">放棄草稿並切換</button>
     </section>
     <BatchFieldForm ref="editor" :busy="busy" v-if="mode === 'batch'" :table="table" :has-records="hasRecords" @save="$emit('save', $event)" @close="$emit('close')" />
-    <RelationWizard ref="editor" :busy="busy" v-else-if="mode === 'relation'" :table="table" :has-records="hasRecords" @save="$emit('save', $event)" @close="$emit('close')" />
+    <RelationWizard ref="editor" :busy="busy" v-else-if="mode === 'relation'" :table="table" :has-records="hasRecords" :initial-target-id="initialTargetId" @save="$emit('save', $event)" @close="$emit('close')" />
     <DetailWizard ref="editor" v-else-if="mode === 'detail'" :table="table" @created="$emit('detail-created', $event)" @close="$emit('close')" />
   </div>
 </template>

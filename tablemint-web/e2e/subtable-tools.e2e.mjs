@@ -1,4 +1,4 @@
-// 子表格在上層表單內的操作：欄位下方 Σ 加總、標題旁筆數欄、＋ 加子表格；刪上層時子表格一起進回收區並一起還原。
+// 子表格：上層格線「▤」欄表頭加加總／筆數、子表格底部合計；刪上層時子表格一起進回收區並一起還原。
 // 執行：node e2e/subtable-tools.e2e.mjs http://localhost:5090
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -54,27 +54,38 @@ try {
     await api(`/api/tables/${child.id}/records`, { method: 'POST', body: { data: { parent: order.id, item: '墊片', amount: 2 } } });
   });
 
-  await step('上層表單：子表格欄位下方 Σ 加總，一鍵在上層加欄並顯示合計', async () => {
+  await step('上層格線的「▤ 子表格」欄：表頭選單加「金額加總」，詳情的子表格底部顯示合計', async () => {
     await page.goto(base);
     await page.getByRole('link', { name, exact: true }).first().click();
-    await page.locator('.grid-table tbody tr').first().locator('.grid-open').click();
-    const sub = panel().locator('.subtable', { hasText: `${name}項目` });
-    await sub.locator('tbody tr').nth(1).waitFor();
-    await sub.getByRole('button', { name: 'Σ 加總' }).click();
+    const head = page.locator('.grid-table thead .grid-detail-head', { hasText: `${name}項目` });
+    await head.click();
+    const menu = page.locator('.grid-detail-menu');
+    assert.deepEqual(await menu.locator('b').allInnerTexts(), ['Σ 金額 (NT$)', '筆數']);
+    await menu.getByRole('menuitem', { name: /Σ 金額/ }).click();
     await page.locator('.toast', { hasText: '加上「金額加總」' }).waitFor();
-    await sub.locator('.subtable-total', { hasText: '合計 42' }).waitFor();
+    await page.locator('.grid-table thead th', { hasText: '金額加總' }).waitFor();
+    await page.locator('.grid-source-bar', { hasText: 'Σ' }).waitFor(); // 示範第一筆的新欄怎麼加出來
+    await page.locator('.grid-table tbody tr').first().locator('.grid-detail-open').click();
+    const sub = panel().locator('.subtable', { hasText: `${name}項目` });
+    await sub.locator('.subtable-total', { hasText: /^42$/ }).waitFor();
+    await sub.locator('.grid-total-head', { hasText: '合計（2 筆）' }).waitFor();
+    assert.equal(await sub.getByRole('button', { name: 'Σ 加總' }).count(), 0, 'one entry: sums are added from the parent grid');
     await panel().locator('label.form-field', { hasText: '金額加總' }).locator('input[value="42"]').waitFor();
     await page.screenshot({ path: `${shots}/st-01-sum.png` });
+    await page.keyboard.press('Escape');
   });
 
-  await step('標題旁「＋ 筆數欄」一鍵加筆數，按鈕隨即消失', async () => {
-    const sub = panel().locator('.subtable', { hasText: `${name}項目` });
-    await sub.getByRole('button', { name: '＋ 筆數欄' }).click();
+  await step('「▤」選單加筆數，已有的項目標出名稱、不能重複加', async () => {
+    await page.locator('.grid-table thead .grid-detail-head', { hasText: `${name}項目` }).click();
+    await page.locator('.grid-detail-menu').getByRole('menuitem', { name: /^筆數/ }).click();
     await page.locator('.toast', { hasText: `加上「${name}項目筆數」` }).waitFor();
-    await panel().locator('label.form-field', { hasText: '筆數' }).locator('input[value="2"]').waitFor();
-    assert.equal(await sub.getByRole('button', { name: '＋ 筆數欄' }).count(), 0);
     const fresh = (await api(`/api/tables/${parent.id}`)).body;
     assert.ok(fresh.fields.some(field => field.label === `${name}項目筆數` && field.rollupSourceFieldId === field.rollupLinkFieldId));
+    await page.locator('.grid-table thead .grid-detail-head', { hasText: `${name}項目` }).click();
+    const items = page.locator('.grid-detail-menu [role=menuitem]');
+    assert.ok(await items.nth(0).isDisabled()); assert.ok(await items.nth(1).isDisabled());
+    assert.match(await items.nth(1).innerText(), new RegExp(`已有「${name}項目筆數」`));
+    await page.keyboard.press('Escape');
   });
 
   await step('表單裡不再有「＋ 加子表格」；從表頭「＋ → 子表格…」建立後，打開上層就出現', async () => {

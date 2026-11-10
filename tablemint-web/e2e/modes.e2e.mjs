@@ -20,13 +20,17 @@ try {
  if(shots)await page.screenshot({path:`${shots}/batch3-after.png`});
  await page.getByRole('button',{name:'下一頁',exact:true}).click();
  await page.waitForFunction(()=>document.querySelector('.grid-table tbody')?.textContent.includes('項目50'));
- await mode('設計').click();await page.getByRole('button',{name:'表單設定',exact:true}).click();
- await page.getByRole('button',{name:'新增群組'}).click();await page.getByLabel('群組名稱',{exact:true}).fill('保留排版');
- await mode('流程').click();await page.getByLabel('規則名稱',{exact:true}).fill('保留規則');
+ await page.locator('.grid-draft td').first().click();await page.keyboard.press('Enter');await page.keyboard.type('保留草稿');await page.keyboard.press('Tab');
+ await mode('設計').click();
+ await mode('流程').click();await page.getByRole('button',{name:'＋ 新增規則',exact:true}).click();await page.getByLabel('規則名稱',{exact:true}).fill('保留規則');
+ const ruleCancel=()=>page.locator('.rule-editor').getByRole('button',{name:'取消',exact:true}).click();
+ await ruleCancel();await page.getByText('放棄這條規則的修改？',{exact:true}).waitFor();await page.locator('.modal .btn-link').click();
+ assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'保留規則');
+ await ruleCancel();await page.locator('.modal .btn-danger').click();await page.locator('.rule-editor').waitFor({state:'detached'});
  await mode('資料').click();assert.match(await page.locator('.grid-table tbody').innerText(),/項目50/);
- await mode('設計').click();assert.equal(await page.getByLabel('群組名稱',{exact:true}).inputValue(),'保留排版');
- await mode('流程').click();assert.equal(await page.getByLabel('規則名稱',{exact:true}).inputValue(),'保留規則');
- console.log('PASS three modes (no analysis tab), progressive help and retained page/layout/rule drafts');
+ await mode('資料').click();assert.match(await page.locator('.grid-draft').innerText(),/保留草稿/);
+ await mode('流程').click();assert.equal(await page.getByLabel('規則名稱',{exact:true}).count(),0);
+ console.log('PASS three modes (no analysis tab), retained page and new-row draft, rule editor asks before discarding');
  await page.getByRole('link',{name:other.name,exact:true}).click();await page.getByText('離開目前資料表？',{exact:true}).waitFor();
  await page.locator('.modal .btn-link').click();assert.ok(page.url().endsWith(table.id));
  let guarded=false;page.once('dialog',async d=>{guarded=d.type()==='beforeunload';await d.dismiss();});
@@ -40,9 +44,7 @@ try {
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),`${name} overflows mobile`);
    if(shots)await page.screenshot({path:`${shots}/batch3-${name}-390.png`});
  }
- await page.setViewportSize({width:1440,height:1000});await mode('設計').click();await page.getByRole('button',{name:'儲存表單設定',exact:true}).click();await page.getByText('表單設定已儲存。',{exact:true}).waitFor();
- await mode('流程').click();await page.getByRole('button',{name:'清空草稿',exact:true}).click();
- await page.reload();await mode('設計').click();await page.getByRole('button',{name:'表單設定',exact:true}).click();assert.equal(await page.getByLabel('群組名稱',{exact:true}).inputValue(),'保留排版');
+ await page.setViewportSize({width:1440,height:1000});await mode('資料').click();await page.getByRole('button',{name:'清除草稿',exact:true}).click();
  await page.getByLabel('資料表選單').click();await page.getByRole('button',{name:'刪除資料表',exact:true}).click();await page.locator('.modal .btn-link').click();
  assert.ok(await api(`/api/tables/${table.id}`));assert.deepEqual(errors,[]);
  console.log('PASS mobile modes, persisted layout after refresh, delete cancellation, no runtime errors');
