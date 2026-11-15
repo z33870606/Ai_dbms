@@ -288,10 +288,20 @@ public sealed class TableManagement
         await tables.UpdateAsync(table, cancellationToken);
     }
 
-    public async Task<TableView> AddFieldAsync(
+    /// <summary>
+    /// 新增一個欄位。改 Schema、回填預設值與回填公式在同一個交易：任何一筆回填失敗（版本衝突、簽核鎖、
+    /// 公式除以零）就整個回復，不會留下「欄位已建、資料只回填一半」。
+    /// </summary>
+    public Task<TableView> AddFieldAsync(
         Guid tableId,
         AddFieldRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        transaction.ExecuteAsync(token => AddFieldInTransactionAsync(tableId, request, token), cancellationToken);
+
+    private async Task<TableView> AddFieldInTransactionAsync(
+        Guid tableId,
+        AddFieldRequest request,
+        CancellationToken cancellationToken)
     {
         ValidateAddFieldRequest(request);
 
@@ -1288,11 +1298,22 @@ public sealed class TableManagement
         return ToView(table);
     }
 
-    public async Task<TableView> DeleteFieldAsync(
+    /// <summary>
+    /// 刪除欄位。逐筆移除資料裡的鍵與刪除欄位定義在同一個交易：中途失敗（例如欄位定義更新時版本衝突、
+    /// 某筆資料被簽核鎖定）就整個回復，不會出現「欄位還在、值卻被清掉」。
+    /// </summary>
+    public Task<TableView> DeleteFieldAsync(
         Guid tableId,
         Guid fieldId,
         int expectedVersion,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        transaction.ExecuteAsync(token => DeleteFieldInTransactionAsync(tableId, fieldId, expectedVersion, token), cancellationToken);
+
+    private async Task<TableView> DeleteFieldInTransactionAsync(
+        Guid tableId,
+        Guid fieldId,
+        int expectedVersion,
+        CancellationToken cancellationToken)
     {
         var table = await GetTableOrThrowAsync(tableId, cancellationToken);
         EnsureCurrentVersion(table, expectedVersion);
