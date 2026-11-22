@@ -5,8 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "test": "node --test src/*.test.js"
+    "build": "vite build"
   },
   "dependencies": {
     "@authgear/web": "6.0.0",

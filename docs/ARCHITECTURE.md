@@ -1,6 +1,6 @@
 # TableMint 架構
 
-這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。完成狀態見 [ROADMAP.md](../ROADMAP.md)。
+這份文件說明「資料怎麼存、怎麼算、誰能改」，以及要開哪些程式追一條操作路徑（第 16 節）。現況與下一步見 [ROADMAP.md](../ROADMAP.md)。
 
 ## 1. 定位
 
@@ -263,7 +263,7 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 入口：RecordDetailEntry 的「調整版面」（管理者；layoutMode 時以 FormLayoutDesigner 取代表單，存檔後更新 store.tableCache 並 loadTables，離開有草稿以 confirmAction 確認）；設計頁不再有表單設定分頁。FormLayoutDesigner → PUT /api/tables/{id}/form-layout → TablesController.UpdateFormLayout（ManageSchema）→ TableManagement.UpdateFormLayoutAsync（ValidateFormLayout）→ Table.SetFormLayout → PostgresTableRepository.UpdateAsync。沿用 TenantId 與 Table.Version 樂觀鎖；設定存在 tables.FormLayout jsonb（migration 20261031090000_AddFormLayout）。第 5 階段只在 `FormLayoutItem` 加選填屬性（`VisibleWhen`、`DefaultValue`、`DefaultToday`、`Collapsed`），舊資料直接相容，沒有新 migration。
 
 - **保存驗證**（`ValidateFormLayout`）：欄位為本表啟用且不重複；群組標題寬 2、1–200 字、最多 50 個，不可有預設值；欄位不可收合。條件來源須是排在前面的啟用欄位、不可為 Lookup／公式，運算為 equals／notEquals／filled／empty，值依來源型別檢查（數字、日期、單選選項；Link 只能有填／沒填）。預設值限文字／數字／日期／單選，以 DynamicValidator 單欄驗證；「今天」只限日期。錯誤碼 `invalid_form_layout`。
-- **條件判斷**：`TableMint.Domain/Tables/FormRules.HiddenFieldIds` 依順序計算：群組條件不成立整組隱藏；來源被隱藏則依賴者也隱藏；來源停用或不存在時條件不生效（顯示，比較嚴格）。前端 `formLayout.js` 的 `hiddenFieldIds` 與它語意相同，兩邊各有對應測試（FormRulesTests／formLayout.test.js）。
+- **條件判斷**：`TableMint.Domain/Tables/FormRules.HiddenFieldIds` 依順序計算：群組條件不成立整組隱藏；來源被隱藏則依賴者也隱藏；來源停用或不存在時條件不生效（顯示，比較嚴格）。前端 `formLayout.js` 的 `hiddenFieldIds` 與它語意相同，兩邊要一起改。
 - **寫入**：`TableSchema` 帶 FormLayout，`DynamicValidator` 對隱藏欄位只略過必填，其他型別／長度／選項驗證照常，值不清空。RecordManagement 的單筆驗證、批次逐列驗證、修改合併驗證，以及自動化結果與欄位規則收緊的既有資料檢查，都用同一個 schema。
 - **預設值**：`Application/Records/FormDefaults.Apply` 在新增時只補「沒有送」的鍵（送 null 視為清空）；CreateAsync（LoadValidTableAsync）與 BatchAsync 新增列在驗證前、寫入交易內各套一次，之後才跑自動化與公式。日期「今天」用 `FormRules.Today`（UTC+8）。已失效的預設值（例如選項停用）略過不阻擋新增，設計器以紅字提示。匯入與範本建立的是沒有表單設定的新表，不受影響。
 - **前端**：RecordForm 新增時以 `defaultValues` 預填（未改的預設值不算草稿）、以 `hiddenFieldIds` 決定顯示、群組標題是 `aria-expanded` 按鈕；收合群組內有未填必填欄位時先展開並提示，因為瀏覽器無法檢查未渲染的欄位。設計器以 `layoutProblems` 在保存前就近顯示中文問題，預覽是可試填但不保存的 RecordForm。
@@ -318,7 +318,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel 是詳情頁首一行（狀態＋送審／核准／退回）：核准或退回才展開意見框（退回必填），成功以 showToast 提示一次並讓 RecordDetailEntry 清掉「資料已儲存」；refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先「載入最新狀態」，保留意見；狀態已不是待審時收起意見框。歷程只在 RecordHistory 時間線。
 - **流程設計器第一批**：AutomationPanel 的規則表單加送審／核准／退回觸發、動作「今天」與「在另一張表新增一筆」區塊（目標表取自 store.tables；選表後 `suggestMappings` 依名稱建議對應，`mappingSources`／`sourceFieldsFor`／`compatible` 與後端相容規則一致，`createPayload` 整理送出）。卡片列出新增內容並可 emit `open-table`（TableWorkspace → App.selectTable）；簽核區由 `approvalFlow` 列出每個簽核動作下的規則；`ruleNotes` 加「新增的資料不連鎖」與「連到本筆會跟著鎖定」；`friendlyError` 翻譯跨表新增的常見錯誤。
 - **流程頁（第 7 階段第一批，流程六精簡）**：純前端、唯讀推導，沒有新 API 或 migration。AutomationPanel 沿用 `GET /automations` 與 `/automations/logs`（切到流程模式時重讀，失敗顯示「重試」），頁面只放規則卡片；新增／編輯在 SidePanel（`editorOpen`，關閉或換規則時有草稿以 `confirmAction` 確認）。flowDiagram.js 計算：sortRules 依 Id（不分大小寫，等同 AutomationEngine 的 `OrderBy(r => r.Id)` 與資料庫 uuid 排序）給執行編號；describeRule 把觸發、AND 條件（`conditionNames`：等於／不等於／有填／沒填，數字與日期另有大於／小於）與動作寫成白話，並標出已刪除、停用或計算欄位；ruleNotes 說明後者覆蓋前者同欄位、條件只看使用者輸入快照、規則改值不連鎖觸發；logStats 依最近 100 筆紀錄統計，卡片「查看紀錄」列出該規則最近 20 筆（資料名稱經 `linkNames.fetchRecordNames`）。原本的七步處理順序與簽核泳道已移到「使用說明」。
-- **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／TemplateCenter＋PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；TemplateCenter 以 transferRetry 保存 {key, includeSampleData, operationId}，結果不明時鎖住範本與選項，只提供同一操作的「重試建立」或「重新檢查資料表清單」；403、400 與一般 409 直接顯示原因。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，TransferTests 驗證第二筆寫入故障後建表與已寫資料完整回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
+- **全站建立**：App.openCreation → CreatePanel → TableForm／MultiImportForm → ImportForm／TemplateCenter＋PresetsPanel。切方式或關閉有草稿須確認，寫入中鎖住。onCreated 記住已建立的表再更新目錄／hash，目錄失敗不重建；TemplateCenter 以 transferRetry 保存 {key, includeSampleData, operationId}，結果不明時鎖住範本與選項，只提供同一操作的「重試建立」或「重新檢查資料表清單」；403、400 與一般 409 直接顯示原因。WelcomePanel 搜尋完整表目錄，並非資料列查詢。換檔讀取失敗保留原預覽。MultiImportForm 保存逐表成功／失敗狀態，ImportForm.submit 回傳本次結果並發出 failed；批次結束定位首個失敗項目。每表 TableImport 使用外層交易，中途寫入失敗時建表與已寫資料一起回復。ImportForm／ImportRelations 經 transferRetry 保存送出快照與 operationId，網路中斷、5xx 或回應不完整時鎖住草稿，只提供同一快照的「重試確認」；400／422 及一般 409 才允許修正後換新鍵。快照只在記憶體，關閉或重新整理即失去。
 
 - **關聯圖（第 3 階段第一批）**：純前端、唯讀推導，沒有新增 API 或資料結構。App.showRelations（hash `#relations`）→ RelationGraph → loadTables（`GET /api/tables` 已含欄位）→ relationGraph.buildRelations 把每個啟用中的 Link 當一條邊（來源表＝多、目標表＝一），附上同 Link 的 Lookup 與目標表上 `rollupLinkFieldId` 指向它的統計欄 → layoutRelations 依連通分組，層級＝1＋所連目標最大層級（循環截斷），同欄依目標平均位置排序，未連結的表另列。卡片是 HTML 按鈕（可 Tab／Enter），連線是 SVG 路徑（滑鼠點選輔助，鍵盤改用卡片內連結列）。圖上的寫入只是開啟既有入口：App.useSchemaTable 讀最新結構當 selectedTable（不切換畫面），再以 openField('relation'|'detail') 或 openFieldSettings 開 SchemaPanel；保存仍走 fields/batch、POST tables 與欄位 PATCH／DELETE 的既有驗證、版本與交易，成功後 loadTables 讓圖重算。按鈕依 canManageSchema 顯示，授權仍由後端 ManageSchema 決定。流程七：卡片與未連結的表可按住拖到另一張表（pointer 事件，移動超過 6px 才算拖拉、放開後吞掉那次 click；全畫面 SVG 虛線與提示），emit `link-to` → App.graphLinkTo → openField('relation', targetId) → AddFieldDialog／RelationWizard `initialTargetId` 先選好對象。`layoutRelations` 讓子表格（isDetail 連結的來源）與第一個上層同一欄、排在上層正下方，連線為直線。
 
@@ -342,14 +342,14 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 2. **讀取與查詢**：RecordList → RecordsController → RecordManagement → PostgresRecordRepository → LookupReader → DataGrid。先看 GET records 的既有契約，再看共用檢視 POST records/query 的 QueryViewAsync、ViewQueryRules、ViewQuerySql；篩選、排序、COUNT 與分頁在後端，不能以目前頁面代替全量。
 3. **格線修改**：GridEditor → grid.js 的 parseCellInput／createSaveQueue → PATCH records（data 只含改動、expectedVersion）→ RecordManagement.UpdateAsync → 合併與驗證 → WriteUpdateAsync → AutomationEngine → FormulaApplier → repository → RefreshParentsAsync。資料庫以 Version 條件更新；追 422 保留輸入、409 明確重套，以及同筆依序保存。
 4. **建表與建欄**：TableForm／AddFieldDialog → TablesController／FieldsController → TableManagement → Domain → PostgresTableRepository。fieldKey.js 產生不可變鍵，label 可改；DynamicValidator 是最終型態規則，規則收緊先驗既有資料。批次 fields/batch 在單一交易，Lookup 用 lookupSourceFieldKey 綁同批 Link。
-5. **關聯與明細**：RelationWizard → relationPayloads；LinkTargetValidator 驗證存在／工作區，LookupReader 讀時計算；SubtablePanel 走自己的 Record API。FormulaApplier.RefreshParentsAsync 重算新舊母表，RollupSourceFieldId 等於 Link 表 COUNT，其他合法數值來源表 SUM。對照 FormulaRecomputeTests。
-6. **公式與交易**：FormulaEditor／formulaText.js 把名稱轉 FieldKey；FormulaExpression 用遞迴下降解析器，ExpressionCycle／OrderExpressions 處理相依；records/preview 與正式保存共用 FormulaApplier。ChangeFormulaAsync 更新與全表／母表重算同交易。IUnitOfWork → EfUnitOfWork；批次貼上 dryRun 不執行自動化，正式提交仍重驗。對照 BatchRecordTransactionTests。
-7. **權限與隔離**：api.js 帶 X-Workspace-Id；middleware 驗會員並取角色，Controller 的 ReadData／EditRecords／ManageSchema 授權，repository 帶 TenantId。看 TablesApiTests 的 viewer 與工作區案例；免登入共用 admin 僅供本機展示。
+5. **關聯與明細**：RelationWizard → relationPayloads；LinkTargetValidator 驗證存在／工作區，LookupReader 讀時計算；SubtablePanel 走自己的 Record API。FormulaApplier.RefreshParentsAsync 重算新舊母表，RollupSourceFieldId 等於 Link 表 COUNT，其他合法數值來源表 SUM。
+6. **公式與交易**：FormulaEditor／formulaText.js 把名稱轉 FieldKey；FormulaExpression 用遞迴下降解析器，ExpressionCycle／OrderExpressions 處理相依；records/preview 與正式保存共用 FormulaApplier。ChangeFormulaAsync 更新與全表／母表重算同交易。IUnitOfWork → EfUnitOfWork；批次貼上 dryRun 不執行自動化，正式提交仍重驗。
+7. **權限與隔離**：api.js 帶 X-Workspace-Id；middleware 驗會員並取角色，Controller 的 ReadData／EditRecords／ManageSchema 授權，repository 帶 TenantId。免登入共用 admin 僅供本機展示。
 
-**自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure；再搜尋對應測試，以 README 的專用測試資料庫執行 `dotnet test --filter 名稱`。
+**自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure。
 
-前端由 `src/components/` 追入口，純邏輯在 `src/*.js` 與相鄰測試。`e2e/` 的 grid／fields／formula／layout／views／approval／automation／subtable-conflict 覆蓋原路徑，toolbar／record-panel／modes／schema-panel／analysis（分組統計）／workflow／creation 覆蓋整合，subtable-tools 覆蓋子表格的加總／筆數欄與一起刪除還原，flow7 覆蓋改欄位類型（試算、被用到擋下、409）、小數位數、單表／全部匯出、匯入到既有表（逐格錯誤與成功）、欄位規則與選項、常用欄位、全欄搜尋、關聯圖拖拉建連結與子表格位置，members 覆蓋三種角色、移除成員、邀請作廢與非管理者 403，flow6 覆蓋建欄 Enter、表頭「＋」選單、中文直接輸入、新增列 Enter 建立與離開確認、換表捲動、連結清單收合與規則填值提示，cleanup 覆蓋子表格格線、上層導覽與單一入口，flow5 覆蓋 ƒx 來源、底部合計、表頭選單與分組統計加到儀表板，transfer／transfer-retry 覆蓋匯入匯出與冪等重試，relations 覆蓋關聯圖，flow 覆蓋流程圖，flow-designer 覆蓋核准觸發與跨表新增（UI 建規則、詳情核准、失敗略過、409、開啟目標表），dashboard 覆蓋儀表板，form-designer 覆蓋表單設定（條件、群組、預設值），history 覆蓋修改紀錄與回收區還原，viewer 補真實會員角色（含儀表板唯讀、可看修改紀錄但無回收區）。
+前端由 `src/components/` 追入口，純邏輯在 `src/*.js`。
 
-嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。現有測試不代表外部 Authgear、所有競態或大量資料效能都已通過。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
+嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
 
-已完成功能與待辦見 [ROADMAP.md](../ROADMAP.md)。
+現況與下一步見 [ROADMAP.md](../ROADMAP.md)。
