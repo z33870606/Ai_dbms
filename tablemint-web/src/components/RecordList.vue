@@ -434,7 +434,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
     <RecordImportPanel v-if="importOpen" :table="table" @close="importOpen = false" @imported="reportRevision++; load(); emit('changed')" />
     <SidePanel v-if="groupStart" title="分組統計" wide @close="groupStart = null">
       <ReportPanel :table="table" :definition="reportDefinition" :revision="reportRevision" :start="groupStart"
-        @edit-filters="groupStart = null; viewPanel?.openSettings()" @open-dashboard="groupStart = null; emit('open-dashboard')" />
+        @edit-filters="groupStart = null; viewPanel?.openSettings()" @open-dashboard="groupStart = null; emit('open-dashboard', $event)" />
     </SidePanel>
     <div>
     <div v-if="error" class="alert alert-danger m-3" role="alert">{{ error }} <button type="button" class="btn btn-outline-danger btn-sm" @click="load">重試載入資料</button></div>

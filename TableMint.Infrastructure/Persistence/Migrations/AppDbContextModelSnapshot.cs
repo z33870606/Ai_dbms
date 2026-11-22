@@ -30,9 +30,32 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.Property<string>("Name").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
                     b.Property<JsonElement>("Widgets").HasColumnType("jsonb");
                     b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                    b.Property<Guid[]>("RoleIds").IsRequired().HasColumnType("uuid[]");
                     b.HasKey("Id");
                     b.HasIndex("TenantId");
                     b.ToTable("dashboards");
+                });
+
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.JobRoleRow", b =>
+                {
+                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                    b.Property<bool>("CanOpenTables").HasColumnType("boolean");
+                    b.Property<string>("Name").IsRequired().HasMaxLength(50).HasColumnType("character varying(50)");
+                    b.Property<Guid>("TenantId").HasColumnType("uuid");
+                    b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                    b.HasKey("Id");
+                    b.HasIndex("TenantId", "Name").IsUnique();
+                    b.ToTable("job_roles", (string)null);
+                });
+
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.MemberJobRoleRow", b =>
+                {
+                    b.Property<Guid>("WorkspaceId").HasColumnType("uuid");
+                    b.Property<string>("UserId").HasMaxLength(200).HasColumnType("character varying(200)");
+                    b.Property<Guid>("JobRoleId").HasColumnType("uuid");
+                    b.HasKey("WorkspaceId", "UserId", "JobRoleId");
+                    b.HasIndex("JobRoleId");
+                    b.ToTable("workspace_member_job_roles", (string)null);
                 });
 
             modelBuilder.Entity("TableMint.Infrastructure.Persistence.TransferReceiptRow", b =>
@@ -434,6 +457,30 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null)
                         .WithMany()
                         .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.JobRoleRow", b =>
+                {
+                    b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.MemberJobRoleRow", b =>
+                {
+                    b.HasOne("TableMint.Infrastructure.Persistence.JobRoleRow", null)
+                        .WithMany()
+                        .HasForeignKey("JobRoleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceMemberRow", null)
+                        .WithMany()
+                        .HasForeignKey("WorkspaceId", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

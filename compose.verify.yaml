@@ -1,0 +1,45 @@
+# 只供瀏覽器驗證用的免登入環境（與 8080 分開，資料庫也分開）。不放任何測試腳本。
+#   啟動：docker compose -f compose.verify.yaml up --build -d
+#   開啟：http://localhost:5090 （啟動時建立「訂單管理」範例資料）
+#   切換身分：沒帶身分就是「本機管理者」；在成員面板邀請後，用 Cookie 或 API 標頭 X-Test-User=<使用者 Id> 扮成那位成員。
+#   停止：docker compose -f compose.verify.yaml down        （加 -v 會清掉驗證用資料庫）
+name: tablemint-verify
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tablemint
+      POSTGRES_DB: tablemint_verify
+      POSTGRES_HOST_AUTH_METHOD: trust
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tablemint -d tablemint_verify"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - tablemint-verify-postgres:/var/lib/postgresql/data
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: tablemint-verify-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # 免登入只允許 Development；BypassAuth 讓 X-Test-User 可以扮成工作區成員。
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__DefaultConnection: Host=postgres;Database=tablemint_verify;Username=tablemint
+      Authgear__Enabled: "false"
+      Authentication__BypassAuth: "true"
+      SeedData__Enabled: "true"
+      Database__ApplyMigrationsOnStartup: "true"
+      Logging__LogLevel__Default: Warning
+    ports:
+      - "127.0.0.1:5090:8080"
+
+volumes:
+  tablemint-verify-postgres:

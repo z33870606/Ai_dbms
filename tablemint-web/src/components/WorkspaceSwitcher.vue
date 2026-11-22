@@ -17,7 +17,7 @@ defineEmits(['change', 'create', 'members']);
       </option>
     </select>
     <div class="workspace-actions">
-      <button class="workspace-action" type="button" @click="$emit('members')">成員與權限</button>
+      <button class="workspace-action" type="button" @click="$emit('members')">成員與職務</button>
       <button
         v-if="canManageSchema() || !store.authEnabled"
         class="workspace-action"

@@ -6,7 +6,7 @@ import { addWidgetToDashboard } from '../dashboardSave';
 import { fetchRecordNames } from '../linkNames';
 import { canManageSchema, showToast } from '../store';
 // 分組統計（表頭「⋯ → 分組統計…」的側面板）：目前條件下全部資料依某欄分組的筆數與合計。
-// 選完就重算；喜歡就「加到儀表板」直接保存。start 是從哪一欄開啟的預設選擇。
+// 選完就重算；喜歡就「加到頁面」直接保存。start 是從哪一欄開啟的預設選擇。
 const props = defineProps({ active: { type: Boolean, default: true }, table: { type: Object, required: true }, definition: { type: Object, default: null }, revision: { type: Number, default: 0 }, start: { type: Object, default: null } });
 const emit = defineEmits(['edit-filters', 'open-dashboard']);
 const sumId = ref(props.start?.sumId || ''), groupId = ref(props.start?.groupId || ''), result = ref(null), busy = ref(false), error = ref(''), errorKind = ref(''), notice = ref('');
@@ -53,7 +53,7 @@ function barStyle(group) {
   return { width: `${width}%`, left: `${signed.value ? (value < 0 ? 50 - width : 50) : 0}%` };
 }
 
-// 加到儀表板：照目前的條件、合計與分組做成一張卡（有分組是長條圖，否則是數字卡），直接保存。
+// 加到頁面：照目前的條件、合計與分組做成一個區塊（有分組是長條圖，否則是數字卡），加到最近看的頁面並直接保存。
 const adding = ref(false);
 async function addToDashboard() {
   if (adding.value) return;
@@ -66,7 +66,7 @@ async function addToDashboard() {
       size: groupId.value ? 'medium' : 'small',
     }, props.table);
     const saved = await addWidgetToDashboard(widget);
-    showToast(`已加到「${saved.name}」`, 'normal', { label: '查看', run: () => emit('open-dashboard') });
+    showToast(`已加到「${saved.name}」`, 'normal', { label: '查看', run: () => emit('open-dashboard', saved.id) });
   } catch (caught) {
     showToast(caught.message, 'error');
   } finally { adding.value = false; }
@@ -93,7 +93,7 @@ onBeforeUnmount(() => { ++seq; clearTimeout(timer); });
       <label>合計<select v-model="sumId" class="form-select" aria-label="合計欄位"><option value="">只算筆數</option><option v-for="f in numeric" :key="f.id" :value="f.id">{{ f.label }}</option></select></label>
       <label>分組<select v-model="groupId" class="form-select" aria-label="分組欄位"><option value="">不分組</option><option v-for="f in categories" :key="f.id" :value="f.id">{{ f.label }}</option></select></label>
       <span class="report-scope">{{ filterCount ? `符合 ${filterCount} 項條件` : '全部資料' }}</span>
-      <button v-if="canManageSchema()" type="button" class="btn btn-outline-secondary ms-auto" :disabled="busy || adding || !!error" @click="addToDashboard">{{ adding ? '加入中…' : '加到儀表板' }}</button>
+      <button v-if="canManageSchema()" type="button" class="btn btn-outline-secondary ms-auto" :disabled="busy || adding || !!error" @click="addToDashboard">{{ adding ? '加入中…' : '加到頁面' }}</button>
     </div>
     <p v-if="notice" role="status" class="text-secondary small">{{ notice }}</p>
     <div v-if="error" role="alert" class="alert alert-danger report-state">

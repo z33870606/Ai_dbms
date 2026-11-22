@@ -1,7 +1,7 @@
 import { api, buildQuery } from './api';
 import { getTable, recordLabel } from './store';
 
-// 分析、儀表板依連結欄分組時，伺服器回傳的是資料 Id；畫面上換成那筆資料的名稱（同格線與詳情的命名規則）。
+// 分組統計、頁面依連結欄分組時，伺服器回傳的是資料 Id；畫面上換成那筆資料的名稱（同格線與詳情的命名規則）。
 // 找不到的 Id（已刪除或在回收區）標成「已刪除的資料」。
 export async function fetchRecordNames(tableId, ids) {
   const wanted = [...new Set((ids || []).filter(Boolean))];

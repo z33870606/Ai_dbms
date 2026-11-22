@@ -37,10 +37,11 @@ public sealed class BypassAuthenticationHandler(
             return Task.FromResult(AuthenticateResult.NoResult());
         }
 
-        var userId = Request.Headers.TryGetValue(UserHeader, out var requestedUser)
-            && !string.IsNullOrWhiteSpace(requestedUser)
-            ? requestedUser.ToString()
-            : Options.UserId;
+        // 瀏覽器無法替每個請求加標頭，所以也接受同名 Cookie（只在這個測試用方案裡）。
+        var requestedUser = Request.Headers.TryGetValue(UserHeader, out var header) && !string.IsNullOrWhiteSpace(header)
+            ? header.ToString()
+            : Request.Cookies[UserHeader];
+        var userId = string.IsNullOrWhiteSpace(requestedUser) ? Options.UserId : requestedUser.Trim();
 
         var claims = new List<Claim>
         {

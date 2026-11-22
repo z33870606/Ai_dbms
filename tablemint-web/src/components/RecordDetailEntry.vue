@@ -97,7 +97,7 @@ onMounted(load);
     <p v-if="loading" role="status">正在讀取資料…</p>
     <template v-else>
       <p v-if="table" class="text-secondary record-path">{{ table.name }} › {{ record ? recordLabel(table, record) : '新增' }}<span v-if="!canEditRecords()"> · 唯讀</span>
-        <button v-if="canManageSchema()" type="button" class="btn btn-sm btn-link ms-auto" :aria-pressed="layoutMode" @click="layoutMode ? closeLayout() : (layoutMode = true)">{{ layoutMode ? '回到表單' : '調整版面' }}</button></p>
+        <button v-if="canManageSchema() && !store.previewRoleId" type="button" class="btn btn-sm btn-link ms-auto" :aria-pressed="layoutMode" @click="layoutMode ? closeLayout() : (layoutMode = true)">{{ layoutMode ? '回到表單' : '調整版面' }}</button></p>
       <FormLayoutDesigner v-if="table && layoutMode" ref="layout" :table="table" @saved="layoutSaved" />
       <template v-if="!layoutMode">
       <div v-if="error" class="alert alert-danger" role="alert">

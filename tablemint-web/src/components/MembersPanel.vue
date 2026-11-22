@@ -1,15 +1,18 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
-import { canManageSchema, confirmAction, roleNames, showToast, store } from '../store';
+import { canManageSchema, confirmAction, loadJobRoles, roleNames, showToast, store } from '../store';
 
-// 成員與權限：管理者可改任何其他成員的角色、移除成員、產生／作廢邀請連結。
+// 成員與職務：管理者可改任何其他成員的角色、移除成員、產生／作廢邀請連結。
 // 最後一位管理者與個人工作區的擁有者由後端擋下（409），這裡只顯示原因。
+// 職務（倉管、出貨……）決定看得到哪些頁面，和權限等級分開；一個成員可以有多個職務。
 const roleHints = { admin: '可改結構與成員', editor: '可新增、修改資料', viewer: '只能看' };
 const roles = ['admin', 'editor', 'viewer'];
 const members = ref([]), invitations = ref([]);
 const loading = ref(true), loadError = ref(''), busy = ref(false), message = ref('');
 const role = ref('editor');
+const newRoleName = ref('');
+const jobRoleName = id => store.jobRoles.find(item => item.id === id)?.name;
 const invite = ref(null); // { url, role, expiresAt }
 const isAdmin = computed(() => canManageSchema());
 const me = computed(() => store.user?.id);
@@ -19,7 +22,8 @@ async function load() {
   loading.value = true; loadError.value = '';
   try {
     const base = `/api/workspaces/${store.currentWorkspaceId}`;
-    members.value = await api(`${base}/members`);
+    const [list] = await Promise.all([api(`${base}/members`), loadJobRoles()]);
+    members.value = list;
     invitations.value = isAdmin.value ? await api(`${base}/invitations`) : [];
   } catch (error) { loadError.value = error.message; }
   finally { loading.value = false; }
@@ -39,6 +43,50 @@ function changeRole(member, next) {
     if (member.role === 'admin' && !await confirmAction(`把「${name}」改成${roleNames[next]}？`, '之後不能再改結構與成員。', '改角色')) { await load(); return; }
     await api(`/api/workspaces/${store.currentWorkspaceId}/members/${encodeURIComponent(member.userId)}`, { method: 'PUT', body: { role: next } });
     showToast(`「${name}」改為${roleNames[next]}`);
+    await load();
+  });
+}
+
+// 點職務切換有沒有；整組送出，後端驗證職務屬於這個工作區。
+function toggleJobRole(member, roleId) {
+  run(async () => {
+    const current = member.jobRoleIds || [];
+    const next = current.includes(roleId) ? current.filter(id => id !== roleId) : [...current, roleId];
+    const saved = await api(`/api/workspaces/${store.currentWorkspaceId}/members/${encodeURIComponent(member.userId)}/job-roles`, { method: 'PUT', body: { jobRoleIds: next } });
+    member.jobRoleIds = saved.jobRoleIds;
+  });
+}
+
+function addJobRole() {
+  const name = newRoleName.value.trim();
+  if (!name) return;
+  run(async () => {
+    await api('/api/job-roles', { method: 'POST', body: { name, canOpenTables: false } });
+    newRoleName.value = '';
+    showToast(`已新增職務「${name}」`);
+    await loadJobRoles();
+  });
+}
+
+function updateJobRole(item, changes) {
+  const name = (changes.name ?? item.name).trim();
+  if (!name || (name === item.name && (changes.canOpenTables ?? item.canOpenTables) === item.canOpenTables)) { load(); return; }
+  run(async () => {
+    await api(`/api/job-roles/${item.id}`, { method: 'PUT', body: { name, canOpenTables: changes.canOpenTables ?? item.canOpenTables, expectedVersion: item.version } });
+    await loadJobRoles();
+  });
+}
+
+function removeJobRole(item) {
+  run(async () => {
+    if (!await confirmAction(`刪除職務「${item.name}」？`, '有這個職務的成員會一起拿掉。', '刪除')) return;
+    try {
+      await api(`/api/job-roles/${item.id}?expectedVersion=${item.version}`, { method: 'DELETE' });
+    } catch (error) {
+      if (error.body?.code === 'job_role_in_use') throw new Error(`頁面「${error.body.pages.join('、')}」只給這個職務看，請先改掉。`);
+      throw error;
+    }
+    showToast(`已刪除職務「${item.name}」`);
     await load();
   });
 }
@@ -81,7 +129,7 @@ onMounted(load);
 
 <template>
   <div class="members-panel">
-    <p v-if="!store.authEnabled" class="small text-secondary">本機展示沒有登入，所有人都是管理者。</p>
+    <p v-if="!store.authEnabled && !store.user?.id" class="small text-secondary">本機展示沒有登入，所有人都是管理者。</p>
     <p v-if="loading" role="status">讀取成員中…</p>
     <div v-else-if="loadError" class="alert alert-danger" role="alert">
       {{ loadError }} <button type="button" class="btn btn-link" @click="load">重試</button>
@@ -96,10 +144,31 @@ onMounted(load);
             <option v-for="item in roles" :key="item" :value="item">{{ roleNames[item] }}（{{ roleHints[item] }}）</option>
           </select>
           <span v-else class="small">{{ roleNames[member.role] || member.role }}</span>
+          <div v-if="isAdmin && store.jobRoles.length" class="member-jobs" role="group" :aria-label="`${member.displayName || '使用者'}的職務`">
+            <button v-for="item in store.jobRoles" :key="item.id" type="button" class="job-chip" :class="{ on: member.jobRoleIds?.includes(item.id) }"
+              :aria-pressed="String(!!member.jobRoleIds?.includes(item.id))" :disabled="busy" @click="toggleJobRole(member, item.id)">{{ item.name }}</button>
+          </div>
+          <span v-else-if="member.jobRoleIds?.length" class="small text-secondary">{{ member.jobRoleIds.map(jobRoleName).filter(Boolean).join('、') }}</span>
           <button v-if="isAdmin && member.userId !== me" class="btn btn-sm btn-outline-danger" type="button" :disabled="busy"
             :aria-label="`移除「${member.displayName || '使用者'}」`" @click="remove(member)">移除</button>
         </li>
       </ul>
+
+      <section v-if="isAdmin" class="mt-3" aria-label="職務">
+        <h3 class="h6">職務</h3>
+        <ul v-if="store.jobRoles.length" class="member-list">
+          <li v-for="item in store.jobRoles" :key="item.id">
+            <input class="form-control form-control-sm member-name" :value="item.name" maxlength="50" :aria-label="`職務名稱：${item.name}`" :disabled="busy"
+              @change="updateJobRole(item, { name: $event.target.value })" @keydown.enter.prevent="$event.target.blur()">
+            <label class="required-check"><input type="checkbox" :checked="item.canOpenTables" :disabled="busy" @change="updateJobRole(item, { canOpenTables: $event.target.checked })"> <span>也能開資料表</span></label>
+            <button class="btn btn-sm btn-outline-danger" type="button" :disabled="busy" :aria-label="`刪除職務「${item.name}」`" @click="removeJobRole(item)">刪除</button>
+          </li>
+        </ul>
+        <form class="d-flex gap-2 mt-2" @submit.prevent="addJobRole">
+          <input v-model="newRoleName" class="form-control w-auto" maxlength="50" placeholder="例如：倉管" aria-label="新職務名稱">
+          <button class="btn btn-outline-secondary" type="submit" :disabled="busy || !newRoleName.trim()">新增職務</button>
+        </form>
+      </section>
 
       <section v-if="isAdmin" class="mt-3">
         <h3 class="h6">邀請</h3>

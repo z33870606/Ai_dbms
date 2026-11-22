@@ -5,9 +5,11 @@ import { api, useAuthClient, useWorkspace, WORKSPACE_STORAGE_KEY } from './api';
 import {
   canEditRecords,
   canManageSchema,
+  canSeeTables,
   confirmAction,
   dismissToast,
   INVITE_STORAGE_KEY,
+  loadJobRoles,
   loadTables,
   roleNames,
   showToast,
@@ -76,10 +78,12 @@ const reorderBusy = ref(false);
 const creationPanel = ref(null);
 // 關聯圖：顯示時 selectedTable 只當作結構面板的操作對象，不切到該表的工作區。
 const showRelations = ref(false), relationFocus = ref(''), fieldMode = ref('batch'), fieldTarget = ref('');
-// 儀表板：工作區共用，與關聯圖一樣是側欄的獨立頁面（#dashboard）。
-const showDashboard = ref(false), dashboardRef = ref(null);
+// 頁面（原儀表板）：側欄列出目前的人看得到的頁面（#page-{id}）。非管理者登入直接進第一個頁面。
+const pageId = ref(''), dashboardRef = ref(null);
+const showDashboard = computed(() => !!pageId.value);
+const previewRole = computed(() => store.jobRoles.find(role => role.id === store.previewRoleId) || null);
 function restoreHash() {
-  history.replaceState(null, '', showDashboard.value ? '#dashboard' : showRelations.value ? '#relations' : selectedTable.value ? `#table-${selectedTable.value.id}` : location.pathname);
+  history.replaceState(null, '', pageId.value ? `#page-${pageId.value}` : showRelations.value ? '#relations' : selectedTable.value ? `#table-${selectedTable.value.id}` : location.pathname);
 }
 function openCreation() { dialog.value='create';sidebarOpen.value=false; }
 function readInvite() {
@@ -93,27 +97,33 @@ let authClient = null;
 
 // 子表格頁首寫出上層，點一下回上層。
 const parentTable = computed(() => showDashboard.value || showRelations.value || !selectedTable.value ? null : parentTableOf(selectedTable.value, store.tables));
-const pageTitle = computed(() => showDashboard.value ? '儀表板' : showRelations.value ? '關聯圖' : selectedTable.value?.name || store.user?.workspace?.name || '工作台');
-const userName = computed(() => store.user?.displayName || '使用者');
+const pageTitle = computed(() => showDashboard.value ? store.pages.find(page => page.id === pageId.value)?.name || '頁面' : showRelations.value ? '關聯圖' : selectedTable.value?.name || store.user?.workspace?.name || '工作台');
+const userName = computed(() => store.user?.displayName || store.user?.email || store.user?.id || '使用者');
+const userRoleText = computed(() => [roleNames[store.role] || store.role, ...store.myJobRoles.map(role => role.name)].join(' · '));
 const profile = { name: '', email: '' };
 
 function tableIdFromHash() {
   return location.hash.startsWith('#table-') ? location.hash.slice(7) : '';
 }
+function pageIdFromHash() {
+  return location.hash.startsWith('#page-') ? location.hash.slice(6) : '';
+}
 
 async function selectTable(tableId, updateHash = true) {
+  if (!canSeeTables()) { firstPage(); return; }
   if ((selectedTable.value?.id !== tableId || showDashboard.value) && !await canLeaveView()) {
     restoreHash();
     return;
   }
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
-  showRelations.value = false; showDashboard.value = false;
+  showRelations.value = false; pageId.value = '';
   if (updateHash) history.replaceState(null, '', `#table-${tableId}`);
   sidebarOpen.value = false;
 }
 
 async function openRelations(focusId = '') {
+  if (!canSeeTables()) { firstPage(); return; }
   const from = selectedTable.value?.id;
   if (!showRelations.value && !await canLeaveView()) {
     restoreHash();
@@ -121,17 +131,61 @@ async function openRelations(focusId = '') {
   }
   relationFocus.value = typeof focusId === 'string' && focusId ? focusId : (showRelations.value ? '' : from || '');
   if (!showRelations.value) selectedTable.value = null;
-  showRelations.value = true; showDashboard.value = false;
+  showRelations.value = true; pageId.value = '';
   sidebarOpen.value = false;
   history.replaceState(null, '', '#relations');
 }
 
-async function openDashboard() {
+function showPage(id) {
+  selectedTable.value = null; showRelations.value = false; pageId.value = id;
+  history.replaceState(null, '', `#page-${id}`);
+}
+// 沒有頁面時：看得到資料表的人回首頁，其他人看到「還沒有給你的頁面」。
+function firstPage() {
+  const first = store.pages[0];
+  if (first) { showPage(first.id); return; }
+  selectedTable.value = null; showRelations.value = false; pageId.value = '';
+  history.replaceState(null, '', location.pathname);
+}
+async function loadPages() {
+  store.pages = await api(`/api/dashboards${store.previewRoleId ? `?asRole=${store.previewRoleId}` : ''}`);
+}
+async function openPage(id) {
   sidebarOpen.value = false;
-  if (showDashboard.value) return;
+  if (!id || pageId.value === id) return;
   if (!await canLeaveView()) { restoreHash(); return; }
-  selectedTable.value = null; showRelations.value = false; showDashboard.value = true;
-  history.replaceState(null, '', '#dashboard');
+  if (!store.pages.some(page => page.id === id)) await loadPages().catch(() => {});
+  showPage(id);
+}
+async function createPage() {
+  sidebarOpen.value = false;
+  if (!await canLeaveView()) { restoreHash(); return; }
+  try {
+    const taken = new Set(store.pages.map(page => page.name));
+    let name = '新頁面';
+    for (let i = 2; taken.has(name); i++) name = `新頁面 ${i}`;
+    const created = await api('/api/dashboards', { method: 'POST', body: { name, widgets: [] } });
+    await loadPages();
+    showPage(created.id);
+  } catch (error) { showToast(error.message, 'error'); }
+}
+// 存檔後重讀清單：順序以後端為準（成員的「第一個頁面」也照這個順序）。
+function onPageSaved(saved) {
+  const index = store.pages.findIndex(page => page.id === saved.id);
+  if (index >= 0) store.pages.splice(index, 1, saved);
+  loadPages().catch(() => {});
+}
+async function onPageDeleted() {
+  await loadPages().catch(() => {});
+  pageId.value = '';
+  if (canManageSchema() && !store.previewRoleId) goHome(); else firstPage();
+}
+// 管理者「以〔職務〕預覽」：側欄只列這個職務的頁面，資料表依它的「也能開資料表」；頁面上不顯示編輯按鈕。
+async function startPreview(roleId) {
+  store.previewRoleId = roleId || '';
+  try { await loadPages(); } catch (error) { showToast(error.message, 'error'); store.previewRoleId = ''; await loadPages().catch(() => {}); return; }
+  if (!store.previewRoleId) return;
+  if (!store.pages.some(page => page.id === pageId.value)) firstPage();
 }
 
 // 從關聯圖操作某張表的結構：先讀最新結構作為面板對象，畫面仍停在關聯圖。
@@ -162,7 +216,7 @@ async function graphFieldSettings({ tableId, fieldId }) {
 async function canLeaveView() {
   if (showDashboard.value) {
     if (dashboardRef.value?.isBusy()) { showToast('儲存中，請稍候。'); return false; }
-    if (dashboardRef.value?.hasDraft() && !await confirmAction('離開儀表板？', '尚未儲存的儀表板修改會放棄，已保存的儀表板不受影響。', '放棄修改並離開')) return false;
+    if (dashboardRef.value?.hasDraft() && !await confirmAction('還沒儲存，確定離開？', '', '不儲存，離開')) return false;
   }
   if (dialog.value === 'create') { creationPanel.value?.requestClose(); return false; }
   if (dialog.value === 'field' || dialog.value === 'field-settings') {
@@ -179,22 +233,35 @@ async function goHome() {
     restoreHash();
     return;
   }
+  if (!canSeeTables()) { firstPage(); return; }
   selectedTable.value = null;
-  showRelations.value = false; showDashboard.value = false;
+  showRelations.value = false; pageId.value = '';
   history.replaceState(null, '', location.pathname);
+}
+
+// 依網址決定畫面：#page-、舊的 #dashboard（第一個頁面）、#relations、#table-；看不到資料表的人一律回到頁面。
+async function route() {
+  const page = pageIdFromHash();
+  if (page) { showPage(page); return; }
+  if (location.hash === '#dashboard') { firstPage(); return; }
+  if (canSeeTables()) {
+    if (location.hash === '#relations') { selectedTable.value = null; pageId.value = ''; showRelations.value = true; return; }
+    const target = tableIdFromHash();
+    if (target && store.tables.some(table => table.id === target)) { await selectTable(target, false); return; }
+  }
+  if (!canManageSchema() || !canSeeTables()) { firstPage(); return; }
+  selectedTable.value = null; pageId.value = ''; showRelations.value = false;
 }
 
 async function refreshTables(selectId) {
   await loadTables();
-  if (!selectId && location.hash === '#relations') { selectedTable.value = null; showRelations.value = true; return; }
-  if (!selectId && location.hash === '#dashboard') { selectedTable.value = null; showDashboard.value = true; return; }
-  const target = selectId || tableIdFromHash();
-  if (target && store.tables.some(table => table.id === target)) await selectTable(target, false);
-  else selectedTable.value = null;
+  if (selectId && store.tables.some(table => table.id === selectId)) await selectTable(selectId, false);
+  else await route();
 }
 
 async function afterWorkspaceReady() {
   store.workspaces = store.authEnabled ? await api('/api/workspaces') : [{ id: 'local', name: '本機工作區', role: 'admin' }];
+  await Promise.all([loadJobRoles(), loadPages()]);
   await refreshTables();
   screen.value = 'app';
 }
@@ -224,7 +291,8 @@ async function initialize() {
     });
     store.authEnabled = Boolean(config.enabled);
     if (!config.enabled) {
-      store.role = 'admin';
+      // 免登入：後端決定身分（沒帶測試身分就是管理者）；讀不到時當作本機管理者。
+      try { await refreshSignedInUser(); } catch { store.role = 'admin'; }
       await afterWorkspaceReady();
       return;
     }
@@ -282,6 +350,8 @@ async function refreshSignedInUser() {
   store.currentWorkspaceId = store.user.workspace.id;
   useWorkspace(store.currentWorkspaceId);
   store.role = store.user.roles?.[0] || store.user.workspace.role;
+  store.myJobRoles = store.user.jobRoles || [];
+  store.canOpenTables = store.user.canOpenTables !== false;
 }
 
 async function fillDisplayName() {
@@ -669,8 +739,10 @@ async function openField(mode, targetId = '') {
 }
 
 function onHash() {
+  const page = pageIdFromHash();
+  if (page) { openPage(page); return; }
+  if (location.hash === '#dashboard') { openPage(store.pages[0]?.id); return; }
   if (location.hash === '#relations') { if (!showRelations.value) openRelations(); return; }
-  if (location.hash === '#dashboard') { if (!showDashboard.value) openDashboard(); return; }
   const id = tableIdFromHash();
   if (id && id !== selectedTable.value?.id) selectTable(id, false).catch(error => showToast(error.message, 'error'));
   if (!id) goHome();
@@ -707,16 +779,27 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @change="switchWorkspace"
         @create="dialog = 'workspace'"
         @members="dialog = 'members'" />
-      <button class="sidebar-nav" :class="{ active: showDashboard }" type="button" :aria-current="showDashboard ? 'page' : undefined" @click="openDashboard()">儀表板</button>
-      <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
       <div class="sidebar-heading">
-        <span>資料表</span>
-        <button v-if="canManageSchema()" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
+        <span>頁面</span>
+        <button v-if="canManageSchema() && !store.previewRoleId" class="icon-button" type="button" aria-label="新增頁面" @click="createPage">＋</button>
       </div>
-      <TableList :tables="store.tables" :selected-id="showRelations || showDashboard ? null : selectedTable?.id" @select="selectTable" />
+      <nav class="table-list page-list" aria-label="頁面清單">
+        <a v-for="page in store.pages" :key="page.id" class="table-link" :class="{ active: page.id === pageId }" :aria-current="page.id === pageId ? 'page' : undefined"
+          :href="`#page-${page.id}`" @click.prevent="openPage(page.id)">{{ page.name }}</a>
+        <div v-if="!store.pages.length" class="text-secondary small px-2 py-2">還沒有頁面</div>
+      </nav>
+      <template v-if="canSeeTables()">
+        <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
+        <div class="sidebar-heading">
+          <span>資料表</span>
+          <button v-if="canManageSchema() && !store.previewRoleId" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
+        </div>
+        <TableList :tables="store.tables" :selected-id="showRelations || showDashboard ? null : selectedTable?.id" @select="selectTable" />
+      </template>
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
+        <button v-if="!store.authEnabled && store.user?.id && canManageSchema()" class="sidebar-help" type="button" @click="dialog = 'members'; sidebarOpen = false">成員與職務</button>
         <button class="sidebar-help" type="button" @click="helpOpen = true; sidebarOpen = false">使用說明</button>
       </div>
     </aside>
@@ -729,11 +812,11 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           <h1>{{ pageTitle }}</h1>
         </div>
         <div class="topbar-actions">
-          <div v-if="store.authEnabled && store.user" class="user-chip">
+          <div v-if="store.user?.id" class="user-chip">
             <span class="user-avatar">{{ userName.trim().charAt(0).toUpperCase() }}</span>
             <span>
               <b>{{ userName }}</b>
-              <small>{{ roleNames[store.role] || store.role }}</small>
+              <small>{{ userRoleText }}</small>
             </span>
           </div>
           <button v-if="store.authEnabled" class="btn btn-link" type="button" @click="logout">登出</button>
@@ -741,7 +824,13 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       </header>
 
       <div class="workspace-body">
-        <DashboardPage v-if="showDashboard" ref="dashboardRef" @create-table="openCreation" />
+        <div v-if="previewRole" class="preview-bar" role="status">
+          <span>以「{{ previewRole.name }}」預覽</span>
+          <button type="button" class="btn btn-sm btn-outline-secondary" @click="startPreview('')">結束預覽</button>
+        </div>
+        <DashboardPage v-if="showDashboard" ref="dashboardRef" :page-id="pageId" :preview-role-id="store.previewRoleId"
+          @saved="onPageSaved" @deleted="onPageDeleted" @open-record="openLinkedRecord" @preview="startPreview" @open-members="dialog = 'members'" />
+        <div v-else-if="!canSeeTables()" class="home-panel dash-empty"><p>還沒有給你的頁面。</p></div>
         <RelationGraph v-else-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
           @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" @link-to="graphLinkTo" />
         <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" />
@@ -760,7 +849,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           @reorder-fields="reorderFields"
           @delete-table="deleteTable"
           @open-relations="openRelations(selectedTable.id)"
-          @open-dashboard="openDashboard()"
+          @open-dashboard="openPage($event)"
           @open-table="selectTable($event).catch(error => showToast(error.message, 'error'))"
           @records-changed="hasRecords = true" />
       </div>
@@ -816,7 +905,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
   <RecordDetailPanel v-if="detailTarget" ref="detailPanel" :target="detailTarget" @changed="onDetailChanged" @close="detailTarget = null" />
 
-  <ModalDialog v-if="dialog === 'members'" title="成員與權限" size="lg" @close="dialog = null">
+  <ModalDialog v-if="dialog === 'members'" title="成員與職務" size="lg" @close="dialog = null">
     <MembersPanel />
   </ModalDialog>
 

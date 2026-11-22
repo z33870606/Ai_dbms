@@ -27,7 +27,7 @@ export function fixedNumber(field, value) {
   return Number(value).toFixed(field.decimals);
 }
 
-const usageKinds = { formula: '計算欄', view: '檢視', dashboard: '儀表板', automation: '規則', form: '表單版面' };
+const usageKinds = { formula: '計算欄', view: '檢視', dashboard: '頁面', automation: '規則', form: '表單版面' };
 
 /** 改類型被擋時：「計算欄「小計」、檢視「本月」用到這欄」。 */
 export function usageText(usages = []) {

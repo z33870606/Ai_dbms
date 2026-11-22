@@ -19,7 +19,7 @@ flowchart TB
   subgraph host [TableMint.WebApi 單一程序]
     JWT[JwtBearer 或本機免登入]
     WS[WorkspaceResolutionMiddleware 角色]
-    API[Controllers: Tables Fields Records Imports Workspaces Members Presets Templates Demo]
+    API[Controllers: Tables Fields Records Imports Workspaces Members JobRoles Dashboards Presets Templates Demo]
   end
 
   subgraph app [TableMint.Application]
@@ -83,6 +83,9 @@ flowchart TB
 | `fields` | 欄位定義 | 同表 `FieldKey` 唯一；Link／Lookup／Rollup 以欄位 Id 互相指向 |
 | `records` | 動態內容、獨立 Approval jsonb | `Data` jsonb + GIN 索引；`Version` 樂觀鎖；軟刪除 |
 | `field_presets` | 常用欄位範本 | 屬於工作區 |
+| `dashboards` | 頁面（原儀表板）：`Name`、`Widgets` jsonb（區塊）、`RoleIds` uuid[]（給哪些職務看，空＝全部） | `Version` 樂觀鎖 |
+| `job_roles` | 職務（倉管、出貨……）：`Name`、`CanOpenTables` | 同工作區名稱唯一；`Version` 樂觀鎖；工作區刪除時一起刪 |
+| `workspace_member_job_roles` | 成員與職務（多對多） | 主鍵 `(WorkspaceId, UserId, JobRoleId)`；成員或職務刪除時一起刪 |
 
 為什麼用 jsonb 而不是每張表 DDL：新增欄位不需要鎖表或改結構、不同工作區互不影響、migration 只有系統本身的幾張表。代價是型態檢查要在應用程式做（`DynamicValidator`），以及跨欄位的資料庫約束（例如唯一值）不能直接用 SQL 約束表達。
 
@@ -110,7 +113,7 @@ FieldKey 是欄位在 jsonb 裡的鍵，建立後不可改；畫面名稱（labe
 
 **規則入口（流程七）**：FieldSettingsDialog 內的 `FieldRules`（純邏輯 `fieldRules.js`）以 `PATCH fields/{id}` 送必填、字數、Email、數字上下限、單選選項；字數與上下限帶 `replaceLimits: true` 時整組取代（null＝不限，能清除），否則 null 表示不改。選項不刪，只改名、新增（新值 `newOptionValue`）或停用。
 
-**改欄位類型（流程七）**：`Application/Tables/FieldConversion`，`POST /api/tables/{id}/fields/{fieldId}/convert {type, expectedVersion, dryRun, clearInvalid}`（ManageSchema）。只限文字／數字／日期／單選互換；被計算欄（運算式、加總來源、帶入後被計算）、檢視篩選／醒目、儀表板元件、規則（觸發、條件、動作、跨表新增對應）、表單條件或預設值用到時回 409 `field_in_use`（Details.usages=[{kind,name}]）。同一交易：掃描試算 → 轉不過去的值需 `clearInvalid`（否則 409 `field_conversion_lossy`），必填欄位有值會被清空時改為選填 → `Table.ReplaceField`（同 Id／FieldKey／位置，`FieldDefinition.ConvertTo`；不再是數字時移出不顯示合計）→ `PostgresTableRepository.UpdateAsync`（會寫 Type；簽核鎖照舊檢查）→ 逐筆改值（修改紀錄來源 schema）。轉單選時不同值建選項（`OptionLabels.ToOptions`，最多 200）。
+**改欄位類型（流程七）**：`Application/Tables/FieldConversion`，`POST /api/tables/{id}/fields/{fieldId}/convert {type, expectedVersion, dryRun, clearInvalid}`（ManageSchema）。只限文字／數字／日期／單選互換；被計算欄（運算式、加總來源、帶入後被計算）、檢視篩選／醒目、頁面區塊、規則（觸發、條件、動作、跨表新增對應）、表單條件或預設值用到時回 409 `field_in_use`（Details.usages=[{kind,name}]）。同一交易：掃描試算 → 轉不過去的值需 `clearInvalid`（否則 409 `field_conversion_lossy`），必填欄位有值會被清空時改為選填 → `Table.ReplaceField`（同 Id／FieldKey／位置，`FieldDefinition.ConvertTo`；不再是數字時移出不顯示合計）→ `PostgresTableRepository.UpdateAsync`（會寫 Type；簽核鎖照舊檢查）→ 逐筆改值（修改紀錄來源 schema）。轉單選時不同值建選項（`OptionLabels.ToOptions`，最多 200）。
 
 ## 4. 關聯
 
@@ -191,7 +194,9 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 
 - `WorkspaceResolutionMiddleware` 依 `X-Workspace-Id` 確認登入者是成員並取出角色；所有 repository 查詢都帶 `TenantId`，用已知 Id 也讀不到別的工作區。
 - 權限在伺服器端檢查；前端隱藏按鈕只是體驗，不是防線。
-- 本機展示模式（`Authgear:Enabled=false`）沒有登入，所有人共用預設工作區且都是 admin，只能用於本機展示。
+- 本機展示模式（`Authgear:Enabled=false`）沒有登入，所有人共用預設工作區；`LocalWorkspaceMiddleware` 讓沒有身分的請求當 admin。驗證環境另開 `Authentication:BypassAuth`（只限 Development／Testing）：`X-Test-User` 標頭或同名 Cookie 決定身分，是這個工作區成員時用他的權限等級與職務，啟動時把預設身分 `test-system-user` 補成管理者。只能用於本機展示與驗證。
+
+**職務與頁面權限**（與上表的權限等級分開）：權限等級管能改什麼，職務管看得到哪些頁面；一個成員一個權限等級、可有多個職務。`DashboardManagement` 以 `IPageViewerContext`（WebApi `CurrentPageViewer`：admin 看全部；其他人讀 `workspace_member_job_roles`）判斷：`GET /api/dashboards` 只列看得到的頁面；`GET /{id}`、`POST /{id}/data`、`POST /{id}/widgets/{widgetId}/records` 看不到回 403 `page_forbidden`；編輯中預覽的 `POST /api/dashboards/data` 改為 ManageSchema。職務的「也能開資料表」只決定前端側欄是否列出資料表與關聯圖。**頁面權限不是資料安全**：成員仍可經資料表 API 讀取工作區資料，資料範圍待「成員」欄位類型。
 
 ## 7. 版本、交易與批次
 
@@ -236,7 +241,25 @@ GET    /api/tables/{tableId}/records/deleted?page=&pageSize= 回收區（最近�
 POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 從回收區還原（EditRecords）
 ```
 
-另有 `/api/workspaces`、`/api/workspaces/{id}/members`（PUT 改角色、DELETE 移除）、`/api/workspaces/{id}/invitations`（POST 建立、GET 列出未用且未過期、DELETE `/{invitationId}` 作廢；皆限管理者）、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
+頁面與職務：
+
+```text
+GET    /api/dashboards?asRole=                      列出看得到的頁面（管理者帶 asRole＝以職務預覽）
+POST   /api/dashboards                              新增頁面（ManageSchema）
+GET    /api/dashboards/{id}                         讀頁面（看不到回 403 page_forbidden）
+PUT    /api/dashboards/{id}                         { name, widgets, roleIds?, expectedVersion }（roleIds 沒給＝維持）
+DELETE /api/dashboards/{id}?expectedVersion=
+POST   /api/dashboards/{id}/data                    已保存頁面的數字卡與長條圖
+POST   /api/dashboards/{id}/widgets/{widgetId}/records   清單區塊 { followRecordId?, page, pageSize }
+POST   /api/dashboards/data                         編輯中的區塊預覽（ManageSchema）
+GET    /api/job-roles                               職務清單（ReadData）
+POST   /api/job-roles                               { name, canOpenTables }（ManageSchema）
+PUT    /api/job-roles/{id}                          { name, canOpenTables, expectedVersion }
+DELETE /api/job-roles/{id}?expectedVersion=         有頁面只給這個職務看時回 409 job_role_in_use（Details.pages）
+PUT    /api/workspaces/{id}/members/{userId}/job-roles   { jobRoleIds } 整組取代（限該工作區管理者）
+```
+
+另有 `/api/workspaces`、`/api/workspaces/{id}/members`（列出時含 `jobRoleIds`；PUT 改角色、DELETE 移除）、`/api/workspaces/{id}/invitations`（POST 建立、GET 列出未用且未過期、DELETE `/{invitationId}` 作廢；皆限管理者）、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
 
 ## 9. 工作台模組
 
@@ -253,7 +276,8 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 | 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
 | 關聯圖 | `RelationGraph`；純邏輯 `relationGraph.js` | 由資料表清單推出連結、分層版面、SVG 連線、選取與詳情 |
 | 流程 | `AutomationPanel`、`ApprovalPanel`；純邏輯 `flowDiagram.js` | 儲存處理順序、規則「當→如果→就」卡片與交互提示、簽核狀態說明、規則編輯與紀錄 |
-| 成員 | `MembersPanel` | 工作區成員與權限：三種角色、移除、邀請連結產生／列出／作廢（`ModalDialog` 以標題 aria-labelledby 命名） |
+| 成員 | `MembersPanel` | 工作區成員與職務：三種權限等級、移除、邀請連結產生／列出／作廢；職務新增、改名、「也能開資料表」、刪除，成員旁的職務按鈕指派（`ModalDialog` 以標題 aria-labelledby 命名）。免登入且有身分時從側欄底部「成員與職務」開啟 |
+| 頁面 | `DashboardPage`、`DashboardWidget`、`ListBlock`、`DetailBlock`、`DashboardWidgetEditor`；純邏輯 `dashboard.js`、`dashboardSave.js` | 側欄「頁面」清單（`App.loadPages`、`#page-{id}`）、區塊與連動、誰看得到、以職務預覽 |
 | 歷程與復原 | `RecordHistory`、`RecycleBin`；純邏輯 `history.js`、`historyLabels.js` | 單筆修改紀錄（含簽核事件）、回收區列表與還原、白話失敗原因 |
 
 `SubtablePanel` 在上層已存檔時沿用主格線 `DataGrid`（同一套儲存佇列、409 重套、貼上預覽與草稿列；`SidePanel` 在格子編輯中不攔 Esc）；上層未存檔時才用 `InlineCell`／小表單暫存，儲存上層時一起建立。舊的 `formula.js`、`FieldForm`、`LinkedRecordModal` 已刪除。
@@ -284,7 +308,7 @@ API：GET/POST /api/tables/{id}/views；PUT/DELETE /views/{viewId}（expectedVer
 
 ## 12. 報表與條件格式（D3）
 
-ReportPanel → POST /api/tables/{id}/reports（ReadData）→ ReportManagement → ViewQueryRules → PostgresReportRepository。請求 {definition,sumFieldId?,groupFieldId?}，回 {count,sum,groups:[{key,count,sum}]}；SQL COUNT／SUM／GROUP BY 使用 ViewQuerySql 的相同 WHERE，沒有列表 LIMIT/OFFSET。最多 200 組，超過回 too_many_report_groups，不能以截斷的資料假裝總計。依連結欄分組時 key 是資料 Id，前端 `linkNames.fetchRecordNames` 以 `GET records?ids=` 讀名稱（recordLabel 規則，找不到標「已刪除的資料」），分組統計與儀表板長條共用。
+ReportPanel → POST /api/tables/{id}/reports（ReadData）→ ReportManagement → ViewQueryRules → PostgresReportRepository。請求 {definition,sumFieldId?,groupFieldId?}，回 {count,sum,groups:[{key,count,sum}]}；SQL COUNT／SUM／GROUP BY 使用 ViewQuerySql 的相同 WHERE，沒有列表 LIMIT/OFFSET。最多 200 組，超過回 too_many_report_groups，不能以截斷的資料假裝總計。依連結欄分組時 key 是資料 Id，前端 `linkNames.fetchRecordNames` 以 `GET records?ids=` 讀名稱（recordLabel 規則，找不到標「已刪除的資料」），分組統計與頁面長條圖共用。
 
 **整欄合計（格線底部合計列）**：列首「合計（N 筆）」；Table.HiddenTotalFieldIds（migration 20261110100000_AddHiddenTotals）裡的欄不送出也不顯示，管理者在表頭「⋯ → 不顯示合計／顯示合計」切換（PATCH tables，只准啟用中的數字／公式欄）。RecordList → POST /api/tables/{id}/reports/totals（ReadData）{definition,fieldIds:[...]} → ReportManagement.TotalsAsync（只准啟用中的數字／公式欄、去重、最多 50 欄）→ PostgresReportRepository.TotalsAsync：一次掃描，`CROSS JOIN LATERAL (VALUES (序號, 欄位值)…)` 依序號 GROUP BY，回 {count,sums:{fieldId:合計}}；沒有資料時全部為 0。definition 與分組統計相同（已套用條件＋搜尋），所以合計是全部符合的資料，不是目前頁面。RecordList 在讀取資料、寫入（reportRevision）與顯示欄位改變時重讀，序號排除舊回應，失敗只是不顯示合計。
 
@@ -314,7 +338,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 - **側邊容器**：SidePanel 管理焦點圈限、Esc、捲動、全幅與返回焦點；SchemaPanel 統一結構與建立面板的草稿／busy 守門，內容元件保留業務邏輯。
 - **單筆詳情**：App.detailTarget → RecordDetailPanel（來源堆疊）→ RecordDetailEntry（載入、POST/PATCH、409；存檔後以 `ruleChanges.ruleFilledChanges` 比對送出欄位、存前資料與伺服器回傳，寫出「規則填入：…」）→ RecordForm。PATCH 只送本次改動，選填可送 null；409 明確取得最新版本再套回變更。同欄位採本地修改。主筆成功記住 id，只重試失敗明細，不重建主筆；這些請求不是單一交易且無冪等鍵。
 - **結構設定**：表頭與欄位列表 → SchemaPanel → AddFieldDialog／FieldSettingsDialog。App.runSchemaAction 管 busy，schemaFailure 留住錯誤；reloadSchema 更新版本但保留元件草稿。RelationWizard 的來源顯示名稱 PATCH 與本表建欄分開交易，部分成功必須明示。
-- **分組統計（原「分析」分頁）**：工具列「分組統計」（openGroup(null)）或 DataGrid 表頭選單「分組統計…」（emit group）→ RecordList.openGroup 決定預設（從工具列：分組＝第一個單選或連結欄；從分組欄點：分組＝這欄；從數字欄點：合計＝這欄、分組＝第一個單選或連結欄）→ SidePanel「分組統計」內的 ReportPanel（start prop）。「調整篩選」先關面板再開篩選面板。RecordList.reportDefinition 只用已套用搜尋／篩選，reportRevision 在寫入後更新；不因分頁重算。ReportPanel 選完即算（不可變快照、150ms debounce 與序號避免舊回應覆蓋），沒有「更新報表」按鈕。載入／失敗清除舊統計；圖條只依 API 結果算比例，負值共用零軸。選項不跨刷新保存。「加到儀表板」（ManageSchema 才顯示）以目前條件、合計與分組組成卡片（有分組＝長條圖），經 widgetPayload 檢查後由 `dashboardSave.addWidgetToDashboard` 加到最近看的儀表板（沒有就建立「總覽」），提示的「查看」經 RecordList → TableWorkspace → App.openDashboard。
+- **分組統計（原「分析」分頁）**：工具列「分組統計」（openGroup(null)）或 DataGrid 表頭選單「分組統計…」（emit group）→ RecordList.openGroup 決定預設（從工具列：分組＝第一個單選或連結欄；從分組欄點：分組＝這欄；從數字欄點：合計＝這欄、分組＝第一個單選或連結欄）→ SidePanel「分組統計」內的 ReportPanel（start prop）。「調整篩選」先關面板再開篩選面板。RecordList.reportDefinition 只用已套用搜尋／篩選，reportRevision 在寫入後更新；不因分頁重算。ReportPanel 選完即算（不可變快照、150ms debounce 與序號避免舊回應覆蓋），沒有「更新報表」按鈕。載入／失敗清除舊統計；圖條只依 API 結果算比例，負值共用零軸。選項不跨刷新保存。「加到頁面」（ManageSchema 才顯示）以目前條件、合計與分組組成區塊（有分組＝長條圖），經 widgetPayload 檢查後由 `dashboardSave.addWidgetToDashboard` 加到最近看的頁面（沒有就建立「總覽」），提示的「查看」帶頁面 Id 經 RecordList → TableWorkspace → App.openPage。
 - **流程復原**：AutomationPanel 分開讀寫狀態，loadSeq 排除舊讀取；recover 比較原快照與草稿的名稱、啟用、觸發、條件、動作區段，未改者採最新、已改者留本地，另按儲存才提交。啟停 409 不自動重送。ApprovalPanel 是詳情頁首一行（狀態＋送審／核准／退回）：核准或退回才展開意見框（退回必填），成功以 showToast 提示一次並讓 RecordDetailEntry 清掉「資料已儲存」；refreshRequired 在衝突或提交結果不明／後續 GET 失敗時要求先「載入最新狀態」，保留意見；狀態已不是待審時收起意見框。歷程只在 RecordHistory 時間線。
 - **流程設計器第一批**：AutomationPanel 的規則表單加送審／核准／退回觸發、動作「今天」與「在另一張表新增一筆」區塊（目標表取自 store.tables；選表後 `suggestMappings` 依名稱建議對應，`mappingSources`／`sourceFieldsFor`／`compatible` 與後端相容規則一致，`createPayload` 整理送出）。卡片列出新增內容並可 emit `open-table`（TableWorkspace → App.selectTable）；簽核區由 `approvalFlow` 列出每個簽核動作下的規則；`ruleNotes` 加「新增的資料不連鎖」與「連到本筆會跟著鎖定」；`friendlyError` 翻譯跨表新增的常見錯誤。
 - **流程頁（第 7 階段第一批，流程六精簡）**：純前端、唯讀推導，沒有新 API 或 migration。AutomationPanel 沿用 `GET /automations` 與 `/automations/logs`（切到流程模式時重讀，失敗顯示「重試」），頁面只放規則卡片；新增／編輯在 SidePanel（`editorOpen`，關閉或換規則時有草稿以 `confirmAction` 確認）。flowDiagram.js 計算：sortRules 依 Id（不分大小寫，等同 AutomationEngine 的 `OrderBy(r => r.Id)` 與資料庫 uuid 排序）給執行編號；describeRule 把觸發、AND 條件（`conditionNames`：等於／不等於／有填／沒填，數字與日期另有大於／小於）與動作寫成白話，並標出已刪除、停用或計算欄位；ruleNotes 說明後者覆蓋前者同欄位、條件只看使用者輸入快照、規則改值不連鎖觸發；logStats 依最近 100 筆紀錄統計，卡片「查看紀錄」列出該規則最近 20 筆（資料名稱經 `linkNames.fetchRecordNames`）。原本的七步處理順序與簽核泳道已移到「使用說明」。
@@ -322,11 +346,14 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 
 - **關聯圖（第 3 階段第一批）**：純前端、唯讀推導，沒有新增 API 或資料結構。App.showRelations（hash `#relations`）→ RelationGraph → loadTables（`GET /api/tables` 已含欄位）→ relationGraph.buildRelations 把每個啟用中的 Link 當一條邊（來源表＝多、目標表＝一），附上同 Link 的 Lookup 與目標表上 `rollupLinkFieldId` 指向它的統計欄 → layoutRelations 依連通分組，層級＝1＋所連目標最大層級（循環截斷），同欄依目標平均位置排序，未連結的表另列。卡片是 HTML 按鈕（可 Tab／Enter），連線是 SVG 路徑（滑鼠點選輔助，鍵盤改用卡片內連結列）。圖上的寫入只是開啟既有入口：App.useSchemaTable 讀最新結構當 selectedTable（不切換畫面），再以 openField('relation'|'detail') 或 openFieldSettings 開 SchemaPanel；保存仍走 fields/batch、POST tables 與欄位 PATCH／DELETE 的既有驗證、版本與交易，成功後 loadTables 讓圖重算。按鈕依 canManageSchema 顯示，授權仍由後端 ManageSchema 決定。流程七：卡片與未連結的表可按住拖到另一張表（pointer 事件，移動超過 6px 才算拖拉、放開後吞掉那次 click；全畫面 SVG 虛線與提示），emit `link-to` → App.graphLinkTo → openField('relation', targetId) → AddFieldDialog／RelationWizard `initialTargetId` 先選好對象。`layoutRelations` 讓子表格（isDetail 連結的來源）與第一個上層同一欄、排在上層正下方，連線為直線。
 
-- **儀表板（第 6 階段第一批，流程五改為直接保存）**：App.showDashboard（hash `#dashboard`，側欄入口）→ DashboardPage → DashboardWidget／DashboardWidgetEditor，純邏輯在 `dashboard.js`。API 由 DashboardsController → DashboardManagement（Application/Dashboards）→ PostgresDashboardRepository：`GET/POST /api/dashboards`、`GET/PUT/DELETE /api/dashboards/{id}`（PUT 帶 expectedVersion、DELETE 用 `?expectedVersion=`）、`POST /api/dashboards/data`。讀取與計算需 ReadData，新增／修改／刪除需 ManageSchema；資料表 `dashboards`（Id、TenantId、Name、Widgets jsonb、Version，migration 20261107090000_AddDashboards）以版本條件更新，衝突回 409 `dashboard_version_conflict`。
-  - 元件 `{id,type:kpi|bar,title,tableId,filters,metric:count|sum|avg,valueFieldId,groupFieldId,size:small|medium|large}`，每個儀表板最多 24 個。保存時逐一驗證：表屬於本工作區、篩選沿用 ViewQueryRules、sum／avg 只准數字或公式欄、長條圖分組只准文字／單選／連結／日期（與報表相同）。
+- **頁面（原儀表板；2026-11-23 第一批頁面與職務）**：側欄「頁面」列出 `GET /api/dashboards` 的結果（App.loadPages，hash `#page-{id}`；舊 `#dashboard` 轉到第一個頁面）→ DashboardPage（pageId、previewRoleId）→ DashboardWidget（數字卡、長條圖）／ListBlock（清單）／DetailBlock（明細，內嵌 RecordDetailEntry）；編輯在 DashboardWidgetEditor，純邏輯在 `dashboard.js`。API 由 DashboardsController → DashboardManagement（Application/Dashboards）→ PostgresDashboardRepository。資料表沿用 `dashboards`（migration 20261107090000_AddDashboards），migration `20261123090000_AddPagesAndJobRoles` 加 `RoleIds uuid[]`（既有列補空陣列＝全部人看得到），並建 `job_roles` 與 `workspace_member_job_roles`。以版本條件更新，衝突回 409 `dashboard_version_conflict`。
+  - 區塊 `{id,type:kpi|bar|list|detail,title,tableId,filters,metric,valueFieldId,groupFieldId,size:small|medium|large,sorts,visibleFieldIds,followWidgetId,followFieldId}`，每頁最多 24 個；寬度 small／medium／large＝三分之一／一半／整列（12 欄格線的 4／6／12）。保存時逐一驗證：表屬於本工作區、篩選（清單另含排序與顯示欄位）沿用 ViewQueryRules、sum／avg 只准數字或公式欄、長條圖分組只准文字／單選／連結／日期；「跟著」只能指向同頁的清單，清單要用本表指向對方表的連結欄、明細必須同一張表、不能繞成一圈；`roleIds` 須是本工作區職務。
+  - 清單：`POST /{id}/widgets/{widgetId}/records` 先檢查頁面權限，再把區塊的篩選（加上「跟著」的 `連結欄 eq 選的那筆`）、排序、顯示欄位交給 `RecordManagement.QueryViewAsync`（與共用檢視 records/query 同一條查詢），所以篩選、排序、筆數與分頁都在後端；有「跟著」但還沒選時回空清單。日期篩選值 `today` 由 `ViewQueryRules` 在每次查詢時換成台灣時間的今天（共用檢視也適用）。
+  - 連動（DashboardPage）：`selection[widgetId]＝recordId`；ListBlock 點一列 emit select，雙擊或 ↗ 開 RecordDetailPanel；有東西跟著的清單載入後自動選第一筆；換選取前若跟著的明細有未存修改先確認。明細或詳情面板存檔後（`store.linkedRevision`）清單與數字重讀。
+  - 職務與預覽：頁面「給：…」開職務勾選（PUT 帶 roleIds）；管理者在頁面右上「以〔職務〕預覽」→ App.startPreview 以 `?asRole=` 重讀側欄、依該職務的 canOpenTables 決定資料表與關聯圖、頁面不顯示編輯按鈕。非管理者：`/api/auth/me` 回 `jobRoles`、`canOpenTables`；App.route 沒有網址時進第一個頁面，`canSeeTables()` 為 false 時 #table／#relations 轉回頁面，看不到的頁面顯示「你沒有這個頁面的權限。」（後端 403）。
   - 計算不另寫 SQL：`data` 端點對每個元件重用 IReportRepository.AggregateAsync（同一條 COUNT／SUM／GROUP BY，最多 200 組），所以跨表統計就是一頁裡多個元件各算各的表，不做跨表 join。平均＝加總÷有值筆數：後端替該元件多加一個 `notEmpty` 條件，空白不當 0；沒有資料回 null。單一元件的 400／404（表被刪、欄位停用、分組過多）只寫進該元件的 errorCode，不讓整頁失敗；前端也先用 widgetProblem 擋下指向已刪表／欄位的元件不送出。
-  - 前端：一次送出整頁卡片計算，序號排除舊回應；「重新整理」同時重讀清單與資料表結構。沒有編輯模式與草稿：管理者的加卡片、修改、往前／往後、移除、改名都經 `dashboardSave.updateDashboard`——讀最新版本、以卡片 Id 套用這個動作、帶版本 PUT；409 時再讀一次重做（不會蓋掉別人的修改），仍失敗才提示並重新載入。新增儀表板直接 POST 並開啟新增卡片；刪除先讀最新版本再 DELETE。卡片面板即時預覽同一個 `data` 端點。上次選的儀表板存 localStorage（依工作區），也決定分組統計「加到儀表板」加到哪個。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併），連結欄分組顯示名稱。
-  - 範本附儀表板：AppTemplate.Dashboard（TemplateWidget 以範本欄位代號描述）在 TemplateCenter.BuildAsync 的同一交易內經 DashboardManagement.SaveAsync 建立「○○總覽」（與表名相同的編號後綴），驗證與手動建立相同；卡片無效時整組範本回復，同一 operationId 重送不重複建立。
+  - 前端：數字卡與長條圖一次以 `POST /{id}/data` 計算，序號排除舊回應。沒有編輯模式與草稿：管理者的加區塊、修改、往前／往後、⇔ 寬度、移除、改名、誰看得到都經 `dashboardSave.updateDashboard`——讀最新版本、以區塊 Id 套用這個動作、帶版本 PUT（roleIds 沒改就沿用最新的）；409 時再讀一次重做（不會蓋掉別人的修改），仍失敗才提示並重新載入。新增頁面從側欄「頁面」旁的＋直接 POST；刪除先讀最新版本再 DELETE；被其他區塊跟著的清單不能移除。區塊面板即時預覽：數字卡與長條圖用 `POST /api/dashboards/data`，清單用資料表的 records/query（不含「跟著」條件）。上次看的頁面存 localStorage（依工作區），決定分組統計「加到頁面」加到哪個。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併），連結欄分組顯示名稱。
+  - 範本附頁面：AppTemplate.Dashboard（TemplateWidget 以範本欄位代號描述）在 TemplateCenter.BuildAsync 的同一交易內經 DashboardManagement.SaveAsync 建立「○○總覽」（與表名相同的編號後綴），驗證與手動建立相同；卡片無效時整組範本回復，同一 operationId 重送不重複建立。
 
 - **歷程與復原（第 8 階段第一批）**：
   - **記錄**：migration 20261108090000_AddRecordChanges 新增 `record_changes`（TenantId、TableId、RecordId、Kind created／updated／deleted／restored、Source、ActorId、ActorName、At、Version、Changes jsonb `[{field,before,after}]`），另加 records 已刪除資料的部分索引。寫入點只有 `PostgresRecordRepository.AddAsync／UpdateAsync`：與資料同一交易寫一列，UpdateAsync 先讀出舊 Data／DeletedAt，以 `RecordDiff.Compute` 逐欄比較（null 與缺少同義；公式欄變動也記），沒有實際變動且不是刪除／還原時不記。因為所有寫入都經 repository，格線、批次、匯入、範本、規則、母表重算、欄位設定變更與還原都會留下紀錄；簽核狀態不在這裡記（ApprovalInfo 已有歷史，前端合併顯示）。直接 SQL 的欄位刪除清鍵（PostgresTableRepository）不另記，Application 層先逐筆移除的那次會記為「欄位設定變更」。
@@ -345,6 +372,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 5. **關聯與明細**：RelationWizard → relationPayloads；LinkTargetValidator 驗證存在／工作區，LookupReader 讀時計算；SubtablePanel 走自己的 Record API。FormulaApplier.RefreshParentsAsync 重算新舊母表，RollupSourceFieldId 等於 Link 表 COUNT，其他合法數值來源表 SUM。
 6. **公式與交易**：FormulaEditor／formulaText.js 把名稱轉 FieldKey；FormulaExpression 用遞迴下降解析器，ExpressionCycle／OrderExpressions 處理相依；records/preview 與正式保存共用 FormulaApplier。ChangeFormulaAsync 更新與全表／母表重算同交易。IUnitOfWork → EfUnitOfWork；批次貼上 dryRun 不執行自動化，正式提交仍重驗。
 7. **權限與隔離**：api.js 帶 X-Workspace-Id；middleware 驗會員並取角色，Controller 的 ReadData／EditRecords／ManageSchema 授權，repository 帶 TenantId。免登入共用 admin 僅供本機展示。
+8. **頁面與職務**：App.loadPages → DashboardsController → DashboardManagement（`IPageViewerContext` 判斷職務；`QueryListAsync` 轉給 RecordManagement.QueryViewAsync）→ PostgresDashboardRepository；職務 JobRolesController → JobRoleManagement（Application/JobRoles）→ PostgresJobRoleRepository；成員指派 WorkspaceMembersController `members/{userId}/job-roles`。前端 DashboardPage → ListBlock／DetailBlock，MembersPanel 管職務。
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure。
 

@@ -104,7 +104,7 @@ defineExpose({
       @edit="$emit('edit-record', $event)"
       @changed="$emit('records-changed')"
       @open-link="$emit('open-link', $event)"
-      @open-dashboard="$emit('open-dashboard')"
+      @open-dashboard="$emit('open-dashboard', $event)"
       @add-field="$emit('create-field')"
       @add-detail="$emit('create-field', 'detail')"
       @add-link="$emit('create-field', 'relation')"

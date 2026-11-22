@@ -816,7 +816,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 }
 @media (max-width: 560px) { .rg-search { flex: 1 1 100%; } }
 
-/* 儀表板（第 6 階段第一批）：12 欄格線，小／中／大元件各佔 3／6／12 欄，窄畫面自動改成一欄。 */
+/* 頁面（原儀表板）：12 欄格線，區塊寬度三分之一／一半／整列各佔 4／6／12 欄，窄畫面自動改成一欄。 */
 .dash { display: grid; gap: 12px; padding-bottom: 24px; }
 .dash-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 .dash-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
@@ -826,7 +826,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .dash-draft-note { color: var(--muted); font-size: 13px; }
 .dash-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 12px; }
 .dash-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
-.dash-small { grid-column: span 3; }
+.dash-small { grid-column: span 4; }
 .dash-medium { grid-column: span 6; }
 .dash-large { grid-column: span 12; }
 .dash-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
@@ -956,7 +956,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .help-panel ul { padding-left: 20px; margin-bottom: 0; }
 .help-panel li { margin-bottom: 4px; }
 .help-kinds th[scope=row] { white-space: nowrap; }
-/* 儀表板：直接保存，管理者的「⋯」選單與卡片上的小按鈕 */
+/* 頁面：直接保存，管理者的「⋯」選單與區塊上的小按鈕 */
 .dash-more { position: relative; }
 .dash-menu { position: absolute; top: calc(100% + 4px); right: 0; }
 .dash-card-actions .btn { min-width: 30px; }
@@ -1021,3 +1021,35 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .reference-pill:hover, .reference-pill:focus-visible { border-color: var(--mint); color: var(--mint-dark); }
 .grid-table thead th[draggable="true"] { cursor: grab; }
 .grid-table thead th[data-drop="before"] { box-shadow: inset 3px 0 0 var(--mint-dark); }
+
+/* 頁面區塊：清單、明細、預覽與誰看得到 */
+.dash-renamable { cursor: text; }
+.dash-audience { border: 1px solid var(--line); border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 12px; padding: 2px 10px; }
+.dash-audience:hover { color: var(--ink, inherit); border-color: var(--line-strong); }
+.dash-preview .form-select { width: auto; min-width: 11em; }
+.preview-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; padding: 8px 12px; border-radius: 10px; background: #fff6dd; border: 1px solid #f0d98a; font-size: 14px; }
+.dash-block { min-height: 120px; }
+.list-block { display: grid; gap: 4px; min-width: 0; }
+.list-block-scroll { overflow: auto; max-height: 420px; border: 1px solid var(--line); border-radius: 8px; }
+.list-block-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.list-block-table th { position: sticky; top: 0; z-index: 1; background: var(--surface-soft); color: var(--muted); font-weight: 650; text-align: left; white-space: nowrap; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.list-block-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
+.list-block-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.list-block-table tbody tr { cursor: pointer; }
+.list-block-table tbody tr:hover { background: var(--paper); }
+.list-block-table tbody tr.selected { background: #e3f4ec; box-shadow: inset 3px 0 0 var(--mint); }
+.list-block-table tbody tr:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: -2px; }
+.list-open-col { width: 1%; padding: 0 4px !important; }
+.list-block-foot { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.list-block-foot span:first-child { margin-right: auto; }
+.detail-block .record-path { font-size: 12px; }
+.dash-editor-columns { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.dash-editor-columns legend { width: 100%; }
+.member-jobs { display: flex; flex-wrap: wrap; gap: 4px; }
+.job-chip { border: 1px solid var(--line-strong); border-radius: 999px; background: white; color: var(--muted); font-size: 12px; padding: 2px 10px; }
+.job-chip.on { border-color: var(--mint); background: #e3f4ec; color: var(--mint-dark); font-weight: 650; }
+.member-list input.member-name { max-width: 14em; }
+.detail-block .subtable { grid-template-columns: minmax(0, 1fr); }
+.dash-block { overflow: hidden; }
+.page-list { flex: 0 1 auto; max-height: 40vh; }
+.dash-grid { align-items: start; }
