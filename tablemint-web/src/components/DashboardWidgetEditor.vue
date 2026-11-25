@@ -4,49 +4,113 @@ import { api } from '../api';
 import { confirmAction, store } from '../store';
 import { operators, operatorNames } from '../viewQuery';
 import LinkPicker from './LinkPicker.vue';
-import { filterFields, groupFields, newWidget, sizeNames, suggestTitle, valueFields, widgetPayload } from '../dashboard';
+import {
+  chartTypes, filterFields, followLinks, groupFields, listColumns, newWidget, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
+} from '../dashboard';
 import SidePanel from './SidePanel.vue';
 import DashboardWidget from './DashboardWidget.vue';
+import ListBlock from './ListBlock.vue';
 
-// 新增或修改一張卡片；按下後由儀表板頁直接保存。
-const props = defineProps({ widget: { type: Object, default: null }, defaultTableId: { type: String, default: '' }, saving: Boolean });
+// 新增或修改一個區塊；按下後由頁面直接保存。widgets：同頁的其他區塊（選「跟著哪個清單」）。
+const props = defineProps({
+  widget: { type: Object, default: null }, widgets: { type: Array, default: () => [] },
+  defaultTableId: { type: String, default: '' }, saving: Boolean,
+});
 const emit = defineEmits(['apply', 'close']);
-// 新元件預設沿用上一個元件的資料表，連續加同一張表的數字時不必每次重選。
-const initial = props.widget ? JSON.parse(JSON.stringify(props.widget)) : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
+// 新區塊預設沿用上一個區塊的資料表，連續加同一張表時不必每次重選。
+const copy = props.widget ? JSON.parse(JSON.stringify(props.widget)) : null;
+const initial = copy
+  ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null, alert: !!copy.alert }
+  : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
 const draft = ref(initial);
 const baseline = JSON.stringify(initial);
 const table = computed(() => store.tables.find(t => t.id === draft.value.tableId) || null);
 const fields = computed(() => filterFields(table.value));
+const activeFields = computed(() => (table.value?.fields || []).filter(f => f.isActive));
 const field = id => fields.value.find(f => f.id === id);
 const numeric = computed(() => valueFields(table.value));
 const groups = computed(() => groupFields(table.value));
-const check = computed(() => { try { return { payload: widgetPayload(draft.value, table.value) }; } catch (error) { return { error: error.message }; } });
+const isChart = computed(() => chartTypes.includes(draft.value.type));
+
+// 可以跟著的清單：同頁、不是自己、也不是跟著自己的（避免繞一圈）。
+function followersOf(id) {
+  const direct = props.widgets.filter(w => w.followWidgetId === id);
+  return direct.flatMap(w => [w.id, ...followersOf(w.id)]);
+}
+const lists = computed(() => {
+  const excluded = new Set([draft.value.id, ...followersOf(draft.value.id)]);
+  return props.widgets.filter(w => w.type === 'list' && !excluded.has(w.id));
+});
+const followed = computed(() => props.widgets.find(w => w.id === draft.value.followWidgetId) || null);
+const followedTable = computed(() => store.tables.find(t => t.id === followed.value?.tableId) || null);
+const links = computed(() => followLinks(table.value, followed.value?.tableId));
+const forPayload = computed(() => ({ ...draft.value, followTableId: followed.value?.tableId }));
+const check = computed(() => { try { return { payload: widgetPayload(forPayload.value, table.value) }; } catch (error) { return { error: error.message }; } });
 const preview = ref(null), previewBusy = ref(false), previewError = ref('');
 let seq = 0, timer;
 
 function changeTable() {
-  draft.value.filters = []; draft.value.valueFieldId = null;
+  draft.value.filters = []; draft.value.valueFieldId = null; draft.value.sorts = [];
   draft.value.groupFieldId = draft.value.type === 'bar' ? newWidget('bar', table.value).groupFieldId : null;
+  draft.value.visibleFieldIds = draft.value.type === 'list' ? listColumns(null, table.value).map(f => f.id) : [];
+  draft.value.followFieldId = links.value[0]?.id || null;
   if (draft.value.metric !== 'count' && !numeric.value.length) draft.value.metric = 'count';
+  loadViews();
 }
 function changeType(type) {
+  const fresh = newWidget(type, table.value);
   draft.value.type = type;
-  draft.value.groupFieldId = type === 'bar' ? newWidget('bar', table.value).groupFieldId : null;
-  draft.value.size = type === 'bar' ? 'medium' : 'small';
+  draft.value.groupFieldId = fresh.groupFieldId;
+  draft.value.size = fresh.size;
+  if (type === 'list' && !draft.value.visibleFieldIds?.length) draft.value.visibleFieldIds = fresh.visibleFieldIds;
+  if (chartTypes.includes(type)) { draft.value.followWidgetId = null; draft.value.followFieldId = null; draft.value.sorts = []; }
+  else draft.value.metric = 'count';
+  if (type === 'detail') { draft.value.filters = []; draft.value.sorts = []; if (!draft.value.followWidgetId && lists.value.length) changeFollow(lists.value[0].id); else if (followed.value) draft.value.tableId = followed.value.tableId; }
+}
+function changeFollow(id) {
+  draft.value.followWidgetId = id || null;
+  if (draft.value.type === 'detail' && followed.value) draft.value.tableId = followed.value.tableId;
+  draft.value.followFieldId = id ? links.value[0]?.id || null : null;
 }
 function changeMetric() {
   if (draft.value.metric === 'count') draft.value.valueFieldId = null;
   else if (!numeric.value.some(f => f.id === draft.value.valueFieldId)) draft.value.valueFieldId = numeric.value[0]?.id || null;
 }
+function toggleColumn(id, on) {
+  const chosen = new Set(draft.value.visibleFieldIds || []);
+  if (on) chosen.add(id); else chosen.delete(id);
+  draft.value.visibleFieldIds = activeFields.value.filter(f => chosen.has(f.id)).map(f => f.id);
+}
+
+// 清單可以從這張表的共用檢視帶入篩選、排序與顯示欄位，之後仍可再改。
+const views = ref([]);
+async function loadViews() {
+  views.value = [];
+  if (draft.value.type !== 'list' || !draft.value.tableId) return;
+  const tableId = draft.value.tableId;
+  try { const list = await api(`/api/tables/${tableId}/views`); if (draft.value.tableId === tableId) views.value = list; } catch { /* 沒有檢視也能設定 */ }
+}
+watch(() => draft.value.type, loadViews, { immediate: true });
+function useView(event) {
+  const view = views.value.find(v => v.id === event.target.value);
+  event.target.value = '';
+  if (!view) return;
+  const d = view.definition || {};
+  draft.value.filters = (d.filters || []).map(f => ({ fieldId: f.fieldId, operator: f.operator, value: f.value ?? '' }));
+  draft.value.sorts = (d.sorts || []).map(s => ({ ...s }));
+  if (d.visibleFieldIds?.length) draft.value.visibleFieldIds = [...d.visibleFieldIds];
+  if (!draft.value.title) draft.value.title = view.name;
+}
 
 watch(() => JSON.stringify(check.value.payload || null), key => {
   ++seq; clearTimeout(timer); preview.value = null; previewError.value = '';
-  if (key === 'null') { previewBusy.value = false; return; }
+  const payload = JSON.parse(key);
+  if (!payload || !chartTypes.includes(payload.type)) { previewBusy.value = false; return; }
   previewBusy.value = true;
   const current = seq;
   timer = setTimeout(async () => {
     try {
-      const [result] = await api('/api/dashboards/data', { method: 'POST', body: { widgets: [JSON.parse(key)] } });
+      const [result] = await api('/api/dashboards/data', { method: 'POST', body: { widgets: [payload] } });
       if (current === seq) preview.value = result;
     } catch (error) { if (current === seq) previewError.value = error.message; }
     finally { if (current === seq) previewBusy.value = false; }
@@ -59,79 +123,137 @@ function apply() {
   emit('apply', check.value.payload);
 }
 async function requestClose() {
-  if (JSON.stringify(draft.value) !== baseline && !await confirmAction('放棄這張卡片的修改？', '', '放棄修改')) return;
+  if (JSON.stringify(draft.value) !== baseline && !await confirmAction('放棄這個區塊的修改？', '', '放棄修改')) return;
   emit('close');
 }
 defineExpose({ requestClose });
 </script>
 <template>
-  <SidePanel :title="widget ? '修改卡片' : '新增卡片'" wide :suspended="!!store.confirm" @close="requestClose">
+  <SidePanel :title="widget ? '修改區塊' : '新增區塊'" wide :suspended="!!store.confirm" @close="requestClose">
     <form class="dash-editor" @submit.prevent="apply">
       <fieldset class="dash-editor-type">
         <legend>類型</legend>
-        <label for="dash-type-kpi"><input id="dash-type-kpi" type="radio" name="dash-type" value="kpi" :checked="draft.type === 'kpi'" @change="changeType('kpi')"> 數字卡</label>
-        <label for="dash-type-bar"><input id="dash-type-bar" type="radio" name="dash-type" value="bar" :checked="draft.type === 'bar'" @change="changeType('bar')"> 長條圖</label>
+        <label v-for="(name, key) in typeNames" :key="key" :for="`dash-type-${key}`">
+          <input :id="`dash-type-${key}`" type="radio" name="dash-type" :value="key" :checked="draft.type === key" @change="changeType(key)"> {{ name }}
+        </label>
       </fieldset>
-      <label class="form-field">資料表
-        <select v-model="draft.tableId" class="form-select" @change="changeTable">
-          <option value="" disabled>請選擇</option>
-          <option v-for="t in store.tables" :key="t.id" :value="t.id">{{ t.name }}</option>
-        </select>
-      </label>
-      <div class="dash-editor-row">
-        <label class="form-field">計算方式
-          <select v-model="draft.metric" class="form-select" @change="changeMetric">
-            <option value="count">筆數</option>
-            <option value="sum" :disabled="!numeric.length">合計</option>
-            <option value="avg" :disabled="!numeric.length">平均</option>
-          </select>
-        </label>
-        <label v-if="draft.metric !== 'count'" class="form-field">數值欄位
-          <select v-model="draft.valueFieldId" class="form-select"><option v-for="f in numeric" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-        </label>
-        <label v-if="draft.type === 'bar'" class="form-field">分組欄位
-          <select v-model="draft.groupFieldId" class="form-select">
-            <option :value="null" disabled>請選擇</option>
-            <option v-for="f in groups" :key="f.id" :value="f.id">{{ f.label }}</option>
-          </select>
-        </label>
-      </div>
-      <p v-if="draft.type === 'bar' && table && !groups.length" class="small text-danger mb-0">這張表沒有可分組的欄位。</p>
 
-      <fieldset class="dash-editor-filters">
-        <legend>只算符合條件的資料</legend>
-        <div v-for="(filter, i) in draft.filters" :key="i" class="d-flex gap-2 mb-2 view-filter">
-          <select v-model="filter.fieldId" aria-label="篩選欄位" class="form-select" @change="filter.operator = 'eq'; filter.value = ''"><option v-for="f in fields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-          <select v-model="filter.operator" aria-label="比較方式" class="form-select"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
-          <template v-if="!['empty', 'notEmpty'].includes(filter.operator)">
-            <select v-if="field(filter.fieldId)?.type === 'singleSelect'" v-model="filter.value" aria-label="篩選值" class="form-select"><option v-for="o in field(filter.fieldId).options" :key="o.value" :value="o.value">{{ o.label }}</option></select>
-            <LinkPicker v-else-if="field(filter.fieldId)?.type === 'link'" v-model="filter.value" class="flex-grow-1" :linked-table-id="field(filter.fieldId).linkedTableId" />
-            <input v-else v-model="filter.value" aria-label="篩選值" class="form-control" :type="field(filter.fieldId)?.type === 'date' ? 'date' : ['number','formula'].includes(field(filter.fieldId)?.type) ? 'number' : 'text'" placeholder="比較值">
-          </template>
-          <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個條件`" @click="draft.filters.splice(i, 1)">移除</button>
+      <template v-if="draft.type === 'detail'">
+        <p v-if="!lists.length" class="small text-danger mb-0">先在這頁加一個清單，明細會顯示清單選的那筆。</p>
+        <label v-else class="form-field">跟著哪個清單
+          <select class="form-select" :value="draft.followWidgetId || ''" @change="changeFollow($event.target.value)">
+            <option v-for="w in lists" :key="w.id" :value="w.id">{{ w.title }}</option>
+          </select>
+        </label>
+      </template>
+
+      <template v-else>
+        <label class="form-field">資料表
+          <select v-model="draft.tableId" class="form-select" @change="changeTable">
+            <option value="" disabled>請選擇</option>
+            <option v-for="t in store.tables" :key="t.id" :value="t.id">{{ t.name }}</option>
+          </select>
+        </label>
+
+        <div v-if="isChart" class="dash-editor-row">
+          <label class="form-field">計算方式
+            <select v-model="draft.metric" class="form-select" @change="changeMetric">
+              <option value="count">筆數</option>
+              <option value="sum" :disabled="!numeric.length">合計</option>
+              <option value="avg" :disabled="!numeric.length">平均</option>
+            </select>
+          </label>
+          <label v-if="draft.metric !== 'count'" class="form-field">數值欄位
+            <select v-model="draft.valueFieldId" class="form-select"><option v-for="f in numeric" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+          </label>
+          <label v-if="draft.type === 'bar'" class="form-field">分組欄位
+            <select v-model="draft.groupFieldId" class="form-select">
+              <option :value="null" disabled>請選擇</option>
+              <option v-for="f in groups" :key="f.id" :value="f.id">{{ f.label }}</option>
+            </select>
+          </label>
         </div>
-        <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || draft.filters.length >= 20" @click="draft.filters.push({ fieldId: fields[0].id, operator: 'eq', value: '' })">＋ 篩選</button>
-      </fieldset>
+        <p v-if="draft.type === 'bar' && table && !groups.length" class="small text-danger mb-0">這張表沒有可分組的欄位。</p>
+        <label v-if="draft.type === 'kpi'" class="required-check"><input v-model="draft.alert" type="checkbox"> <span>大於 0 時標示為提醒</span></label>
+
+        <div v-if="draft.type === 'list'" class="dash-editor-row">
+          <label class="form-field">跟著
+            <select class="form-select" :value="draft.followWidgetId || ''" @change="changeFollow($event.target.value)">
+              <option value="">不跟著（列出全部符合的）</option>
+              <option v-for="w in lists" :key="w.id" :value="w.id">「{{ w.title }}」選的那筆</option>
+            </select>
+          </label>
+          <label v-if="draft.followWidgetId && links.length" class="form-field">用哪個連結欄
+            <select v-model="draft.followFieldId" class="form-select"><option v-for="f in links" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+          </label>
+        </div>
+        <p v-if="draft.type === 'list' && draft.followWidgetId && !links.length" class="small text-danger mb-0">這張表沒有連到「{{ followedTable?.name }}」的欄位。</p>
+
+        <fieldset class="dash-editor-filters">
+          <legend>{{ isChart ? '只算符合條件的資料' : '只列符合條件的資料' }}</legend>
+          <select v-if="draft.type === 'list' && views.length" class="form-select form-select-sm w-auto mb-2" aria-label="從檢視帶入" @change="useView">
+            <option value="">從檢視帶入…</option>
+            <option v-for="v in views" :key="v.id" :value="v.id">{{ v.name }}</option>
+          </select>
+          <div v-for="(filter, i) in draft.filters" :key="i" class="d-flex gap-2 mb-2 view-filter">
+            <select v-model="filter.fieldId" aria-label="篩選欄位" class="form-select" @change="filter.operator = 'eq'; filter.value = ''"><option v-for="f in fields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+            <select v-model="filter.operator" aria-label="比較方式" class="form-select"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
+            <template v-if="!['empty', 'notEmpty'].includes(filter.operator)">
+              <select v-if="field(filter.fieldId)?.type === 'singleSelect'" v-model="filter.value" aria-label="篩選值" class="form-select"><option v-for="o in field(filter.fieldId).options" :key="o.value" :value="o.value">{{ o.label }}</option></select>
+              <LinkPicker v-else-if="field(filter.fieldId)?.type === 'link'" v-model="filter.value" class="flex-grow-1" :linked-table-id="field(filter.fieldId).linkedTableId" />
+              <template v-else-if="field(filter.fieldId)?.type === 'date'">
+                <select class="form-select" aria-label="日期" :value="filter.value === TODAY ? TODAY : 'date'" @change="filter.value = $event.target.value === TODAY ? TODAY : ''">
+                  <option :value="TODAY">今天</option><option value="date">指定日期</option>
+                </select>
+                <input v-if="filter.value !== TODAY" v-model="filter.value" aria-label="篩選值" class="form-control" type="date">
+              </template>
+              <input v-else v-model="filter.value" aria-label="篩選值" class="form-control" :type="['number','formula'].includes(field(filter.fieldId)?.type) ? 'number' : 'text'" placeholder="比較值">
+            </template>
+            <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個條件`" @click="draft.filters.splice(i, 1)">移除</button>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || draft.filters.length >= 20" @click="draft.filters.push({ fieldId: fields[0].id, operator: 'eq', value: fields[0].type === 'date' ? TODAY : '' })">＋ 篩選</button>
+        </fieldset>
+
+        <template v-if="draft.type === 'list'">
+          <fieldset class="dash-editor-filters">
+            <legend>排序</legend>
+            <div v-for="(sort, i) in draft.sorts" :key="i" class="d-flex gap-2 mb-2">
+              <select v-model="sort.fieldId" aria-label="排序欄位" class="form-select"><option v-for="f in fields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+              <select v-model="sort.direction" aria-label="排序方向" class="form-select w-auto"><option value="asc">小到大</option><option value="desc">大到小</option></select>
+              <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個排序`" @click="draft.sorts.splice(i, 1)">移除</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || draft.sorts.length >= 3" @click="draft.sorts.push({ fieldId: fields[0].id, direction: 'asc' })">＋ 排序</button>
+          </fieldset>
+          <fieldset class="dash-editor-columns">
+            <legend>顯示欄位</legend>
+            <label v-for="f in activeFields" :key="f.id" class="required-check">
+              <input type="checkbox" :checked="draft.visibleFieldIds?.includes(f.id)" @change="toggleColumn(f.id, $event.target.checked)"> <span>{{ f.label }}</span>
+            </label>
+          </fieldset>
+        </template>
+      </template>
 
       <div class="dash-editor-row">
         <label class="form-field dash-editor-title">標題
-          <input v-model="draft.title" class="form-control" maxlength="100" :placeholder="suggestTitle(draft, table) || '例如：未完成工單'">
+          <input v-model="draft.title" class="form-control" maxlength="100" :placeholder="suggestTitle(draft, table) || '例如：需要補貨'">
         </label>
-        <label class="form-field">大小
+        <label class="form-field">寬度
           <select v-model="draft.size" class="form-select"><option v-for="(name, key) in sizeNames" :key="key" :value="key">{{ name }}</option></select>
         </label>
       </div>
 
-      <section class="dash-editor-preview" aria-label="預覽">
+      <section v-if="draft.type !== 'detail'" class="dash-editor-preview" aria-label="預覽">
         <h3 class="h6">預覽</h3>
         <p v-if="check.error" class="text-danger small mb-0" role="alert">{{ check.error }}</p>
         <p v-else-if="previewError" class="text-danger small mb-0" role="alert">預覽失敗：{{ previewError }}</p>
+        <ListBlock v-else-if="draft.type === 'list'" preview :widget="check.payload" :table="table" />
         <DashboardWidget v-else :widget="check.payload" :table="table" :result="preview" :loading="previewBusy" />
       </section>
+      <p v-else-if="check.error" class="text-danger small mb-0" role="alert">{{ check.error }}</p>
 
       <div class="dash-editor-footer">
         <button type="button" class="btn btn-link" @click="requestClose">取消</button>
-        <button type="submit" class="btn btn-mint" :disabled="!!check.error || saving">{{ saving ? '儲存中…' : widget ? '儲存' : '加到儀表板' }}</button>
+        <button type="submit" class="btn btn-mint" :disabled="!!check.error || saving">{{ saving ? '儲存中…' : widget ? '儲存' : '加到頁面' }}</button>
       </div>
     </form>
   </SidePanel>

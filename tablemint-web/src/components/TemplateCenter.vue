@@ -105,6 +105,10 @@ onMounted(load);
         <p v-if="selected.views.length" class="small mb-0">
           <strong>預設檢視：</strong>{{ selected.views.map(v => `${v.name}（${v.table}）`).join('、') }}
         </p>
+        <p v-if="selected.roles?.length" class="small mb-0"><strong>職務：</strong>{{ selected.roles.join('、') }}（已有同名的就沿用）</p>
+        <p v-if="selected.pages?.length" class="small mb-0">
+          <strong>頁面：</strong>{{ selected.pages.map(page => `${page.name}（${page.roles.length ? page.roles.join('、') : '全部人'}）`).join('、') }}
+        </p>
       </div>
     </template>
   </section>

@@ -24,6 +24,9 @@ public sealed record QuerySelectMatch(string Key, IReadOnlyList<string> Values);
 
 public static class ViewQueryRules
 {
+    /// <summary>日期篩選值「今天」（台灣時間），查詢時才換成日期。</summary>
+    public const string TodayValue = "today";
+
     public static ValidatedQuery Validate(Table table, ViewDefinition? definition)
     {
         if (definition is null) throw Invalid("Query definition is required.");
@@ -66,6 +69,8 @@ public static class ViewQueryRules
             {
                 if (value is not { ValueKind: JsonValueKind.String } || value.Value.GetString()!.Length > 500) throw Invalid("Expected text of at most 500 characters.");
                 var text = value.Value.GetString()!;
+                // 日期條件可存「today」：每次查詢時換成台灣時間的今天，頁面上的「今天的出貨單」才會每天自動換。
+                if (field.Type == FieldType.Date && text == TodayValue) text = FormRules.Today(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 if (field.Type == FieldType.Date && !DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) throw Invalid("Expected an ISO date.");
                 if (field.Type == FieldType.Link)
                 {

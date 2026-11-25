@@ -1,10 +1,18 @@
-// 儀表板的純邏輯：元件預設值、送出前檢查、顯示格式與長條圖資料。數字本身一律來自後端 /api/dashboards/data。
+// 頁面（原儀表板）的純邏輯：區塊預設值、送出前檢查、顯示格式與長條圖資料。
+// 數字一律來自後端 /api/dashboards/{id}/data，清單來自 /api/dashboards/{id}/widgets/{widgetId}/records。
 import { operators } from './viewQuery.js';
+import { fixedNumber } from './fieldTypes.js';
 
 export const MAX_WIDGETS = 24;
 export const metricNames = { count: '筆數', sum: '合計', avg: '平均' };
-export const sizeNames = { small: '小', medium: '中', large: '大' };
-export const typeNames = { kpi: '數字卡', bar: '長條圖' };
+export const sizeNames = { small: '三分之一', medium: '一半', wide: '三分之二', large: '整列' };
+export const nextSize = { small: 'medium', medium: 'wide', wide: 'large', large: 'small' };
+export const typeNames = { kpi: '數字卡', bar: '長條圖', list: '清單', detail: '明細' };
+export const chartTypes = ['kpi', 'bar'];
+/** 日期篩選值「今天」：存成 today，後端每次查詢時換成台灣時間的今天。 */
+export const TODAY = 'today';
+export const LIST_PAGE_SIZE = 20;
+export const MAX_LIST_COLUMNS = 8;
 const numericTypes = ['number', 'formula'];
 const groupTypes = ['text', 'singleSelect', 'link', 'date'];
 
@@ -16,11 +24,24 @@ export function newId() {
   return globalThis.crypto?.randomUUID?.() ?? 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => Math.floor(Math.random() * 16).toString(16));
 }
 
+/** 清單沒選欄位時顯示前幾個啟用欄位（含帶入與計算）。 */
+export function listColumns(widget, table) {
+  const active = (table?.fields || []).filter(f => f.isActive);
+  const chosen = (widget?.visibleFieldIds || []).map(id => active.find(f => f.id === id)).filter(Boolean);
+  return chosen.length ? chosen : active.slice(0, 6);
+}
+
+/** 這個清單要跟著的另一個清單：可選的連結欄（本表指向對方表）。 */
+export const followLinks = (table, targetTableId) =>
+  (table?.fields || []).filter(f => f.isActive && f.type === 'link' && f.linkedTableId === targetTableId);
+
 export function newWidget(type, table) {
   return {
     id: newId(), type, title: '', tableId: table?.id || '', filters: [], metric: 'count', valueFieldId: null,
     groupFieldId: type === 'bar' ? (groupFields(table).find(f => f.type === 'singleSelect') || groupFields(table)[0])?.id || null : null,
-    size: type === 'bar' ? 'medium' : 'small',
+    size: type === 'kpi' ? 'small' : type === 'bar' ? 'medium' : 'medium',
+    sorts: [], visibleFieldIds: type === 'list' ? listColumns(null, table).map(f => f.id) : [],
+    followWidgetId: null, followFieldId: null, alert: false,
   };
 }
 
@@ -29,6 +50,8 @@ export function newWidget(type, table) {
 const bareLabel = label => String(label || '').replace(/\s*[（(][^（）()]*[)）]\s*$/, '') || String(label || '');
 export function suggestTitle(widget, table) {
   if (!table) return '';
+  if (widget.type === 'list') return table.name.slice(0, 100);
+  if (widget.type === 'detail') return `${table.name}明細`.slice(0, 100);
   const field = id => table.fields.find(f => f.id === id);
   const metric = widget.metric === 'count'
     ? `${table.name}筆數`
@@ -55,6 +78,23 @@ export function widgetPayload(widget, table) {
     return { fieldId: f.fieldId, operator: f.operator, value: String(f.value) };
   });
   if (filters.length > 20) throw new Error('篩選條件最多 20 項');
+  const follow = { followWidgetId: widget.followWidgetId || null, followFieldId: null };
+  if (widget.type === 'detail') {
+    if (!follow.followWidgetId) throw new Error('明細要跟著一個清單');
+    return { id: widget.id, type: 'detail', title, tableId: table.id, filters: [], metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts: null, visibleFieldIds: null, ...follow };
+  }
+  if (widget.type === 'list') {
+    if (follow.followWidgetId) {
+      if (!followLinks(table, widget.followTableId).some(f => f.id === widget.followFieldId)) throw new Error('請選擇用哪個連結欄跟著');
+      follow.followFieldId = widget.followFieldId;
+    }
+    const sorts = (widget.sorts || []).filter(s => fields.some(f => f.id === s.fieldId)).map(s => ({ fieldId: s.fieldId, direction: s.direction === 'desc' ? 'desc' : 'asc' }));
+    if (new Set(sorts.map(s => s.fieldId)).size !== sorts.length) throw new Error('同一欄只能排序一次');
+    const active = (table.fields || []).filter(f => f.isActive);
+    const visibleFieldIds = (widget.visibleFieldIds || []).filter(id => active.some(f => f.id === id));
+    if (!visibleFieldIds.length) throw new Error('清單至少顯示一個欄位');
+    return { id: widget.id, type: 'list', title, tableId: table.id, filters, metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts, visibleFieldIds, ...follow };
+  }
   let valueFieldId = null, groupFieldId = null;
   if (widget.metric !== 'count') {
     if (!valueFields(table).some(f => f.id === widget.valueFieldId)) throw new Error('加總或平均請選擇數字欄位');
@@ -64,7 +104,8 @@ export function widgetPayload(widget, table) {
     if (!groupFields(table).some(f => f.id === widget.groupFieldId)) throw new Error('長條圖請選擇分組欄位');
     groupFieldId = widget.groupFieldId;
   }
-  return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size };
+  return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size,
+    alert: widget.type === 'kpi' && widget.alert ? true : null };
 }
 
 // 已保存元件指向的表或欄位被刪掉時，畫面上先說清楚，不送出會失敗的設定。
@@ -75,14 +116,35 @@ export function widgetProblem(widget, tables) {
   if (widget.valueFieldId && !active(widget.valueFieldId)) return '計算用的欄位已刪除';
   if (widget.groupFieldId && !active(widget.groupFieldId)) return '分組欄位已刪除';
   if ((widget.filters || []).some(f => !active(f.fieldId))) return '篩選條件的欄位已刪除';
+  if ((widget.sorts || []).some(s => !active(s.fieldId))) return '排序的欄位已刪除';
+  if (widget.followFieldId && !active(widget.followFieldId)) return '跟著用的連結欄已刪除';
   return '';
 }
 
-export function describeWidget(widget, table) {
+// 篩選條件寫成看得懂的一句，例如「出貨日期＝今天、狀態＝待出貨」。names：連結欄的值（資料 Id）→ 名稱。
+const opSymbols = { eq: '＝', ne: '≠', gt: '＞', gte: '≥', lt: '＜', lte: '≤' };
+export function filterText(filters, table, names = {}) {
+  return (filters || []).map(filter => {
+    const field = table?.fields.find(item => item.id === filter.fieldId);
+    if (!field) return '';
+    if (filter.operator === 'empty') return `${field.label}空白`;
+    if (filter.operator === 'notEmpty') return `${field.label}有填`;
+    let value = filter.value;
+    if (field.type === 'date' && value === TODAY) value = '今天';
+    else if (field.type === 'singleSelect') value = field.options?.find(option => option.value === value)?.label ?? value;
+    else if (field.type === 'link') value = names[value] || '指定的資料';
+    else if (['number', 'formula'].includes(field.type)) value = fixedNumber(field, value);
+    if (filter.operator === 'contains') return `${field.label}包含「${value}」`;
+    return `${field.label}${opSymbols[filter.operator] || filter.operator}${value}`;
+  }).filter(Boolean).join('、');
+}
+
+export function describeWidget(widget, table, followTitle = '', names = {}) {
   if (!table) return '';
   const parts = [table.name];
-  const count = widget.filters?.length || 0;
-  parts.push(count ? `符合 ${count} 項條件的全部資料` : '全部資料');
+  if (widget.type === 'detail') return followTitle ? `${table.name} · 「${followTitle}」選的那筆` : table.name;
+  if (followTitle) parts.push(`跟著「${followTitle}」`);
+  parts.push(filterText(widget.filters, table, names) || '全部資料');
   if (widget.metric === 'avg') parts.push('空白不計入平均');
   return parts.join(' · ');
 }

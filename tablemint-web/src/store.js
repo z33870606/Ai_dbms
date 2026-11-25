@@ -17,6 +17,13 @@ export const store = reactive({
   workspaces: [],
   currentWorkspaceId: null,
   tables: [],
+  // 頁面：側欄列出目前的人看得到的頁面；previewRoleId 是管理者「以〔職務〕預覽」中的職務。
+  pages: [],
+  previewRoleId: '',
+  // 工作區的職務（倉管、出貨……）；myJobRoles 是自己的職務，canOpenTables 決定側欄是否列出資料表與關聯圖。
+  jobRoles: [],
+  myJobRoles: [],
+  canOpenTables: true,
   toast: null,
   confirm: null,
   linkedRevision: 0,
@@ -24,8 +31,20 @@ export const store = reactive({
   tableCache: {},
 });
 
-export function canManageSchema() { return !store.authEnabled || store.role === 'admin'; }
-export function canEditRecords() { return !store.authEnabled || ['admin', 'editor'].includes(store.role); }
+/** 管理者（建置者）本人，不受預覽影響：用在「以〔職務〕預覽」選單與結束預覽。 */
+export function isAdmin() { return store.role === 'admin'; }
+/** 能不能顯示建置用的按鈕。預覽職務時一律隱藏，讓畫面跟成員本人看到的一樣（授權仍在後端）。 */
+export function canManageSchema() { return store.role === 'admin' && !store.previewRoleId; }
+export function canEditRecords() { return ['admin', 'editor'].includes(store.role); }
+/** 側欄是否列出資料表與關聯圖：管理者可以（預覽時依該職務）；其他人要職務勾了「也能開資料表」。 */
+export function canSeeTables() {
+  if (store.previewRoleId) return !!store.jobRoles.find(role => role.id === store.previewRoleId)?.canOpenTables;
+  return store.role === 'admin' || store.canOpenTables;
+}
+
+export async function loadJobRoles() {
+  try { store.jobRoles = await api('/api/job-roles'); } catch { store.jobRoles = []; }
+}
 
 let toastTimer = 0;
 // 錯誤要讓人讀得完：停留較久且可手動關閉；一般成功提示維持短暫。

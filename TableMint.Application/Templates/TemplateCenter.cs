@@ -4,6 +4,7 @@ using TableMint.Application.Dashboards;
 using TableMint.Application.Errors;
 using TableMint.Application.History;
 using TableMint.Application.Imports;
+using TableMint.Application.JobRoles;
 using TableMint.Application.Records;
 using TableMint.Application.Tables;
 using TableMint.Domain.Tables;
@@ -16,6 +17,8 @@ public sealed record TemplateFieldPreview(string Label, string Kind, string? Det
 public sealed record TemplateTablePreview(string Key, string Name, IReadOnlyList<TemplateFieldPreview> Fields, int SampleRows);
 public sealed record TemplateViewPreview(string Table, string Name);
 public sealed record TemplateRelationPreview(string From, string To, string Label);
+/// <param name="Roles">給哪些職務看；空＝全部人。</param>
+public sealed record TemplatePagePreview(string Name, IReadOnlyList<string> Roles, IReadOnlyList<string> Blocks);
 public sealed record TemplatePreview(
     string Key,
     string Name,
@@ -24,7 +27,9 @@ public sealed record TemplatePreview(
     string? NameSuffix,
     IReadOnlyList<TemplateTablePreview> Tables,
     IReadOnlyList<TemplateRelationPreview> Relations,
-    IReadOnlyList<TemplateViewPreview> Views);
+    IReadOnlyList<TemplateViewPreview> Views,
+    IReadOnlyList<string> Roles,
+    IReadOnlyList<TemplatePagePreview> Pages);
 
 /// <summary>
 /// 範本中心：列出範本預覽，並在單一交易內建立整組資料表、欄位、檢視與範例資料。
@@ -35,10 +40,13 @@ public sealed class TemplateCenter(
     RecordManagement records,
     SavedViewManagement views,
     DashboardManagement dashboards,
+    IDashboardRepository pages,
+    JobRoleManagement jobRoles,
     TransferExecution execution,
     IRecordRepository repository,
     ITenantContext tenant,
-    IUnitOfWork transaction)
+    IUnitOfWork transaction,
+    IClock clock)
 {
     public async Task<IReadOnlyList<TemplatePreview>> ListAsync(CancellationToken token)
     {
@@ -115,6 +123,14 @@ public sealed class TemplateCenter(
         foreach (var key in created.Keys.ToArray())
             created[key] = (await tables.GetAsync(created[key].Id, token))!;
 
+        // 範本的表單版面走「調整版面」同一條驗證（TableManagement.UpdateFormLayoutAsync）。
+        foreach (var table in template.Tables.Where(table => table.Layout is { Count: > 0 }))
+        {
+            var view = created[table.Key];
+            created[table.Key] = await tables.UpdateFormLayoutAsync(view.Id,
+                new UpdateFormLayoutRequest(Layout(table.Layout!, view), view.Version), token);
+        }
+
         foreach (var saved in template.Views)
         {
             var table = created[saved.Table];
@@ -127,19 +143,23 @@ public sealed class TemplateCenter(
         }
 
         if (template.Dashboard is { Count: > 0 } widgets)
+            await dashboards.SaveAsync(null, new SaveDashboardRequest(DashboardName(template) + suffix, Widgets(widgets, created)), token);
+
+        // 職務：工作區已有同名的就沿用，不重複建。頁面：名稱已被用掉時加最小可用編號，排在既有頁面之後。
+        var roleIds = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var name in template.Roles ?? [])
+            roleIds[name] = (await jobRoles.EnsureAsync(name, token)).Id;
+        if (template.Pages is { Count: > 0 } templatePages)
         {
-            var cards = widgets.Select(widget =>
+            var taken = (await pages.ListAsync(tenant.TenantId, token)).Select(page => page.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var page in templatePages)
             {
-                var table = created[widget.Table];
-                return new DashboardWidget(Guid.NewGuid(), widget.Type, widget.Title, table.Id,
-                    widget.Filters?.Select(filter => new ViewFilter(Field(table, filter.Field).Id, filter.Operator,
-                        filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
-                    widget.Metric,
-                    widget.Value is null ? null : Field(table, widget.Value).Id,
-                    widget.Group is null ? null : Field(table, widget.Group).Id,
-                    widget.Size);
-            }).ToArray();
-            await dashboards.SaveAsync(null, new SaveDashboardRequest(DashboardName(template) + suffix, cards), token);
+                var name = page.Name;
+                for (var number = 2; taken.Contains(name); number++) name = $"{page.Name} {number}";
+                taken.Add(name);
+                await dashboards.SaveAsync(null, new SaveDashboardRequest(name, Widgets(page.Widgets, created), 0,
+                    (page.Roles ?? []).Select(role => roleIds[role]).ToArray()), token);
+            }
         }
 
         if (includeSampleData)
@@ -149,7 +169,12 @@ public sealed class TemplateCenter(
             {
                 var data = row.Data.ToDictionary(
                     pair => pair.Key,
-                    pair => pair.Value is TemplateRef reference ? ids[(reference.Table, reference.Row)].ToString("D") : pair.Value,
+                    pair => pair.Value switch
+                    {
+                        TemplateRef reference => ids[(reference.Table, reference.Row)].ToString("D"),
+                        TemplateDays days => FormRules.Today(clock.UtcNow).AddDays(days.FromToday).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                        var value => value,
+                    },
                     StringComparer.Ordinal);
                 var record = await records.CreateAsync(created[row.Table].Id,
                     new CreateRecordRequest(JsonSerializer.SerializeToElement(data)), token);
@@ -162,6 +187,50 @@ public sealed class TemplateCenter(
 
     private static FieldView Field(TableView table, string key) =>
         table.Fields.Single(field => field.FieldKey == key);
+
+    private static FormLayoutItem[] Layout(IReadOnlyList<string> layout, TableView table)
+    {
+        var items = new List<FormLayoutItem>();
+        var collapsed = false;
+        foreach (var entry in layout)
+        {
+            if (entry.StartsWith('#'))
+            {
+                collapsed = entry.StartsWith("#-", StringComparison.Ordinal);
+                items.Add(new FormLayoutItem(Title: entry.TrimStart('#', '-', ' '), Width: 2, Collapsed: collapsed));
+                continue;
+            }
+            var field = Field(table, entry);
+            items.Add(new FormLayoutItem(field.Id, 1));
+        }
+        var listed = layout.Where(entry => !entry.StartsWith('#')).ToHashSet(StringComparer.Ordinal);
+        items.AddRange(table.Fields.Where(field => field.IsActive && !listed.Contains(field.FieldKey)).Select(field => new FormLayoutItem(field.Id, 1)));
+        return items.ToArray();
+    }
+
+    // 範本區塊 → 頁面區塊：代號換成實際 Id；「跟著」以同頁區塊的 Key 對應新產生的區塊 Id。
+    private static DashboardWidget[] Widgets(IReadOnlyList<TemplateWidget> widgets, IReadOnlyDictionary<string, TableView> created)
+    {
+        var ids = widgets.Select(widget => (widget, id: Guid.NewGuid())).ToArray();
+        Guid? FollowId(string? key) => key is null ? null : ids.Single(pair => pair.widget.Key == key).id;
+        return ids.Select(pair =>
+        {
+            var (widget, id) = pair;
+            var table = created[widget.Table];
+            return new DashboardWidget(id, widget.Type, widget.Title, table.Id,
+                widget.Filters?.Select(filter => new ViewFilter(Field(table, filter.Field).Id, filter.Operator,
+                    filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
+                widget.Metric,
+                widget.Value is null ? null : Field(table, widget.Value).Id,
+                widget.Group is null ? null : Field(table, widget.Group).Id,
+                widget.Size,
+                widget.Sorts?.Select(sort => new ViewSort(Field(table, sort.Field).Id, sort.Direction)).ToArray(),
+                widget.Columns?.Select(column => Field(table, column).Id).ToArray(),
+                FollowId(widget.Follow),
+                widget.FollowField is null ? null : Field(table, widget.FollowField).Id,
+                widget.Alert ? true : null);
+        }).ToArray();
+    }
 
     private static AddFieldRequest Request(TemplateField field, TableView? owner,
         IReadOnlyDictionary<string, TableView> created, int version) => field.Kind switch
@@ -234,6 +303,9 @@ public sealed class TemplateCenter(
             template.Tables.SelectMany(table => table.Fields
                 .Where(field => field.Kind == TemplateFieldKind.Link)
                 .Select(field => new TemplateRelationPreview(NameOf(table.Key), NameOf(field.TargetTable!), field.Label))).ToArray(),
-            template.Views.Select(view => new TemplateViewPreview(NameOf(view.Table), view.Name)).ToArray());
+            template.Views.Select(view => new TemplateViewPreview(NameOf(view.Table), view.Name)).ToArray(),
+            template.Roles ?? [],
+            (template.Pages ?? []).Select(page => new TemplatePagePreview(page.Name, page.Roles ?? [],
+                page.Widgets.Select(widget => widget.Title).ToArray())).ToArray());
     }
 }

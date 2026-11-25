@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.JobRoles;
 using TableMint.WebApi.Contracts;
 
 namespace TableMint.WebApi.Controllers;
@@ -15,7 +16,9 @@ namespace TableMint.WebApi.Controllers;
 [Authorize]
 public sealed class WorkspaceMembersController(
     IWorkspaceProvisioner workspaces,
-    IWorkspaceMembership membership)
+    IWorkspaceMembership membership,
+    IJobRoleRepository jobRoles,
+    JobRoleManagement jobRoleManagement)
     : ControllerBase
 {
     private const int TokenMaxLength = 200;
@@ -28,7 +31,23 @@ public sealed class WorkspaceMembersController(
     {
         await RequireAccessAsync(workspaceId, adminOnly: false, cancellationToken);
         var members = await membership.ListMembersAsync(workspaceId, cancellationToken);
-        return Ok(members.Select(ToView).ToArray());
+        var roles = await jobRoles.ListMemberRolesAsync(workspaceId, cancellationToken);
+        return Ok(members.Select(member => ToView(member, roles.GetValueOrDefault(member.UserId))).ToArray());
+    }
+
+    /// <summary>指派職務（整組取代）。職務決定看得到哪些頁面，與權限等級分開。</summary>
+    [HttpPut("api/workspaces/{workspaceId:guid}/members/{userId}/job-roles")]
+    [ProducesResponseType<WorkspaceMemberView>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<WorkspaceMemberView>> SetJobRoles(
+        Guid workspaceId,
+        string userId,
+        SetMemberJobRolesRequest request,
+        CancellationToken cancellationToken)
+    {
+        await RequireAccessAsync(workspaceId, adminOnly: true, cancellationToken);
+        var ids = await jobRoleManagement.SetMemberRolesAsync(workspaceId, userId, request, cancellationToken);
+        var member = (await membership.ListMembersAsync(workspaceId, cancellationToken)).Single(item => item.UserId == userId);
+        return Ok(ToView(member, ids));
     }
 
     [HttpPost("api/workspaces/{workspaceId:guid}/invitations")]
@@ -90,7 +109,7 @@ public sealed class WorkspaceMembersController(
             userId,
             RequireRole(request.Role),
             cancellationToken);
-        return Ok(ToView(member));
+        return Ok(ToView(member, await jobRoles.GetMemberRolesAsync(workspaceId, userId, cancellationToken)));
     }
 
     [HttpDelete("api/workspaces/{workspaceId:guid}/members/{userId}")]
@@ -120,7 +139,7 @@ public sealed class WorkspaceMembersController(
             UserId(),
             request.DisplayName,
             cancellationToken);
-        return Ok(ToView(member));
+        return Ok(ToView(member, await jobRoles.GetMemberRolesAsync(workspaceId, UserId(), cancellationToken)));
     }
 
     [HttpPost("api/invitations/accept")]
@@ -186,15 +205,16 @@ public sealed class WorkspaceMembersController(
         ?? throw new InvalidOperationException(
             "The authenticated token does not contain a subject claim.");
 
-    private static WorkspaceMemberView ToView(WorkspaceMember member) =>
-        new(member.UserId, member.DisplayName, member.Role, member.JoinedAt);
+    private static WorkspaceMemberView ToView(WorkspaceMember member, IReadOnlyList<Guid>? jobRoleIds) =>
+        new(member.UserId, member.DisplayName, member.Role, member.JoinedAt, jobRoleIds ?? []);
 }
 
 public sealed record WorkspaceMemberView(
     string UserId,
     string? DisplayName,
     string Role,
-    DateTimeOffset JoinedAt);
+    DateTimeOffset JoinedAt,
+    IReadOnlyList<Guid> JobRoleIds);
 
 public sealed record InvitationView(
     Guid Id,

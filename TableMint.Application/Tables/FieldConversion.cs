@@ -192,7 +192,8 @@ public sealed class FieldConversion(
         foreach (var dashboard in await dashboards.ListAsync(tenant.TenantId, token))
         {
             if (dashboard.Widgets.Any(w => w.TableId == table.Id &&
-                    (w.ValueFieldId == field.Id || w.GroupFieldId == field.Id || w.Filters?.Any(f => f.FieldId == field.Id) == true)))
+                    (w.ValueFieldId == field.Id || w.GroupFieldId == field.Id || w.FollowFieldId == field.Id ||
+                     w.Filters?.Any(f => f.FieldId == field.Id) == true || w.Sorts?.Any(s => s.FieldId == field.Id) == true)))
                 Add("dashboard", dashboard.Name);
         }
 

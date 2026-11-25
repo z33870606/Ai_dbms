@@ -1,18 +1,33 @@
+using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
+using TableMint.Application.JobRoles;
 using TableMint.Application.Records;
 using TableMint.Domain.Tables;
 
 namespace TableMint.Application.Dashboards;
 
-// 儀表板只保存「看哪張表、怎麼算」的設定；數字一律在讀取時由後端沿用報表查詢重新計算，不快取也不寫回資料。
+// 「頁面」（原儀表板，資料表仍叫 dashboards）只保存「看哪張表、怎麼算、怎麼列」的設定；
+// 數字與清單一律在讀取時由後端沿用報表與共用檢視的查詢重新計算，不快取也不寫回資料。
+//
+// 區塊類型：kpi 數字卡、bar 長條圖、list 清單（篩選＋排序＋顯示欄位，同共用檢視）、detail 明細（單筆詳情）。
+// FollowWidgetId：跟著同頁另一個清單選的那筆。清單以本表的連結欄（FollowFieldId）篩選；明細就是那一筆（同一張表）。
 public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid TableId, IReadOnlyList<ViewFilter>? Filters,
-    string Metric, Guid? ValueFieldId = null, Guid? GroupFieldId = null, string Size = "small");
-public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version);
-public sealed record SaveDashboardRequest(string? Name, IReadOnlyList<DashboardWidget>? Widgets, int ExpectedVersion = 0);
+    string Metric, Guid? ValueFieldId = null, Guid? GroupFieldId = null, string Size = "small",
+    IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
+    Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null);
+// Size：small／medium／wide／large＝三分之一／一半／三分之二／整列。Alert：數字卡「大於 0 時標示為提醒」。
+/// <param name="RoleIds">給哪些職務看；空的代表全部成員。</param>
+/// <param name="Position">工作區共用的頁面順序（管理者排）；也決定成員先進哪一頁。新頁面排最後。</param>
+public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version, IReadOnlyList<Guid> RoleIds, int Position = 0);
+public sealed record ReorderDashboardsRequest(IReadOnlyList<Guid>? PageIds);
+/// <param name="RoleIds">null：新增時為全部人，修改時維持原設定。</param>
+public sealed record SaveDashboardRequest(string? Name, IReadOnlyList<DashboardWidget>? Widgets, int ExpectedVersion = 0, IReadOnlyList<Guid>? RoleIds = null);
 public sealed record DashboardDataRequest(IReadOnlyList<DashboardWidget>? Widgets);
 public sealed record WidgetGroup(string? Key, long Count, decimal? Value);
 public sealed record WidgetResult(Guid WidgetId, long? Count, decimal? Value, IReadOnlyList<WidgetGroup>? Groups, string? ErrorCode = null, string? Error = null);
+/// <param name="FollowRecordId">跟著的清單目前選的那筆；清單有設定「跟著」但還沒選時回空清單。</param>
+public sealed record ListBlockRequest(Guid? FollowRecordId = null, int Page = 1, int PageSize = 20);
 
 public interface IDashboardRepository
 {
@@ -20,16 +35,41 @@ public interface IDashboardRepository
     Task<Dashboard?> GetAsync(Guid tenantId, Guid id, CancellationToken token);
     Task SaveAsync(Dashboard dashboard, bool create, CancellationToken token);
     Task DeleteAsync(Guid tenantId, Guid id, int version, CancellationToken token);
+    /// <summary>依清單順序寫入 Position；清單必須剛好是工作區全部頁面，否則回 409 page_order_changed。</summary>
+    Task ReorderAsync(Guid tenantId, IReadOnlyList<Guid> ids, CancellationToken token);
 }
 
-public sealed class DashboardManagement(IDashboardRepository dashboards, ITableRepository tables, IReportRepository reports, ITenantContext tenant)
+public sealed class DashboardManagement(
+    IDashboardRepository dashboards, ITableRepository tables, IReportRepository reports, ITenantContext tenant,
+    RecordManagement records, IJobRoleRepository jobRoles, IPageViewerContext viewers)
 {
     public const int MaxWidgets = 24;
     private const int MaxText = 100;
 
-    public Task<IReadOnlyList<Dashboard>> ListAsync(CancellationToken token) => dashboards.ListAsync(tenant.TenantId, token);
+    /// <summary>目前的人看得到的頁面。管理者帶 asRoleId 時只列這個職務看得到的（預覽）。</summary>
+    public async Task<IReadOnlyList<Dashboard>> ListAsync(Guid? asRoleId, CancellationToken token)
+    {
+        var viewer = await viewers.GetAsync(token);
+        if (asRoleId is not null)
+        {
+            if (!viewer.IsAdmin) throw new ForbiddenException("admin_required", "Only admins can preview job roles.");
+            var role = await jobRoles.GetAsync(tenant.TenantId, asRoleId.Value, token)
+                ?? throw new NotFoundException("job_role_not_found", "Job role was not found.");
+            viewer = viewer.As(role);
+        }
+        return (await dashboards.ListAsync(tenant.TenantId, token)).Where(d => viewer.CanSee(d.RoleIds)).ToArray();
+    }
 
-    public async Task<Dashboard> GetAsync(Guid id, CancellationToken token) =>
+    /// <summary>讀一個頁面；沒給這個人看的頁面回 403 page_forbidden（直接開網址也一樣）。</summary>
+    public async Task<Dashboard> GetAsync(Guid id, CancellationToken token)
+    {
+        var dashboard = await LoadAsync(id, token);
+        var viewer = await viewers.GetAsync(token);
+        if (!viewer.CanSee(dashboard.RoleIds)) throw new ForbiddenException("page_forbidden", "This page is not shared with your job roles.");
+        return dashboard;
+    }
+
+    private async Task<Dashboard> LoadAsync(Guid id, CancellationToken token) =>
         await dashboards.GetAsync(tenant.TenantId, id, token) ?? throw new NotFoundException("dashboard_not_found", "Dashboard was not found.");
 
     public async Task<Dashboard> SaveAsync(Guid? id, SaveDashboardRequest request, CancellationToken token)
@@ -42,25 +82,52 @@ public sealed class DashboardManagement(IDashboardRepository dashboards, ITableR
         if (widgets.Any(w => w is null || w.Id == Guid.Empty) || widgets.Select(w => w.Id).Distinct().Count() != widgets.Count)
             throw Invalid("Widgets need distinct ids.");
         var normalized = new List<DashboardWidget>();
-        foreach (var widget in widgets) normalized.Add((await ResolveAsync(widget, token)).Widget);
+        var schemas = new Dictionary<Guid, Table>();
+        foreach (var widget in widgets)
+        {
+            var resolved = await ResolveAsync(widget, token);
+            normalized.Add(resolved.Widget);
+            schemas[resolved.Table.Id] = resolved.Table;
+        }
+        ValidateFollows(normalized, schemas);
+
+        Dashboard? existing = null;
         if (id is not null)
         {
-            var existing = await dashboards.GetAsync(tenant.TenantId, id.Value, token)
-                ?? throw new NotFoundException("dashboard_not_found", "Dashboard was not found.");
+            existing = await LoadAsync(id.Value, token);
             if (existing.Version != request.ExpectedVersion) throw new ConflictException("dashboard_version_conflict", "Dashboard has changed.");
         }
-        var dashboard = new Dashboard(id ?? Guid.NewGuid(), tenant.TenantId, name, normalized, id is null ? 1 : request.ExpectedVersion + 1);
+        var roleIds = request.RoleIds is null ? existing?.RoleIds ?? [] : await ValidateRolesAsync(request.RoleIds, token);
+        var dashboard = new Dashboard(id ?? Guid.NewGuid(), tenant.TenantId, name, normalized, id is null ? 1 : request.ExpectedVersion + 1, roleIds);
         await dashboards.SaveAsync(dashboard, id is null, token);
         return dashboard;
     }
 
     public async Task DeleteAsync(Guid id, int version, CancellationToken token)
     {
-        _ = await GetAsync(id, token);
+        _ = await LoadAsync(id, token);
         await dashboards.DeleteAsync(tenant.TenantId, id, version, token);
     }
 
+    /// <summary>管理者排頁面順序：送整個工作區的頁面 Id（每頁一次）。別人剛新增或刪除頁面時回 409，前端重讀再排。</summary>
+    public async Task<IReadOnlyList<Dashboard>> ReorderAsync(ReorderDashboardsRequest request, CancellationToken token)
+    {
+        var ids = request.PageIds ?? [];
+        if (ids.Distinct().Count() != ids.Count)
+            throw new RequestValidationException("invalid_page_order", "Each page must appear once.");
+        await dashboards.ReorderAsync(tenant.TenantId, ids, token);
+        return await dashboards.ListAsync(tenant.TenantId, token);
+    }
+
+    /// <summary>已保存頁面的數字卡與長條圖（先檢查這個人看得到這頁）。</summary>
+    public async Task<IReadOnlyList<WidgetResult>> ComputePageAsync(Guid id, CancellationToken token)
+    {
+        var dashboard = await GetAsync(id, token);
+        return await ComputeAsync(new DashboardDataRequest(dashboard.Widgets), token);
+    }
+
     // 已保存或編輯中的元件都走這裡；單一元件失效（表被刪、欄位停用、分組過多）只標記該元件，不讓整頁失敗。
+    // 清單與明細不在這裡算（清單走 QueryListAsync，明細讀單筆資料）。
     public async Task<IReadOnlyList<WidgetResult>> ComputeAsync(DashboardDataRequest request, CancellationToken token)
     {
         var widgets = request.Widgets ?? [];
@@ -69,6 +136,7 @@ public sealed class DashboardManagement(IDashboardRepository dashboards, ITableR
         foreach (var widget in widgets)
         {
             if (widget is null) throw Invalid("Widget cannot be null.");
+            if (widget.Type is "list" or "detail") continue;
             try
             {
                 var resolved = await ResolveAsync(widget, token);
@@ -91,6 +159,65 @@ public sealed class DashboardManagement(IDashboardRepository dashboards, ITableR
         return results;
     }
 
+    /// <summary>
+    /// 頁面上的清單：先檢查頁面權限，再把區塊的篩選、排序、顯示欄位（加上「跟著」的連結條件）交給共用檢視同一條查詢
+    /// （RecordManagement.QueryViewAsync），所以篩選、排序、筆數與分頁都在後端。
+    /// </summary>
+    public async Task<RecordPageView> QueryListAsync(Guid id, Guid widgetId, ListBlockRequest request, CancellationToken token)
+    {
+        var dashboard = await GetAsync(id, token);
+        var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && w.Type == "list")
+            ?? throw new NotFoundException("widget_not_found", "List block was not found.");
+        var filters = (widget.Filters ?? []).ToList();
+        if (widget.FollowWidgetId is not null && widget.FollowFieldId is { } followField)
+        {
+            if (request.FollowRecordId is not { } selected) return new RecordPageView([], request.Page, request.PageSize, 0);
+            filters.Add(new ViewFilter(followField, "eq", JsonSerializer.SerializeToElement(selected.ToString("D"))));
+        }
+        var definition = new ViewDefinition(filters, widget.Sorts, widget.VisibleFieldIds);
+        return await records.QueryViewAsync(widget.TableId, new ViewQueryRequest(definition, request.Page, request.PageSize), token);
+    }
+
+    private async Task<IReadOnlyList<Guid>> ValidateRolesAsync(IReadOnlyList<Guid> ids, CancellationToken token)
+    {
+        var distinct = ids.Distinct().ToArray();
+        var known = (await jobRoles.ListAsync(tenant.TenantId, token)).Select(r => r.Id).ToHashSet();
+        if (distinct.Any(r => !known.Contains(r))) throw new NotFoundException("job_role_not_found", "Job role was not found.");
+        return distinct;
+    }
+
+    // 「跟著」只能指向同頁的清單；清單用本表指向對方資料表的連結欄，明細必須和對方同一張表；不能互相跟成一圈。
+    private static void ValidateFollows(IReadOnlyList<DashboardWidget> widgets, IReadOnlyDictionary<Guid, Table> schemas)
+    {
+        var byId = widgets.ToDictionary(w => w.Id);
+        foreach (var widget in widgets)
+        {
+            if (widget.FollowWidgetId is not { } targetId)
+            {
+                if (widget.Type == "detail") throw Invalid("A detail block must follow a list block.");
+                continue;
+            }
+            if (targetId == widget.Id || !byId.TryGetValue(targetId, out var target) || target.Type != "list")
+                throw Invalid("A block can only follow another list block on the same page.");
+            if (widget.Type == "detail")
+            {
+                if (target.TableId != widget.TableId) throw Invalid("A detail block shows a record of the list it follows.");
+                continue;
+            }
+            var link = schemas[widget.TableId].Fields.SingleOrDefault(f => f.Id == widget.FollowFieldId && f.IsActive && f.Type == FieldType.Link);
+            if (link?.LinkedTableId != target.TableId) throw Invalid("Following a list needs a link field to the followed table.");
+        }
+        foreach (var widget in widgets)
+        {
+            var current = widget;
+            for (var steps = 0; current.FollowWidgetId is { } next; steps++)
+            {
+                if (steps >= widgets.Count) throw Invalid("Blocks cannot follow each other in a loop.");
+                current = byId[next];
+            }
+        }
+    }
+
     private static decimal? Value(string metric, long count, decimal? sum) => metric switch
     {
         "count" => count,
@@ -98,16 +225,32 @@ public sealed class DashboardManagement(IDashboardRepository dashboards, ITableR
         _ => count == 0 ? null : decimal.Round((sum ?? 0) / count, 4),
     };
 
-    private async Task<(DashboardWidget Widget, ValidatedQuery Query, string? ValueKey, string? GroupKey)> ResolveAsync(DashboardWidget widget, CancellationToken token)
+    private async Task<(DashboardWidget Widget, Table Table, ValidatedQuery Query, string? ValueKey, string? GroupKey)> ResolveAsync(DashboardWidget widget, CancellationToken token)
     {
-        if (widget.Type is not ("kpi" or "bar")) throw Invalid("Widget type must be kpi or bar.");
+        if (widget.Type is not ("kpi" or "bar" or "list" or "detail")) throw Invalid("Widget type must be kpi, bar, list or detail.");
         var title = widget.Title?.Trim();
         if (string.IsNullOrEmpty(title) || title.Length > MaxText) throw Invalid("Widget title must contain 1 to 100 characters.");
-        if (widget.Size is not ("small" or "medium" or "large")) throw Invalid("Widget size must be small, medium or large.");
-        if (widget.Metric is not ("count" or "sum" or "avg")) throw Invalid("Widget metric must be count, sum or avg.");
+        if (widget.Size is not ("small" or "medium" or "wide" or "large")) throw Invalid("Widget size must be small, medium, wide or large.");
+        if (widget.Alert == true && widget.Type != "kpi") throw Invalid("Only number cards can be marked as alerts.");
         var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
             ?? throw new NotFoundException("table_not_found", "The widget's table was not found.");
         var filters = widget.Filters ?? [];
+
+        if (widget.Type is "list" or "detail")
+        {
+            if (widget.ValueFieldId is not null || widget.GroupFieldId is not null) throw Invalid("List and detail blocks do not calculate values.");
+            if (widget.Type == "detail" && (filters.Count > 0 || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.FollowFieldId is not null))
+                throw Invalid("A detail block only follows a list.");
+            var sorts = widget.Type == "list" && widget.Sorts is { Count: > 0 } s ? s : null;
+            var visible = widget.Type == "list" && widget.VisibleFieldIds is { Count: > 0 } v ? v : null;
+            var listQuery = ViewQueryRules.Validate(table, new ViewDefinition(filters, sorts, visible));
+            if (widget.Type == "list" && widget.FollowWidgetId is null && widget.FollowFieldId is not null) throw Invalid("A link filter needs a followed list.");
+            return (widget with { Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null }, table, listQuery, null, null);
+        }
+
+        if (widget.Metric is not ("count" or "sum" or "avg")) throw Invalid("Widget metric must be count, sum or avg.");
+        if (widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.FollowWidgetId is not null || widget.FollowFieldId is not null)
+            throw Invalid("Charts do not list or follow records.");
         var query = ViewQueryRules.Validate(table, new ViewDefinition(filters));
 
         string? valueKey = null;
@@ -135,7 +278,7 @@ public sealed class DashboardManagement(IDashboardRepository dashboards, ITableR
                 ?? throw Invalid("Bar charts need an active text, select, link or date field of this table to group by.");
             groupKey = field.FieldKey;
         }
-        return (widget with { Title = title, Filters = filters }, query, valueKey, groupKey);
+        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null }, table, query, valueKey, groupKey);
     }
 
     private static RequestValidationException Invalid(string message) => new("invalid_dashboard_widget", message);

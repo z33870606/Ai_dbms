@@ -120,6 +120,10 @@ builder.Services.AddScoped<TableMint.Application.Records.IReportRepository, Post
 builder.Services.AddScoped<TableMint.Application.Records.ReportManagement>();
 builder.Services.AddScoped<TableMint.Application.Dashboards.IDashboardRepository, PostgresDashboardRepository>();
 builder.Services.AddScoped<TableMint.Application.Dashboards.DashboardManagement>();
+builder.Services.AddScoped<TableMint.Application.JobRoles.IJobRoleRepository, PostgresJobRoleRepository>();
+builder.Services.AddScoped<TableMint.Application.JobRoles.JobRoleManagement>();
+builder.Services.AddScoped<TableMint.Application.JobRoles.IPageViewerContext, CurrentPageViewer>();
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<TableMint.Application.Records.IApprovalRepository, PostgresApprovalRepository>();
 builder.Services.AddScoped<TableMint.Application.Records.IAutomationStore, PostgresAutomationStore>();
 builder.Services.AddScoped<TableMint.Application.Records.IAutomationEngine, TableMint.Application.Records.AutomationEngine>();
@@ -178,9 +182,19 @@ if (!authgearEnabled)
         await dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO workspaces ("Id", "Name", "CreatedAt")
-            VALUES ({tenantId}, {"本機工作區"}, {DateTimeOffset.UtcNow})
+            VALUES ({tenantId}, {LocalWorkspaceMiddleware.WorkspaceName}, {DateTimeOffset.UtcNow})
             ON CONFLICT ("Id") DO NOTHING;
             """);
+        if (bypassAuth)
+        {
+            // 免登入驗證環境：沒帶 X-Test-User 的預設身分是這個工作區的管理者，才能在成員面板邀請其他測試身分、指派職務。
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                INSERT INTO workspace_members ("WorkspaceId", "UserId", "Role", "DisplayName", "JoinedAt")
+                VALUES ({tenantId}, {BypassAuthenticationHandler.DefaultUserId}, {"admin"}, {"本機管理者"}, {DateTimeOffset.UtcNow})
+                ON CONFLICT ("WorkspaceId", "UserId") DO NOTHING;
+                """);
+        }
     }
 }
 
@@ -275,6 +289,10 @@ if (authgearEnabled)
 {
     app.UseMiddleware<WorkspaceResolutionMiddleware>();
 }
+else
+{
+    app.UseMiddleware<LocalWorkspaceMiddleware>();
+}
 app.UseAuthorization();
 
 app.MapGet("/api/auth/config", () => Results.Ok(new
@@ -287,11 +305,21 @@ app.MapGet("/api/auth/me", async (
     ClaimsPrincipal user,
     CurrentWorkspaceContext workspace,
     IWorkspaceMembership membership,
+    TableMint.Application.JobRoles.IJobRoleRepository jobRoles,
+    TableMint.Application.JobRoles.IPageViewerContext viewers,
     CancellationToken cancellationToken) =>
 {
     var userId = user.FindFirstValue("sub");
     var members = await membership.ListMembersAsync(workspace.Access.WorkspaceId, cancellationToken);
     var self = members.FirstOrDefault(member => member.UserId == userId);
+    var viewer = await viewers.GetAsync(cancellationToken);
+    Guid[] mine = userId is null || self is null
+        ? []
+        : await jobRoles.GetMemberRolesAsync(workspace.Access.WorkspaceId, userId, cancellationToken);
+    var myRoles = (await jobRoles.ListAsync(workspace.Access.WorkspaceId, cancellationToken))
+        .Where(role => mine.Contains(role.Id))
+        .Select(role => new { role.Id, role.Name, role.CanOpenTables })
+        .ToArray();
     return Results.Ok(new
     {
         id = userId,
@@ -303,6 +331,9 @@ app.MapGet("/api/auth/me", async (
             .Distinct()
             .ToArray(),
         roles = new[] { workspace.Access.Role },
+        // 職務決定看得到哪些頁面；canOpenTables 決定側欄是否列出資料表與關聯圖（管理者一律可以）。
+        jobRoles = myRoles,
+        canOpenTables = viewer.IsAdmin || viewer.CanOpenTables,
         workspace = new
         {
             id = workspace.Access.WorkspaceId,
@@ -310,7 +341,7 @@ app.MapGet("/api/auth/me", async (
             role = workspace.Access.Role,
         },
     });
-}).RequireAuthorization();
+}).RequireAuthorization(AuthorizationPolicies.ReadData);
 
 app.MapControllers();
 if (string.IsNullOrWhiteSpace(viteDevServer))
@@ -349,7 +380,11 @@ void AddRolePolicy(
         }
         else
         {
-            policy.RequireAssertion(_ => true);
+            // 關閉登入：LocalWorkspaceMiddleware 已決定角色（沒有身分＝管理者；X-Test-User 是成員時用他的角色）。
+            policy.RequireAssertion(context =>
+                context.Resource is not HttpContext httpContext
+                || httpContext.RequestServices.GetRequiredService<CurrentWorkspaceContext>() is not { IsResolved: true } workspace
+                || roles.Contains(workspace.Access.Role, StringComparer.OrdinalIgnoreCase));
         }
     });
 }

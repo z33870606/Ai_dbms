@@ -14,12 +14,20 @@ public sealed record AppTemplate(
     IReadOnlyList<TemplateTable> Tables,
     IReadOnlyList<TemplateView> Views,
     IReadOnlyList<TemplateRow> SampleRows,
-    IReadOnlyList<TemplateWidget>? Dashboard = null);
+    IReadOnlyList<TemplateWidget>? Dashboard = null,
+    IReadOnlyList<string>? Roles = null,
+    IReadOnlyList<TemplatePage>? Pages = null);
+
+/// <summary>
+/// 範本附帶的頁面。<paramref name="Roles"/> 是職務名稱（工作區已有同名職務就沿用）；沒有＝全部人都看得到（共用）。
+/// </summary>
+public sealed record TemplatePage(string Name, IReadOnlyList<string>? Roles, IReadOnlyList<TemplateWidget> Widgets);
 
 /// <param name="Key">範本內部代號，只用來互相引用。</param>
 /// <param name="Name">預設資料表名稱；與工作區衝突時整組加相同編號。</param>
 /// <param name="Fields">依顯示順序；連結目標必須是排在前面的表，加總欄位在所有表建立後才補上。</param>
-public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields);
+/// <param name="Layout">表單版面（同「調整版面」）：依序列出欄位代號；以「# 標題」開頭的是群組標題，「#- 標題」是預設收合的群組。沒列到的欄位接在最後。</param>
+public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields, IReadOnlyList<string>? Layout = null);
 
 public enum TemplateFieldKind { Plain, Link, Lookup, Formula, Rollup }
 
@@ -66,16 +74,28 @@ public sealed record TemplateView(
     IReadOnlyList<TemplateSort>? Sorts = null,
     IReadOnlyList<TemplateFormat>? Formats = null);
 
-/// <summary>範本附帶的「○○總覽」儀表板卡片；欄位以範本欄位代號表示，套用時換成實際 Id，經儀表板相同驗證。</summary>
+/// <summary>
+/// 範本頁面上的區塊；欄位以範本欄位代號表示，套用時換成實際 Id，經頁面相同驗證。
+/// <paramref name="Key"/> 供同頁其他區塊以 <paramref name="Follow"/> 跟著；<paramref name="FollowField"/> 是本表指向對方表的連結欄（明細不用填）。
+/// </summary>
 public sealed record TemplateWidget(
     string Table,
     string Type,
     string Title,
-    string Metric,
+    string Metric = "count",
     string? Value = null,
     string? Group = null,
     IReadOnlyList<TemplateFilter>? Filters = null,
-    string Size = "small");
+    string Size = "small",
+    string? Key = null,
+    IReadOnlyList<TemplateSort>? Sorts = null,
+    IReadOnlyList<string>? Columns = null,
+    string? Follow = null,
+    string? FollowField = null,
+    bool Alert = false);
+
+/// <summary>範例資料的日期：套用當天（台灣時間）往前或往後幾天，讓「今天的出貨單」一套用就有資料。</summary>
+public sealed record TemplateDays(int FromToday);
 
 /// <summary>範例資料中的連結值，指向同一範本裡先建立的另一筆範例資料。</summary>
 public sealed record TemplateRef(string Table, string Row);

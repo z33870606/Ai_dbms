@@ -9,7 +9,8 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **資料表與欄位**：文字、數字、日期、單選、連結、自動帶入、計算欄；欄位規則、改欄位類型、常用欄位。
 - **試算表式編輯**：鍵盤操作、批次貼上預覽、多人同時修改的 409 衝突處理。
 - **連結與子表格**：子表格在上層詳情裡用同一套格線編輯，上層可加總／計算筆數。
-- **檢視與統計**：篩選、排序、全欄搜尋、共用檢視、分組統計、底部合計、儀表板。
+- **檢視與統計**：篩選、排序、全欄搜尋、共用檢視、分組統計、底部合計。
+- **頁面與職務**：頁面由數字卡、長條圖、清單、明細組成，清單點一筆、明細跟著換；依職務決定誰看得到哪些頁面。
 - **建立與匯入匯出**：應用範本、多檔 Excel／CSV 匯入建表、匯入到既有資料表、匯出 Excel。
 - **關聯圖、表單版面、簽核與自動化、修改紀錄與回收區、成員與權限**（權限在伺服器端檢查）。
 
@@ -74,6 +75,9 @@ powershell -ExecutionPolicy Bypass -File scripts/run-local.ps1
 |---|---|---|---|
 | Docker Compose（Authgear 登入） | <http://localhost:8080> | Compose volume `tablemint-postgres` | `docker compose up --build -d` |
 | 沒有 Docker 的電腦（本機展示） | <http://localhost:5080> | `tablemint`（本機 5433 叢集） | `scripts/run-local.ps1` |
+| 瀏覽器驗證（免登入、範例資料） | <http://localhost:5090> | Compose volume `tablemint-verify-postgres` | `docker compose -f compose.verify.yaml up --build -d` |
+
+5090 只供開發時在瀏覽器確認畫面：沒帶身分就是「本機管理者」；在「成員與職務」邀請後，用 Cookie 或 API 標頭 `X-Test-User=<使用者 Id>` 扮成那位成員。不要對 8080 執行會寫資料的操作。
 
 本機環境備註：這台 Windows 的「智慧型應用程式控制」會封鎖剛建好的 DLL（0x800711C7），所以後端在 Docker 裡建置與執行；Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`。
 

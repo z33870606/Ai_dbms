@@ -25,6 +25,10 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
 
     internal DbSet<FieldPresetRow> FieldPresets => Set<FieldPresetRow>();
 
+    internal DbSet<JobRoleRow> JobRoles => Set<JobRoleRow>();
+
+    internal DbSet<MemberJobRoleRow> MemberJobRoles => Set<MemberJobRoleRow>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<TransferReceiptRow>(b =>
@@ -39,6 +43,22 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             b.ToTable("dashboards"); b.HasKey(d => d.Id);
             b.Property(d => d.Name).HasMaxLength(100); b.Property(d => d.Widgets).HasColumnType("jsonb");
             b.Property(d => d.Version).IsConcurrencyToken(); b.HasIndex(d => d.TenantId);
+            b.Property(d => d.RoleIds).HasColumnType("uuid[]");
+        });
+        modelBuilder.Entity<JobRoleRow>(b =>
+        {
+            b.ToTable("job_roles"); b.HasKey(r => r.Id);
+            b.Property(r => r.Name).HasMaxLength(50); b.Property(r => r.Version).IsConcurrencyToken();
+            b.HasIndex(r => new { r.TenantId, r.Name }).IsUnique();
+            b.HasOne<WorkspaceRow>().WithMany().HasForeignKey(r => r.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<MemberJobRoleRow>(b =>
+        {
+            b.ToTable("workspace_member_job_roles"); b.HasKey(m => new { m.WorkspaceId, m.UserId, m.JobRoleId });
+            b.Property(m => m.UserId).HasMaxLength(200);
+            b.HasIndex(m => m.JobRoleId);
+            b.HasOne<WorkspaceMemberRow>().WithMany().HasForeignKey(m => new { m.WorkspaceId, m.UserId }).OnDelete(DeleteBehavior.Cascade);
+            b.HasOne<JobRoleRow>().WithMany().HasForeignKey(m => m.JobRoleId).OnDelete(DeleteBehavior.Cascade);
         });
         modelBuilder.Entity<AutomationRuleRow>(b =>
         {
