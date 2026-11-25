@@ -31,7 +31,10 @@ export const store = reactive({
   tableCache: {},
 });
 
-export function canManageSchema() { return store.role === 'admin'; }
+/** 管理者（建置者）本人，不受預覽影響：用在「以〔職務〕預覽」選單與結束預覽。 */
+export function isAdmin() { return store.role === 'admin'; }
+/** 能不能顯示建置用的按鈕。預覽職務時一律隱藏，讓畫面跟成員本人看到的一樣（授權仍在後端）。 */
+export function canManageSchema() { return store.role === 'admin' && !store.previewRoleId; }
 export function canEditRecords() { return ['admin', 'editor'].includes(store.role); }
 /** 側欄是否列出資料表與關聯圖：管理者可以（預覽時依該職務）；其他人要職務勾了「也能開資料表」。 */
 export function canSeeTables() {

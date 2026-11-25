@@ -26,7 +26,8 @@ public sealed record TemplatePage(string Name, IReadOnlyList<string>? Roles, IRe
 /// <param name="Key">範本內部代號，只用來互相引用。</param>
 /// <param name="Name">預設資料表名稱；與工作區衝突時整組加相同編號。</param>
 /// <param name="Fields">依顯示順序；連結目標必須是排在前面的表，加總欄位在所有表建立後才補上。</param>
-public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields);
+/// <param name="Layout">表單版面（同「調整版面」）：依序列出欄位代號；以「# 標題」開頭的是群組標題，「#- 標題」是預設收合的群組。沒列到的欄位接在最後。</param>
+public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields, IReadOnlyList<string>? Layout = null);
 
 public enum TemplateFieldKind { Plain, Link, Lookup, Formula, Rollup }
 
@@ -90,7 +91,8 @@ public sealed record TemplateWidget(
     IReadOnlyList<TemplateSort>? Sorts = null,
     IReadOnlyList<string>? Columns = null,
     string? Follow = null,
-    string? FollowField = null);
+    string? FollowField = null,
+    bool Alert = false);
 
 /// <summary>範例資料的日期：套用當天（台灣時間）往前或往後幾天，讓「今天的出貨單」一套用就有資料。</summary>
 public sealed record TemplateDays(int FromToday);

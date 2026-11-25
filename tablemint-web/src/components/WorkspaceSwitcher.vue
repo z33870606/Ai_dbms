@@ -1,7 +1,15 @@
 <script setup>
 import { store, canManageSchema } from '../store';
 
-defineEmits(['change', 'create', 'members']);
+// 「建立新工作區」放在下拉選單最後一項；選了就開建立視窗，選單回到目前工作區。
+const emit = defineEmits(['change', 'create']);
+const CREATE = '__create__';
+function choose(event) {
+  if (event.target.value === CREATE) {
+    event.target.value = store.currentWorkspaceId;
+    emit('create');
+  } else emit('change', event.target.value);
+}
 </script>
 
 <template>
@@ -11,18 +19,11 @@ defineEmits(['change', 'create', 'members']);
       id="workspace-select"
       class="form-select form-select-sm"
       :value="store.currentWorkspaceId"
-      @change="$emit('change', $event.target.value)">
+      @change="choose">
       <option v-for="workspace in store.workspaces" :key="workspace.id" :value="workspace.id">
         {{ workspace.name }}
       </option>
+      <option v-if="canManageSchema()" :value="CREATE">＋ 建立新工作區</option>
     </select>
-    <div class="workspace-actions">
-      <button class="workspace-action" type="button" @click="$emit('members')">成員與職務</button>
-      <button
-        v-if="canManageSchema() || !store.authEnabled"
-        class="workspace-action"
-        type="button"
-        @click="$emit('create')">建立新工作區</button>
-    </div>
   </div>
 </template>

@@ -1,11 +1,12 @@
 // 頁面（原儀表板）的純邏輯：區塊預設值、送出前檢查、顯示格式與長條圖資料。
 // 數字一律來自後端 /api/dashboards/{id}/data，清單來自 /api/dashboards/{id}/widgets/{widgetId}/records。
 import { operators } from './viewQuery.js';
+import { fixedNumber } from './fieldTypes.js';
 
 export const MAX_WIDGETS = 24;
 export const metricNames = { count: '筆數', sum: '合計', avg: '平均' };
-export const sizeNames = { small: '三分之一', medium: '一半', large: '整列' };
-export const nextSize = { small: 'medium', medium: 'large', large: 'small' };
+export const sizeNames = { small: '三分之一', medium: '一半', wide: '三分之二', large: '整列' };
+export const nextSize = { small: 'medium', medium: 'wide', wide: 'large', large: 'small' };
 export const typeNames = { kpi: '數字卡', bar: '長條圖', list: '清單', detail: '明細' };
 export const chartTypes = ['kpi', 'bar'];
 /** 日期篩選值「今天」：存成 today，後端每次查詢時換成台灣時間的今天。 */
@@ -40,7 +41,7 @@ export function newWidget(type, table) {
     groupFieldId: type === 'bar' ? (groupFields(table).find(f => f.type === 'singleSelect') || groupFields(table)[0])?.id || null : null,
     size: type === 'kpi' ? 'small' : type === 'bar' ? 'medium' : 'medium',
     sorts: [], visibleFieldIds: type === 'list' ? listColumns(null, table).map(f => f.id) : [],
-    followWidgetId: null, followFieldId: null,
+    followWidgetId: null, followFieldId: null, alert: false,
   };
 }
 
@@ -103,7 +104,8 @@ export function widgetPayload(widget, table) {
     if (!groupFields(table).some(f => f.id === widget.groupFieldId)) throw new Error('長條圖請選擇分組欄位');
     groupFieldId = widget.groupFieldId;
   }
-  return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size };
+  return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size,
+    alert: widget.type === 'kpi' && widget.alert ? true : null };
 }
 
 // 已保存元件指向的表或欄位被刪掉時，畫面上先說清楚，不送出會失敗的設定。
@@ -119,13 +121,30 @@ export function widgetProblem(widget, tables) {
   return '';
 }
 
-export function describeWidget(widget, table, followTitle = '') {
+// 篩選條件寫成看得懂的一句，例如「出貨日期＝今天、狀態＝待出貨」。names：連結欄的值（資料 Id）→ 名稱。
+const opSymbols = { eq: '＝', ne: '≠', gt: '＞', gte: '≥', lt: '＜', lte: '≤' };
+export function filterText(filters, table, names = {}) {
+  return (filters || []).map(filter => {
+    const field = table?.fields.find(item => item.id === filter.fieldId);
+    if (!field) return '';
+    if (filter.operator === 'empty') return `${field.label}空白`;
+    if (filter.operator === 'notEmpty') return `${field.label}有填`;
+    let value = filter.value;
+    if (field.type === 'date' && value === TODAY) value = '今天';
+    else if (field.type === 'singleSelect') value = field.options?.find(option => option.value === value)?.label ?? value;
+    else if (field.type === 'link') value = names[value] || '指定的資料';
+    else if (['number', 'formula'].includes(field.type)) value = fixedNumber(field, value);
+    if (filter.operator === 'contains') return `${field.label}包含「${value}」`;
+    return `${field.label}${opSymbols[filter.operator] || filter.operator}${value}`;
+  }).filter(Boolean).join('、');
+}
+
+export function describeWidget(widget, table, followTitle = '', names = {}) {
   if (!table) return '';
   const parts = [table.name];
-  const count = widget.filters?.length || 0;
   if (widget.type === 'detail') return followTitle ? `${table.name} · 「${followTitle}」選的那筆` : table.name;
   if (followTitle) parts.push(`跟著「${followTitle}」`);
-  parts.push(count ? `符合 ${count} 項條件` : '全部資料');
+  parts.push(filterText(widget.filters, table, names) || '全部資料');
   if (widget.metric === 'avg') parts.push('空白不計入平均');
   return parts.join(' · ');
 }

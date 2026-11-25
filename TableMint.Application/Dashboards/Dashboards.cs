@@ -15,7 +15,8 @@ namespace TableMint.Application.Dashboards;
 public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid TableId, IReadOnlyList<ViewFilter>? Filters,
     string Metric, Guid? ValueFieldId = null, Guid? GroupFieldId = null, string Size = "small",
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
-    Guid? FollowWidgetId = null, Guid? FollowFieldId = null);
+    Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null);
+// Size：small／medium／wide／large＝三分之一／一半／三分之二／整列。Alert：數字卡「大於 0 時標示為提醒」。
 /// <param name="RoleIds">給哪些職務看；空的代表全部成員。</param>
 /// <param name="Position">工作區共用的頁面順序（管理者排）；也決定成員先進哪一頁。新頁面排最後。</param>
 public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version, IReadOnlyList<Guid> RoleIds, int Position = 0);
@@ -229,7 +230,8 @@ public sealed class DashboardManagement(
         if (widget.Type is not ("kpi" or "bar" or "list" or "detail")) throw Invalid("Widget type must be kpi, bar, list or detail.");
         var title = widget.Title?.Trim();
         if (string.IsNullOrEmpty(title) || title.Length > MaxText) throw Invalid("Widget title must contain 1 to 100 characters.");
-        if (widget.Size is not ("small" or "medium" or "large")) throw Invalid("Widget size must be small, medium or large.");
+        if (widget.Size is not ("small" or "medium" or "wide" or "large")) throw Invalid("Widget size must be small, medium, wide or large.");
+        if (widget.Alert == true && widget.Type != "kpi") throw Invalid("Only number cards can be marked as alerts.");
         var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
             ?? throw new NotFoundException("table_not_found", "The widget's table was not found.");
         var filters = widget.Filters ?? [];
@@ -243,7 +245,7 @@ public sealed class DashboardManagement(
             var visible = widget.Type == "list" && widget.VisibleFieldIds is { Count: > 0 } v ? v : null;
             var listQuery = ViewQueryRules.Validate(table, new ViewDefinition(filters, sorts, visible));
             if (widget.Type == "list" && widget.FollowWidgetId is null && widget.FollowFieldId is not null) throw Invalid("A link filter needs a followed list.");
-            return (widget with { Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count" }, table, listQuery, null, null);
+            return (widget with { Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null }, table, listQuery, null, null);
         }
 
         if (widget.Metric is not ("count" or "sum" or "avg")) throw Invalid("Widget metric must be count, sum or avg.");
@@ -276,7 +278,7 @@ public sealed class DashboardManagement(
                 ?? throw Invalid("Bar charts need an active text, select, link or date field of this table to group by.");
             groupKey = field.FieldKey;
         }
-        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null }, table, query, valueKey, groupKey);
+        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null }, table, query, valueKey, groupKey);
     }
 
     private static RequestValidationException Invalid(string message) => new("invalid_dashboard_widget", message);

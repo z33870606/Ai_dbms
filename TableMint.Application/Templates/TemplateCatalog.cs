@@ -45,7 +45,10 @@ public static class TemplateCatalog
                 Of(Int("max_stock", "最高庫存", true)),
                 Formula("shortage", "缺口", "{min_stock} - {on_hand}"),
                 Formula("suggested", "建議訂購", "{max_stock} - {on_hand}"),
-            ]),
+                Formula("suggested_amount", "建議訂購金額 (NT$)", "{suggested} * {unit_price}"),
+            ],
+            // 明細只放倉管要看的重點，其他收在預設收合的「其他」群組（同「調整版面」）。
+            ["product_name", "on_hand", "min_stock", "max_stock", "suggested", "unit_price", "#- 其他", "shortage", "suggested_amount"]),
             new("customers", "客戶",
             [
                 Of(Text("name", "客戶名稱", true)),
@@ -90,6 +93,7 @@ public static class TemplateCatalog
             Row("shipments", "s3", ("ship_no", "SH-003"), ("ship_date", Days(0)), ("customer_id", Ref("customers", "clinic")), ("status", "shipped")),
             Row("shipments", "s4", ("ship_no", "SH-004"), ("ship_date", Days(-1)), ("customer_id", Ref("customers", "studio")), ("status", "shipped")),
             Row("shipments", "s5", ("ship_no", "SH-005"), ("ship_date", Days(1)), ("customer_id", Ref("customers", "clinic")), ("status", "pending")),
+            Row("shipments", "s6", ("ship_no", "SH-006"), ("ship_date", Days(-2)), ("customer_id", Ref("customers", "cafe")), ("status", "pending")),
             Row("lines", null, ("shipment_id", Ref("shipments", "s1")), ("product_id", Ref("products", "paper")), ("quantity", 2)),
             Row("lines", null, ("shipment_id", Ref("shipments", "s1")), ("product_id", Ref("products", "pen")), ("quantity", 3)),
             Row("lines", null, ("shipment_id", Ref("shipments", "s2")), ("product_id", Ref("products", "sticky")), ("quantity", 10)),
@@ -97,6 +101,7 @@ public static class TemplateCatalog
             Row("lines", null, ("shipment_id", Ref("shipments", "s3")), ("product_id", Ref("products", "folder")), ("quantity", 20)),
             Row("lines", null, ("shipment_id", Ref("shipments", "s4")), ("product_id", Ref("products", "stapler")), ("quantity", 2)),
             Row("lines", null, ("shipment_id", Ref("shipments", "s5")), ("product_id", Ref("products", "paper")), ("quantity", 1)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s6")), ("product_id", Ref("products", "stapler")), ("quantity", 3)),
         ],
         Roles: ["倉管", "出貨"],
         Pages:
@@ -104,18 +109,18 @@ public static class TemplateCatalog
             new("總覽", null,
             [
                 new("shipments", "kpi", "今天待出貨", Filters: [new("ship_date", "eq", "today"), new("status", "eq", "pending")]),
-                new("products", "kpi", "需要補貨品項", Filters: [new("shortage", "gt", 0)]),
-                new("shipments", "kpi", "全部待出貨", Filters: [new("status", "eq", "pending")]),
+                new("products", "kpi", "需要補貨品項", Filters: [new("shortage", "gt", 0)], Alert: true),
+                new("shipments", "kpi", "逾期未出貨", Filters: [new("ship_date", "lt", "today"), new("status", "eq", "pending")], Alert: true),
                 new("shipments", "list", "今天的出貨單", Filters: [new("ship_date", "eq", "today")], Size: "large",
                     Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id", "status", "item_count"]),
             ]),
             new("倉管頁", ["倉管"],
             [
-                new("products", "kpi", "需要補貨品項", Filters: [new("shortage", "gt", 0)]),
-                new("products", "kpi", "建議訂購合計", "sum", "suggested", Filters: [new("shortage", "gt", 0)]),
-                new("products", "list", "需要補貨", Filters: [new("shortage", "gt", 0)], Size: "medium", Key: "restock",
+                new("products", "kpi", "需要補貨品項", Filters: [new("shortage", "gt", 0)], Size: "medium", Alert: true),
+                new("products", "kpi", "建議訂購金額", "sum", "suggested_amount", Filters: [new("shortage", "gt", 0)], Size: "medium"),
+                new("products", "list", "需要補貨", Filters: [new("shortage", "gt", 0)], Size: "wide", Key: "restock",
                     Sorts: [new("shortage", "desc")], Columns: ["product_name", "on_hand", "min_stock", "max_stock", "shortage", "suggested"]),
-                new("products", "detail", "商品明細", Size: "medium", Follow: "restock"),
+                new("products", "detail", "商品明細", Size: "small", Follow: "restock"),
             ]),
             new("出貨頁", ["出貨"],
             [

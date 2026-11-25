@@ -1,7 +1,8 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api';
-import { canManageSchema, confirmAction, showToast, store } from '../store';
+import { canManageSchema, confirmAction, isAdmin, showToast, store } from '../store';
+import { fetchRecordNames } from '../linkNames';
 import { chartTypes, MAX_WIDGETS, nextSize, sizeNames, widgetProblem, describeWidget } from '../dashboard';
 import { rememberDashboard, updateDashboard } from '../dashboardSave';
 import DashboardWidget from './DashboardWidget.vue';
@@ -20,7 +21,22 @@ const saving = ref(false), editorTarget = ref(null), menuOpen = ref(false), role
 const nameDraft = ref(''), renaming = ref(false), nameInput = ref(null);
 const selection = ref({});
 const detailRefs = new Map();
-const canManage = computed(() => canManageSchema() && !props.previewRoleId);
+const canManage = computed(() => canManageSchema());
+// 篩選條件裡的連結值換成名稱（區塊副標用）。
+const filterNames = ref({});
+watch(() => JSON.stringify(widgets.value.map(w => w.filters)), async () => {
+  const wanted = new Map();
+  for (const widget of widgets.value) {
+    const table = tableOf(widget.tableId);
+    for (const filter of widget.filters || []) {
+      const field = table?.fields.find(f => f.id === filter.fieldId);
+      if (field?.type === 'link' && filter.value) wanted.set(field.linkedTableId, [...(wanted.get(field.linkedTableId) || []), filter.value]);
+    }
+  }
+  const found = {};
+  try { for (const [tableId, ids] of wanted) Object.assign(found, await fetchRecordNames(tableId, ids)); } catch { /* 讀不到名稱時寫「指定的資料」 */ }
+  filterNames.value = found;
+});
 const widgets = computed(() => page.value?.widgets || []);
 const tableOf = id => store.tables.find(t => t.id === id) || null;
 const widgetById = id => widgets.value.find(w => w.id === id) || null;
@@ -188,11 +204,10 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
         <form v-if="renaming" class="dash-name" @submit.prevent="finishRename">
           <input ref="nameInput" v-model="nameDraft" class="form-control" maxlength="100" aria-label="頁面名稱" @blur="finishRename" @keydown.esc="renaming = false">
         </form>
-        <h2 v-else class="h5 mb-0" :class="{ 'dash-renamable': canManage }" :title="canManage ? '點一下改名稱' : undefined" @click="startRename">{{ page.name }}</h2>
         <button v-if="canManage" type="button" class="dash-audience" @click="openRoles">給：{{ audience }}</button>
         <div class="dash-toolbar-actions">
           <span v-if="saving" class="dash-draft-note" role="status">儲存中…</span>
-          <label v-if="canManageSchema() && store.jobRoles.length" class="dash-preview">
+          <label v-if="isAdmin() && store.jobRoles.length" class="dash-preview">
             <span class="visually-hidden">以職務預覽</span>
             <select class="form-select" :value="previewRoleId" aria-label="以職務預覽" @change="emit('preview', $event.target.value)">
               <option value="">管理者（全部）</option>
@@ -221,7 +236,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
       <div v-else class="dash-grid">
         <template v-for="(widget, i) in widgets" :key="widget.id">
           <DashboardWidget v-if="widget.type === 'kpi' || widget.type === 'bar'" :widget="widget" :table="tableOf(widget.tableId)"
-            :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" @retry="compute">
+            :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" :names="filterNames" @retry="compute">
             <template v-if="canManage" #actions>
               <div class="dash-card-actions">
                 <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }">✎</button>
@@ -243,7 +258,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
                 <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)">×</button>
               </div>
             </header>
-            <p class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title) || '資料表已刪除' }}</p>
+            <p class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title, filterNames) || '資料表已刪除' }}</p>
             <p v-if="widgetProblem(widget, store.tables)" class="dash-state dash-error" role="alert">{{ widgetProblem(widget, store.tables) }}</p>
             <ListBlock v-else-if="widget.type === 'list'" :page-id="page.id" :widget="widget" :table="tableOf(widget.tableId)"
               :following="!!widget.followWidgetId" :follow-record-id="followRecord(widget)" :selected-id="selection[widget.id] || ''" :revision="revision"

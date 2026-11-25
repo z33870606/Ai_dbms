@@ -144,7 +144,12 @@ function showPage(id) {
 // 側欄分區：我的頁面、共用、其他職務（只有管理者）。預覽時當成只有那個職務。
 const viewerRoleIds = computed(() => store.previewRoleId ? [store.previewRoleId] : store.myJobRoles.map(role => role.id));
 const pageGroups = computed(() => groupPages(store.pages, viewerRoleIds.value));
-const canArrangePages = computed(() => canManageSchema() && !store.previewRoleId);
+const canArrangePages = computed(() => canManageSchema());
+// 「建置」：資料表、關聯圖、成員與職務收在一起，預設收合；正在看資料表或關聯圖時自動展開。
+const buildOpen = ref(false);
+const membersEntry = computed(() => canManageSchema() && (store.authEnabled || !!store.user?.id));
+const showBuild = computed(() => canSeeTables() || membersEntry.value);
+watch(() => !!selectedTable.value || showRelations.value, active => { if (active) buildOpen.value = true; });
 const pageSections = computed(() => [
   { key: 'mine', title: '我的頁面', pages: pageGroups.value.mine },
   { key: 'shared', title: '共用', pages: pageGroups.value.shared, add: true },
@@ -152,7 +157,7 @@ const pageSections = computed(() => [
 ].filter(section => section.pages.length || (section.add && canArrangePages.value)));
 const pageRoleNames = page => (page.roleIds || []).map(id => store.jobRoles.find(role => role.id === id)?.name).filter(Boolean).join('、');
 // 成員（或預覽中）沒有任何頁面時，主畫面寫一行說明。
-const noPagesMessage = computed(() => !selectedTable.value && !showRelations.value && (!canManageSchema() || !!store.previewRoleId));
+const noPagesMessage = computed(() => !selectedTable.value && !showRelations.value && !canManageSchema());
 // 進入規則：先進「我的頁面」第一頁，沒有就進「共用」第一頁；都沒有時管理者回資料表首頁，成員看到一行說明。
 function firstPage() {
   const first = landingPage(pageGroups.value);
@@ -221,7 +226,7 @@ function onPageSaved(saved) {
 async function onPageDeleted() {
   await loadPages().catch(() => {});
   pageId.value = '';
-  if (canManageSchema() && !store.previewRoleId) goHome(); else firstPage();
+  if (canManageSchema()) goHome(); else firstPage();
 }
 // 管理者「以〔職務〕預覽」：側欄只列這個職務的頁面，資料表依它的「也能開資料表」；頁面上不顯示編輯按鈕。
 // 照進入規則直接跳到該職務的第一頁；結束預覽時留在原頁。
@@ -830,8 +835,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <WorkspaceSwitcher
         v-if="store.authEnabled"
         @change="switchWorkspace"
-        @create="dialog = 'workspace'"
-        @members="dialog = 'members'" />
+        @create="dialog = 'workspace'" />
       <template v-for="section in pageSections" :key="section.key">
         <div class="sidebar-heading">
           <span>{{ section.title }}</span>
@@ -848,18 +852,25 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         </nav>
       </template>
       <div v-if="!pageSections.length" class="text-secondary small px-3 py-2">還沒有頁面</div>
-      <template v-if="canSeeTables()">
-        <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
-        <div class="sidebar-heading">
-          <span>資料表</span>
-          <button v-if="canManageSchema() && !store.previewRoleId" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
+      <template v-if="showBuild">
+        <button class="sidebar-build" type="button" :aria-expanded="String(buildOpen)" aria-controls="sidebar-build" @click="buildOpen = !buildOpen">
+          <span>建置</span><span aria-hidden="true">{{ buildOpen ? '▾' : '▸' }}</span>
+        </button>
+        <div v-show="buildOpen" id="sidebar-build">
+          <template v-if="canSeeTables()">
+            <div class="sidebar-heading">
+              <span>資料表</span>
+              <button v-if="canManageSchema()" class="icon-button" type="button" aria-label="建立與範本" @click="openCreation">＋</button>
+            </div>
+            <TableList :tables="store.tables" :selected-id="showRelations || showDashboard ? null : selectedTable?.id" @select="selectTable" />
+            <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
+          </template>
+          <button v-if="membersEntry" class="sidebar-nav" type="button" @click="dialog = 'members'; sidebarOpen = false">成員與職務</button>
         </div>
-        <TableList :tables="store.tables" :selected-id="showRelations || showDashboard ? null : selectedTable?.id" @select="selectTable" />
       </template>
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
-        <button v-if="!store.authEnabled && store.user?.id && canArrangePages" class="sidebar-help" type="button" @click="dialog = 'members'; sidebarOpen = false">成員與職務</button>
         <button class="sidebar-help" type="button" @click="helpOpen = true; sidebarOpen = false">使用說明</button>
       </div>
     </aside>

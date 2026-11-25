@@ -20,7 +20,7 @@ const emit = defineEmits(['apply', 'close']);
 // 新區塊預設沿用上一個區塊的資料表，連續加同一張表時不必每次重選。
 const copy = props.widget ? JSON.parse(JSON.stringify(props.widget)) : null;
 const initial = copy
-  ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null }
+  ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null, alert: !!copy.alert }
   : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
 const draft = ref(initial);
 const baseline = JSON.stringify(initial);
@@ -174,6 +174,7 @@ defineExpose({ requestClose });
           </label>
         </div>
         <p v-if="draft.type === 'bar' && table && !groups.length" class="small text-danger mb-0">這張表沒有可分組的欄位。</p>
+        <label v-if="draft.type === 'kpi'" class="required-check"><input v-model="draft.alert" type="checkbox"> <span>大於 0 時標示為提醒</span></label>
 
         <div v-if="draft.type === 'list'" class="dash-editor-row">
           <label class="form-field">跟著

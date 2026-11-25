@@ -123,6 +123,14 @@ public sealed class TemplateCenter(
         foreach (var key in created.Keys.ToArray())
             created[key] = (await tables.GetAsync(created[key].Id, token))!;
 
+        // 範本的表單版面走「調整版面」同一條驗證（TableManagement.UpdateFormLayoutAsync）。
+        foreach (var table in template.Tables.Where(table => table.Layout is { Count: > 0 }))
+        {
+            var view = created[table.Key];
+            created[table.Key] = await tables.UpdateFormLayoutAsync(view.Id,
+                new UpdateFormLayoutRequest(Layout(table.Layout!, view), view.Version), token);
+        }
+
         foreach (var saved in template.Views)
         {
             var table = created[saved.Table];
@@ -180,6 +188,26 @@ public sealed class TemplateCenter(
     private static FieldView Field(TableView table, string key) =>
         table.Fields.Single(field => field.FieldKey == key);
 
+    private static FormLayoutItem[] Layout(IReadOnlyList<string> layout, TableView table)
+    {
+        var items = new List<FormLayoutItem>();
+        var collapsed = false;
+        foreach (var entry in layout)
+        {
+            if (entry.StartsWith('#'))
+            {
+                collapsed = entry.StartsWith("#-", StringComparison.Ordinal);
+                items.Add(new FormLayoutItem(Title: entry.TrimStart('#', '-', ' '), Width: 2, Collapsed: collapsed));
+                continue;
+            }
+            var field = Field(table, entry);
+            items.Add(new FormLayoutItem(field.Id, 1));
+        }
+        var listed = layout.Where(entry => !entry.StartsWith('#')).ToHashSet(StringComparer.Ordinal);
+        items.AddRange(table.Fields.Where(field => field.IsActive && !listed.Contains(field.FieldKey)).Select(field => new FormLayoutItem(field.Id, 1)));
+        return items.ToArray();
+    }
+
     // 範本區塊 → 頁面區塊：代號換成實際 Id；「跟著」以同頁區塊的 Key 對應新產生的區塊 Id。
     private static DashboardWidget[] Widgets(IReadOnlyList<TemplateWidget> widgets, IReadOnlyDictionary<string, TableView> created)
     {
@@ -199,7 +227,8 @@ public sealed class TemplateCenter(
                 widget.Sorts?.Select(sort => new ViewSort(Field(table, sort.Field).Id, sort.Direction)).ToArray(),
                 widget.Columns?.Select(column => Field(table, column).Id).ToArray(),
                 FollowId(widget.Follow),
-                widget.FollowField is null ? null : Field(table, widget.FollowField).Id);
+                widget.FollowField is null ? null : Field(table, widget.FollowField).Id,
+                widget.Alert ? true : null);
         }).ToArray();
     }
 
