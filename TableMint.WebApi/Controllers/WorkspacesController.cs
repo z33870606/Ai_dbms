@@ -52,12 +52,47 @@ public sealed class WorkspacesController(IWorkspaceProvisioner workspaces)
         return StatusCode(StatusCodes.Status201Created, ToView(workspace));
     }
 
+    /// <summary>刪除（可還原）。只有這個工作區的管理者可以，個人工作區不能刪除。</summary>
+    [HttpDelete("{workspaceId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Delete(Guid workspaceId, CancellationToken cancellationToken)
+    {
+        await workspaces.DeleteAsync(UserId(), workspaceId, cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>自己是管理者、已刪除的工作區。</summary>
+    [HttpGet("deleted")]
+    [ProducesResponseType<IReadOnlyList<DeletedWorkspace>>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<DeletedWorkspace>>> ListDeleted(
+        CancellationToken cancellationToken) =>
+        Ok(await workspaces.ListDeletedAsync(UserId(), cancellationToken));
+
+    [HttpPost("{workspaceId:guid}/restore")]
+    [ProducesResponseType<WorkspaceView>(StatusCodes.Status200OK)]
+    public async Task<ActionResult<WorkspaceView>> Restore(Guid workspaceId, CancellationToken cancellationToken) =>
+        Ok(ToView(await workspaces.RestoreAsync(UserId(), workspaceId, cancellationToken)));
+
+    /// <summary>永久刪除已刪除的工作區，Name 要與工作區名稱相同。</summary>
+    [HttpPost("{workspaceId:guid}/purge")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Purge(
+        Guid workspaceId,
+        PurgeWorkspaceRequest request,
+        CancellationToken cancellationToken)
+    {
+        await workspaces.PurgeAsync(UserId(), workspaceId, request.Name ?? "", cancellationToken);
+        return NoContent();
+    }
+
     private string UserId() => User.FindFirstValue("sub")
         ?? throw new InvalidOperationException(
             "The authenticated token does not contain a subject claim.");
 
     private static WorkspaceView ToView(WorkspaceAccess access) =>
-        new(access.WorkspaceId, access.WorkspaceName, access.Role);
+        new(access.WorkspaceId, access.WorkspaceName, access.Role, access.IsPersonal);
 }
 
-public sealed record WorkspaceView(Guid Id, string Name, string Role);
+public sealed record WorkspaceView(Guid Id, string Name, string Role, bool IsPersonal);
+
+public sealed record PurgeWorkspaceRequest(string? Name);

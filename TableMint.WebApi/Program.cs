@@ -31,6 +31,8 @@ if (bypassRequested && !bypassEnvironment)
 }
 
 var bypassAuth = bypassRequested && bypassEnvironment;
+// 多工作區：正式登入，或免登入驗證環境（X-Test-User 扮成員、X-Workspace-Id 切換工作區），兩者走同一套工作區判斷。
+var multiWorkspace = authgearEnabled || bypassAuth;
 
 if (authgearEnabled && !bypassAuth && string.IsNullOrWhiteSpace(authgearEndpoint))
 {
@@ -141,7 +143,7 @@ builder.Services.AddScoped<IFieldPresetRepository, PostgresFieldPresetRepository
 builder.Services.AddSingleton<DynamicValidator>();
 builder.Services.AddSingleton<IClock, SystemClock>();
 builder.Services.AddScoped<CurrentWorkspaceContext>();
-if (authgearEnabled)
+if (multiWorkspace)
 {
     builder.Services.AddScoped<ITenantContext>(serviceProvider =>
         serviceProvider.GetRequiredService<CurrentWorkspaceContext>());
@@ -178,7 +180,7 @@ if (!authgearEnabled)
     var dbContext = localScope.ServiceProvider.GetRequiredService<AppDbContext>();
     if (await dbContext.Database.CanConnectAsync())
     {
-        var tenantId = localScope.ServiceProvider.GetRequiredService<ITenantContext>().TenantId;
+        var tenantId = Guid.Parse(app.Configuration["TableMint:DefaultTenantId"]!);
         await dbContext.Database.ExecuteSqlInterpolatedAsync(
             $"""
             INSERT INTO workspaces ("Id", "Name", "CreatedAt")
@@ -194,6 +196,13 @@ if (!authgearEnabled)
                 VALUES ({tenantId}, {BypassAuthenticationHandler.DefaultUserId}, {"admin"}, {"本機管理者"}, {DateTimeOffset.UtcNow})
                 ON CONFLICT ("WorkspaceId", "UserId") DO NOTHING;
                 """);
+            // 這個工作區當成預設身分的個人工作區：不帶 X-Workspace-Id 時進這裡，也不會另外建一個空的個人工作區。
+            await dbContext.Database.ExecuteSqlInterpolatedAsync(
+                $"""
+                UPDATE workspaces SET "PersonalOwnerUserId" = {BypassAuthenticationHandler.DefaultUserId}
+                WHERE "Id" = {tenantId} AND "PersonalOwnerUserId" IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM workspaces WHERE "PersonalOwnerUserId" = {BypassAuthenticationHandler.DefaultUserId});
+                """);
         }
     }
 }
@@ -201,6 +210,16 @@ if (!authgearEnabled)
 if (applyMigrations && app.Configuration.GetValue<bool>("SeedData:Enabled"))
 {
     await using var scope = app.Services.CreateAsyncScope();
+    if (multiWorkspace && !authgearEnabled)
+    {
+        // 免登入驗證環境：範例資料建在預設工作區，以管理者身分建立。
+        scope.ServiceProvider.GetRequiredService<CurrentWorkspaceContext>().Initialize(new WorkspaceAccess(
+            Guid.Parse(app.Configuration["TableMint:DefaultTenantId"]!),
+            LocalWorkspaceMiddleware.WorkspaceName,
+            WorkspaceRoles.Admin,
+            IsPersonal: bypassAuth));
+    }
+
     await scope.ServiceProvider
         .GetRequiredService<DemoDataSeeder>()
         .SeedAsync();
@@ -285,7 +304,7 @@ app.Use(async (context, next) =>
         context.User.FindFirstValue("name") ?? context.User.FindFirstValue("email"));
     await next(context);
 });
-if (authgearEnabled)
+if (multiWorkspace)
 {
     app.UseMiddleware<WorkspaceResolutionMiddleware>();
 }
@@ -297,7 +316,9 @@ app.UseAuthorization();
 
 app.MapGet("/api/auth/config", () => Results.Ok(new
 {
-    enabled = authgearEnabled,
+    enabled = authgearEnabled && !bypassAuth,
+    // 免登入但可切換工作區（驗證環境）：前端照登入模式列出工作區、送 X-Workspace-Id。
+    workspaces = multiWorkspace,
     endpoint = authgearEndpoint,
     clientId = authgearClientId,
 })).AllowAnonymous();

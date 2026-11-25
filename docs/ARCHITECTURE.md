@@ -78,7 +78,7 @@ flowchart TB
 
 | 資料表 | 保存 | 重點約束 |
 |---|---|---|
-| `workspaces` / `workspace_members` / `workspace_invitations` | 工作區、成員角色、邀請 | 成員主鍵 `(WorkspaceId, UserId)` |
+| `workspaces` / `workspace_members` / `workspace_invitations` | 工作區、成員角色、邀請；`workspaces.DeletedAt`／`DeletedByUserId` 有值＝已刪除（可還原） | 成員主鍵 `(WorkspaceId, UserId)` |
 | `tables` | 資料表中繼資料、`DisplayFieldId`、`FormLayout` jsonb、`ApprovalEnabled`（需要簽核，預設 false）、`HiddenTotalFieldIds` uuid[]（底部不顯示合計的欄） | `TenantId` → workspaces；`Version` 樂觀鎖 |
 | `fields` | 欄位定義 | 同表 `FieldKey` 唯一；Link／Lookup／Rollup 以欄位 Id 互相指向 |
 | `records` | 動態內容、獨立 Approval jsonb | `Data` jsonb + GIN 索引；`Version` 樂觀鎖；軟刪除 |
@@ -194,7 +194,8 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 
 - `WorkspaceResolutionMiddleware` 依 `X-Workspace-Id` 確認登入者是成員並取出角色；所有 repository 查詢都帶 `TenantId`，用已知 Id 也讀不到別的工作區。
 - 權限在伺服器端檢查；前端隱藏按鈕只是體驗，不是防線。
-- 本機展示模式（`Authgear:Enabled=false`）沒有登入，所有人共用預設工作區；`LocalWorkspaceMiddleware` 讓沒有身分的請求當 admin。驗證環境另開 `Authentication:BypassAuth`（只限 Development／Testing）：`X-Test-User` 標頭或同名 Cookie 決定身分，是這個工作區成員時用他的權限等級與職務，啟動時把預設身分 `test-system-user` 補成管理者。只能用於本機展示與驗證。
+- 本機展示模式（`Authgear:Enabled=false`）沒有登入，所有人共用預設工作區；`LocalWorkspaceMiddleware` 讓沒有身分的請求當 admin。驗證環境另開 `Authentication:BypassAuth`（只限 Development／Testing）：`X-Test-User` 標頭或同名 Cookie 決定身分，並和正式登入一樣走 `WorkspaceResolutionMiddleware`（`X-Workspace-Id` 切換、可建立多個工作區）；啟動時把預設身分 `test-system-user` 補成預設工作區的管理者，並把那個工作區當成他的個人工作區。`/api/auth/config` 回 `workspaces: true` 讓前端列出工作區。只能用於本機展示與驗證。
+- **刪除工作區**（`PostgresWorkspaceProvisioner`）：只有該工作區管理者，個人工作區不能刪（409 `personal_workspace_delete`）。刪除只設 `DeletedAt`，之後 `ListAsync`／`GetAccessAsync`／接受邀請都當它不存在，所以所有 API 都回 403。永久刪除限已刪除的工作區，`name` 要與名稱相同（400 `workspace_name_mismatch`），在一個交易裡依序刪自動化紀錄與規則、修改紀錄、匯入收據、檢視、頁面、資料、欄位（先斷開互相參照）、資料表，最後刪工作區列，成員、邀請、職務、常用欄位隨外鍵 cascade。
 
 **職務與頁面權限**（與上表的權限等級分開）：權限等級管能改什麼，職務管看得到哪些頁面；一個成員一個權限等級、可有多個職務。`DashboardManagement` 以 `IPageViewerContext`（WebApi `CurrentPageViewer`：admin 看全部；其他人讀 `workspace_member_job_roles`）判斷：`GET /api/dashboards` 只列看得到的頁面；`GET /{id}`、`POST /{id}/data`、`POST /{id}/widgets/{widgetId}/records` 看不到回 403 `page_forbidden`；編輯中預覽的 `POST /api/dashboards/data` 改為 ManageSchema。職務的「也能開資料表」只決定前端側欄是否列出資料表與關聯圖。**頁面權限不是資料安全**：成員仍可經資料表 API 讀取工作區資料，資料範圍待「成員」欄位類型。
 
@@ -260,7 +261,7 @@ DELETE /api/job-roles/{id}?expectedVersion=         有頁面只給這個職務�
 PUT    /api/workspaces/{id}/members/{userId}/job-roles   { jobRoleIds } 整組取代（限該工作區管理者）
 ```
 
-另有 `/api/workspaces`、`/api/workspaces/{id}/members`（列出時含 `jobRoleIds`；PUT 改角色、DELETE 移除）、`/api/workspaces/{id}/invitations`（POST 建立、GET 列出未用且未過期、DELETE `/{invitationId}` 作廢；皆限管理者）、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
+另有 `/api/workspaces`（GET 列出、POST 建立、DELETE `/{id}` 刪除、GET `/deleted` 自己是管理者的已刪除工作區、POST `/{id}/restore` 還原、POST `/{id}/purge` `{ name }` 永久刪除；後四者以路由上的工作區判斷，不是成員 404、不是管理者 403）、`/api/workspaces/{id}/members`（列出時含 `jobRoleIds`；PUT 改角色、DELETE 移除）、`/api/workspaces/{id}/invitations`（POST 建立、GET 列出未用且未過期、DELETE `/{invitationId}` 作廢；皆限管理者）、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
 
 ## 9. 工作台模組
 

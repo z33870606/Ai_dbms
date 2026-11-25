@@ -165,7 +165,7 @@ public sealed class WorkspaceMembersController(
             UserId(),
             access.WorkspaceId,
             cancellationToken) ?? access;
-        return Ok(new WorkspaceView(named.WorkspaceId, named.WorkspaceName, named.Role));
+        return Ok(new WorkspaceView(named.WorkspaceId, named.WorkspaceName, named.Role, named.IsPersonal));
     }
 
     private async Task RequireAccessAsync(

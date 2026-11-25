@@ -77,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run-local.ps1
 | 沒有 Docker 的電腦（本機展示） | <http://localhost:5080> | `tablemint`（本機 5433 叢集） | `scripts/run-local.ps1` |
 | 瀏覽器驗證（免登入、範例資料） | <http://localhost:5090> | Compose volume `tablemint-verify-postgres` | `docker compose -f compose.verify.yaml up --build -d` |
 
-5090 只供開發時在瀏覽器確認畫面：沒帶身分就是「本機管理者」；在「成員與職務」邀請後，用 Cookie 或 API 標頭 `X-Test-User=<使用者 Id>` 扮成那位成員。不要對 8080 執行會寫資料的操作。
+5090 只供開發時在瀏覽器確認畫面：沒帶身分就是「本機管理者」；在「成員與職務」邀請後，用 Cookie 或 API 標頭 `X-Test-User=<使用者 Id>` 扮成那位成員。可以和正式環境一樣建立、切換、刪除工作區。不要對 8080 執行會寫資料的操作。
 
 本機環境備註：這台 Windows 的「智慧型應用程式控制」會封鎖剛建好的 DLL（0x800711C7），所以後端在 Docker 裡建置與執行；Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`。
 

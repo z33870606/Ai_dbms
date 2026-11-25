@@ -88,7 +88,10 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
         var invitation = await dbContext.WorkspaceInvitations.AsNoTracking()
             .SingleOrDefaultAsync(item => item.TokenHash == tokenHash, cancellationToken);
         // 不存在、過期、已使用都回同一個錯誤，避免外人藉錯誤訊息猜測 Token 狀態。
-        if (invitation is null || invitation.AcceptedAt is not null || invitation.ExpiresAt <= now)
+        if (invitation is null || invitation.AcceptedAt is not null || invitation.ExpiresAt <= now
+            || await dbContext.Workspaces.AnyAsync(
+                workspace => workspace.Id == invitation.WorkspaceId && workspace.DeletedAt != null,
+                cancellationToken))
         {
             throw InvitationNotFound();
         }
@@ -280,8 +283,8 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
             from member in dbContext.WorkspaceMembers.AsNoTracking()
             join workspace in dbContext.Workspaces.AsNoTracking()
                 on member.WorkspaceId equals workspace.Id
-            where member.UserId == userId && member.WorkspaceId == workspaceId
-            select new WorkspaceAccess(workspace.Id, workspace.Name, member.Role))
+            where member.UserId == userId && member.WorkspaceId == workspaceId && workspace.DeletedAt == null
+            select new WorkspaceAccess(workspace.Id, workspace.Name, member.Role, workspace.PersonalOwnerUserId != null))
         .SingleOrDefaultAsync(cancellationToken);
 
     private static NotFoundException InvitationNotFound() =>

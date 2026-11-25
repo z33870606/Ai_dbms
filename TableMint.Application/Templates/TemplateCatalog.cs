@@ -127,8 +127,6 @@ public static class TemplateCatalog
                 new("shipments", "list", "今天的出貨單", Filters: [new("ship_date", "eq", "today")], Size: "medium", Key: "today",
                     Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id", "status", "item_count"]),
                 new("shipments", "detail", "出貨單明細", Size: "medium", Follow: "today"),
-                new("lines", "list", "出貨品項", Size: "large", Follow: "today", FollowField: "shipment_id",
-                    Columns: ["product_id", "quantity", "product_on_hand"]),
             ]),
         ]);
 

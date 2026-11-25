@@ -97,6 +97,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.Property(workspace => workspace.Name).HasMaxLength(200);
             builder.Property(workspace => workspace.PersonalOwnerUserId).HasMaxLength(200);
             builder.HasIndex(workspace => workspace.PersonalOwnerUserId).IsUnique();
+            builder.Property(workspace => workspace.DeletedByUserId).HasMaxLength(200);
         });
 
         modelBuilder.Entity<WorkspaceMemberRow>(builder =>

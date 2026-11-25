@@ -2,6 +2,7 @@
 #   啟動：docker compose -f compose.verify.yaml up --build -d
 #   開啟：http://localhost:5090 （啟動時建立「訂單管理」範例資料）
 #   切換身分：沒帶身分就是「本機管理者」；在成員面板邀請後，用 Cookie 或 API 標頭 X-Test-User=<使用者 Id> 扮成那位成員。
+#   工作區：和正式環境一樣可以建立、切換（X-Workspace-Id）、刪除與還原。
 #   停止：docker compose -f compose.verify.yaml down        （加 -v 會清掉驗證用資料庫）
 name: tablemint-verify
 

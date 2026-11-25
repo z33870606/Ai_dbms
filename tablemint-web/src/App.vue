@@ -33,6 +33,7 @@ import TableList from './components/TableList.vue';
 import TableWorkspace from './components/TableWorkspace.vue';
 import WelcomePanel from './components/WelcomePanel.vue';
 import WorkspaceSwitcher from './components/WorkspaceSwitcher.vue';
+import DeletedWorkspaces from './components/DeletedWorkspaces.vue';
 
 const selectedTable = ref(null);
 const helpOpen = ref(false);
@@ -306,8 +307,18 @@ async function refreshTables(selectId) {
   else await route();
 }
 
+async function loadWorkspaces() {
+  if (!store.authEnabled && !store.multiWorkspace) {
+    store.workspaces = [{ id: 'local', name: '本機工作區', role: 'admin', isPersonal: true }];
+    return;
+  }
+  const [workspaces, deleted] = await Promise.all([api('/api/workspaces'), api('/api/workspaces/deleted').catch(() => [])]);
+  store.workspaces = workspaces;
+  store.deletedWorkspaces = deleted;
+}
+
 async function afterWorkspaceReady() {
-  store.workspaces = store.authEnabled ? await api('/api/workspaces') : [{ id: 'local', name: '本機工作區', role: 'admin' }];
+  await loadWorkspaces();
   await Promise.all([loadJobRoles(), loadPages()]);
   await refreshTables();
   screen.value = 'app';
@@ -339,7 +350,18 @@ async function initialize() {
     store.authEnabled = Boolean(config.enabled);
     if (!config.enabled) {
       // 免登入：後端決定身分（沒帶測試身分就是管理者）；讀不到時當作本機管理者。
-      try { await refreshSignedInUser(); } catch { store.role = 'admin'; }
+      // 驗證環境可切換工作區：沿用上次選的，已經進不去（例如被刪除）就回到預設工作區。
+      store.multiWorkspace = Boolean(config.workspaces);
+      if (store.multiWorkspace) useWorkspace(localStorage.getItem(WORKSPACE_STORAGE_KEY));
+      try {
+        await refreshSignedInUser();
+      } catch (error) {
+        if (store.multiWorkspace && error.status === 403) {
+          localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+          useWorkspace(null);
+          await refreshSignedInUser();
+        } else store.role = 'admin';
+      }
       await afterWorkspaceReady();
       return;
     }
@@ -443,6 +465,24 @@ async function switchWorkspace(id) {
   workspaceRef.value?.allowViewUnload(true);
   localStorage.setItem(WORKSPACE_STORAGE_KEY, id);
   location.assign('/');
+}
+
+// 刪除目前的工作區（可還原），之後回到自己的個人工作區。
+async function deleteWorkspace() {
+  const current = store.workspaces.find(workspace => workspace.id === store.currentWorkspaceId);
+  if (!current || !await confirmAction(`刪除「${current.name}」？`, '所有成員都會看不到，可在「已刪除的工作區」還原。', '刪除')) return;
+  if (!await canLeaveView()) return;
+  try {
+    await api(`/api/workspaces/${current.id}`, { method: 'DELETE' });
+    const next = store.workspaces.find(workspace => workspace.isPersonal) || store.workspaces.find(workspace => workspace.id !== current.id);
+    if (next) localStorage.setItem(WORKSPACE_STORAGE_KEY, next.id);
+    else localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+    workspaceRef.value?.allowViewUnload(true);
+    dashboardRef.value?.allowUnload(true);
+    location.assign('/');
+  } catch (error) {
+    showToast(error.message, 'error');
+  }
 }
 
 async function createWorkspace() {
@@ -833,9 +873,11 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         <span>TableMint</span>
       </a>
       <WorkspaceSwitcher
-        v-if="store.authEnabled"
+        v-if="store.authEnabled || store.multiWorkspace"
         @change="switchWorkspace"
-        @create="dialog = 'workspace'" />
+        @create="dialog = 'workspace'"
+        @delete="deleteWorkspace"
+        @deleted="dialog = 'deleted-workspaces'" />
       <template v-for="section in pageSections" :key="section.key">
         <div class="sidebar-heading">
           <span>{{ section.title }}</span>
@@ -854,7 +896,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <div v-if="!pageSections.length" class="text-secondary small px-3 py-2">還沒有頁面</div>
       <template v-if="showBuild">
         <button class="sidebar-build" type="button" :aria-expanded="String(buildOpen)" aria-controls="sidebar-build" @click="buildOpen = !buildOpen">
-          <span>建置</span><span aria-hidden="true">{{ buildOpen ? '▾' : '▸' }}</span>
+          <span>{{ canManageSchema() ? '建置' : '資料表' }}</span><span aria-hidden="true">{{ buildOpen ? '▾' : '▸' }}</span>
         </button>
         <div v-show="buildOpen" id="sidebar-build">
           <template v-if="canSeeTables()">
@@ -975,6 +1017,10 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
   <HelpPanel v-if="helpOpen" @close="helpOpen = false" />
 
   <RecordDetailPanel v-if="detailTarget" ref="detailPanel" :target="detailTarget" @changed="onDetailChanged" @close="detailTarget = null" />
+
+  <ModalDialog v-if="dialog === 'deleted-workspaces'" title="已刪除的工作區" @close="dialog = null">
+    <DeletedWorkspaces @changed="loadWorkspaces().then(() => { if (!store.deletedWorkspaces.length) dialog = null; })" />
+  </ModalDialog>
 
   <ModalDialog v-if="dialog === 'members'" title="成員與職務" size="lg" @close="dialog = null">
     <MembersPanel />

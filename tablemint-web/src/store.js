@@ -12,6 +12,10 @@ export const INVITE_STORAGE_KEY = 'tablemint_invite';
 
 export const store = reactive({
   authEnabled: false,
+  // 免登入但可切換工作區（5090 驗證環境）。
+  multiWorkspace: false,
+  // 自己是管理者、已刪除的工作區（下拉選單「已刪除的工作區」）。
+  deletedWorkspaces: [],
   user: null,
   role: 'admin',
   workspaces: [],
