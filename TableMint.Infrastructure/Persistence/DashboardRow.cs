@@ -12,4 +12,6 @@ internal sealed class DashboardRow
     public int Version { get; set; }
     /// <summary>給哪些職務看（job_roles.Id）；空陣列＝全部成員。</summary>
     public Guid[] RoleIds { get; set; } = [];
+    /// <summary>頁面順序（工作區共用）；新頁面排最後。</summary>
+    public int Position { get; set; }
 }

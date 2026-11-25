@@ -7,7 +7,7 @@ namespace TableMint.Application.Templates;
 /// <summary>內建應用範本。範例資料均為虛構、去識別化內容。</summary>
 public static class TemplateCatalog
 {
-    public static IReadOnlyList<AppTemplate> All { get; } = [Orders(), Repairs(), Events()];
+    public static IReadOnlyList<AppTemplate> All { get; } = [Inventory(), Orders(), Repairs(), Events()];
 
     public static AppTemplate? Find(string key) => All.SingleOrDefault(template => template.Key == key);
 
@@ -22,6 +22,110 @@ public static class TemplateCatalog
     private static TemplateRow Row(string table, string? id, params (string Key, object? Value)[] data) =>
         new(table, id, data.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal));
     private static TemplateRef Ref(string table, string row) => new(table, row);
+
+    private static TemplateDays Days(int fromToday) => new(fromToday);
+
+    /// <summary>
+    /// 進銷存：商品（現有、最低、最高庫存）、客戶、出貨單與出貨明細，並建好倉管、出貨兩個職務與三個頁面。
+    /// 「需要補貨」就是一般的計算欄（缺口＝最低－現有）加篩選，程式裡沒有寫死補貨規則。
+    /// 出貨日期以套用當天往回推算，所以「今天的出貨單」一套用就有資料。
+    /// </summary>
+    private static AppTemplate Inventory() => new(
+        "inventory",
+        "進銷存",
+        "商品庫存、客戶、出貨單與明細；附倉管、出貨兩個職務，以及總覽、倉管頁、出貨頁。",
+        "shipments",
+        [
+            new("products", "商品",
+            [
+                Of(Text("product_name", "商品名稱", true)),
+                Of(Int("unit_price", "單價 (NT$)")),
+                Of(Int("on_hand", "現有庫存", true)),
+                Of(Int("min_stock", "最低庫存", true)),
+                Of(Int("max_stock", "最高庫存", true)),
+                Formula("shortage", "缺口", "{min_stock} - {on_hand}"),
+                Formula("suggested", "建議訂購", "{max_stock} - {on_hand}"),
+            ]),
+            new("customers", "客戶",
+            [
+                Of(Text("name", "客戶名稱", true)),
+                Of(Text("phone", "電話", max: 30)),
+                Of(Text("address", "地址", max: 200)),
+            ]),
+            new("shipments", "出貨單",
+            [
+                Of(Text("ship_no", "出貨單號", true, 40)),
+                Of(Day("ship_date", "出貨日期", true)),
+                Link("customer_id", "客戶", "customers"),
+                Lookup("customer_phone", "電話", "customer_id", "phone"),
+                Lookup("customer_address", "送貨地址", "customer_id", "address"),
+                Of(Select("status", "狀態", true, ("pending", "待出貨"), ("shipped", "已出貨"))),
+                Rollup("item_count", "品項數", "lines", "shipment_id", "shipment_id"),
+            ]),
+            new("lines", "出貨明細",
+            [
+                Link("shipment_id", "所屬出貨單", "shipments", detail: true),
+                Link("product_id", "商品", "products"),
+                Lookup("product_name", "商品名稱", "product_id", "product_name"),
+                Lookup("product_on_hand", "現有庫存", "product_id", "on_hand"),
+                Of(Int("quantity", "數量", true, 1)),
+            ]),
+        ],
+        [
+            new("products", "需要補貨", [new("shortage", "gt", 0)], [new("shortage", "desc")]),
+            new("shipments", "今天的出貨單", [new("ship_date", "eq", "today")], [new("ship_no")]),
+        ],
+        [
+            Row("products", "paper", ("product_name", "A4 影印紙（箱）"), ("unit_price", 650), ("on_hand", 3), ("min_stock", 10), ("max_stock", 40)),
+            Row("products", "toner", ("product_name", "碳粉匣"), ("unit_price", 2200), ("on_hand", 2), ("min_stock", 5), ("max_stock", 15)),
+            Row("products", "stapler", ("product_name", "釘書機"), ("unit_price", 160), ("on_hand", 6), ("min_stock", 8), ("max_stock", 20)),
+            Row("products", "pen", ("product_name", "原子筆（盒）"), ("unit_price", 180), ("on_hand", 30), ("min_stock", 10), ("max_stock", 50)),
+            Row("products", "folder", ("product_name", "資料夾"), ("unit_price", 25), ("on_hand", 120), ("min_stock", 50), ("max_stock", 200)),
+            Row("products", "sticky", ("product_name", "便利貼"), ("unit_price", 45), ("on_hand", 80), ("min_stock", 30), ("max_stock", 100)),
+            Row("customers", "studio", ("name", "晨光設計工作室"), ("phone", "0227001234"), ("address", "台北市信義區示範路 10 號")),
+            Row("customers", "cafe", ("name", "綠野咖啡"), ("phone", "0422001234"), ("address", "台中市西區範例街 5 號")),
+            Row("customers", "clinic", ("name", "安心牙醫診所"), ("phone", "0722001234"), ("address", "高雄市前鎮區測試路 88 號")),
+            Row("shipments", "s1", ("ship_no", "SH-001"), ("ship_date", Days(0)), ("customer_id", Ref("customers", "studio")), ("status", "pending")),
+            Row("shipments", "s2", ("ship_no", "SH-002"), ("ship_date", Days(0)), ("customer_id", Ref("customers", "cafe")), ("status", "pending")),
+            Row("shipments", "s3", ("ship_no", "SH-003"), ("ship_date", Days(0)), ("customer_id", Ref("customers", "clinic")), ("status", "shipped")),
+            Row("shipments", "s4", ("ship_no", "SH-004"), ("ship_date", Days(-1)), ("customer_id", Ref("customers", "studio")), ("status", "shipped")),
+            Row("shipments", "s5", ("ship_no", "SH-005"), ("ship_date", Days(1)), ("customer_id", Ref("customers", "clinic")), ("status", "pending")),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s1")), ("product_id", Ref("products", "paper")), ("quantity", 2)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s1")), ("product_id", Ref("products", "pen")), ("quantity", 3)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s2")), ("product_id", Ref("products", "sticky")), ("quantity", 10)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s3")), ("product_id", Ref("products", "toner")), ("quantity", 1)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s3")), ("product_id", Ref("products", "folder")), ("quantity", 20)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s4")), ("product_id", Ref("products", "stapler")), ("quantity", 2)),
+            Row("lines", null, ("shipment_id", Ref("shipments", "s5")), ("product_id", Ref("products", "paper")), ("quantity", 1)),
+        ],
+        Roles: ["倉管", "出貨"],
+        Pages:
+        [
+            new("總覽", null,
+            [
+                new("shipments", "kpi", "今天待出貨", Filters: [new("ship_date", "eq", "today"), new("status", "eq", "pending")]),
+                new("products", "kpi", "需要補貨品項", Filters: [new("shortage", "gt", 0)]),
+                new("shipments", "kpi", "全部待出貨", Filters: [new("status", "eq", "pending")]),
+                new("shipments", "list", "今天的出貨單", Filters: [new("ship_date", "eq", "today")], Size: "large",
+                    Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id", "status", "item_count"]),
+            ]),
+            new("倉管頁", ["倉管"],
+            [
+                new("products", "kpi", "需要補貨品項", Filters: [new("shortage", "gt", 0)]),
+                new("products", "kpi", "建議訂購合計", "sum", "suggested", Filters: [new("shortage", "gt", 0)]),
+                new("products", "list", "需要補貨", Filters: [new("shortage", "gt", 0)], Size: "medium", Key: "restock",
+                    Sorts: [new("shortage", "desc")], Columns: ["product_name", "on_hand", "min_stock", "max_stock", "shortage", "suggested"]),
+                new("products", "detail", "商品明細", Size: "medium", Follow: "restock"),
+            ]),
+            new("出貨頁", ["出貨"],
+            [
+                new("shipments", "list", "今天的出貨單", Filters: [new("ship_date", "eq", "today")], Size: "medium", Key: "today",
+                    Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id", "status", "item_count"]),
+                new("shipments", "detail", "出貨單明細", Size: "medium", Follow: "today"),
+                new("lines", "list", "出貨品項", Size: "large", Follow: "today", FollowField: "shipment_id",
+                    Columns: ["product_id", "quantity", "product_on_hand"]),
+            ]),
+        ]);
 
     /// <summary>沿用原「訂單範例」的表名與 FieldKey，舊 API 與既有資料不受影響。</summary>
     private static AppTemplate Orders() => new(

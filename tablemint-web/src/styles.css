@@ -1053,3 +1053,6 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .dash-block { overflow: hidden; }
 .page-list { flex: 0 1 auto; max-height: 40vh; }
 .dash-grid { align-items: start; }
+.page-list .table-link[draggable="true"] { cursor: grab; }
+.page-list .table-link.drop-before { box-shadow: inset 0 2px 0 var(--mint); }
+.page-list .page-roles { display: block; color: var(--muted); font-size: 11px; }

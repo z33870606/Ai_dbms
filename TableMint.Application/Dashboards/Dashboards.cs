@@ -17,7 +17,9 @@ public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid Ta
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
     Guid? FollowWidgetId = null, Guid? FollowFieldId = null);
 /// <param name="RoleIds">給哪些職務看；空的代表全部成員。</param>
-public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version, IReadOnlyList<Guid> RoleIds);
+/// <param name="Position">工作區共用的頁面順序（管理者排）；也決定成員先進哪一頁。新頁面排最後。</param>
+public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version, IReadOnlyList<Guid> RoleIds, int Position = 0);
+public sealed record ReorderDashboardsRequest(IReadOnlyList<Guid>? PageIds);
 /// <param name="RoleIds">null：新增時為全部人，修改時維持原設定。</param>
 public sealed record SaveDashboardRequest(string? Name, IReadOnlyList<DashboardWidget>? Widgets, int ExpectedVersion = 0, IReadOnlyList<Guid>? RoleIds = null);
 public sealed record DashboardDataRequest(IReadOnlyList<DashboardWidget>? Widgets);
@@ -32,6 +34,8 @@ public interface IDashboardRepository
     Task<Dashboard?> GetAsync(Guid tenantId, Guid id, CancellationToken token);
     Task SaveAsync(Dashboard dashboard, bool create, CancellationToken token);
     Task DeleteAsync(Guid tenantId, Guid id, int version, CancellationToken token);
+    /// <summary>依清單順序寫入 Position；清單必須剛好是工作區全部頁面，否則回 409 page_order_changed。</summary>
+    Task ReorderAsync(Guid tenantId, IReadOnlyList<Guid> ids, CancellationToken token);
 }
 
 public sealed class DashboardManagement(
@@ -102,6 +106,16 @@ public sealed class DashboardManagement(
     {
         _ = await LoadAsync(id, token);
         await dashboards.DeleteAsync(tenant.TenantId, id, version, token);
+    }
+
+    /// <summary>管理者排頁面順序：送整個工作區的頁面 Id（每頁一次）。別人剛新增或刪除頁面時回 409，前端重讀再排。</summary>
+    public async Task<IReadOnlyList<Dashboard>> ReorderAsync(ReorderDashboardsRequest request, CancellationToken token)
+    {
+        var ids = request.PageIds ?? [];
+        if (ids.Distinct().Count() != ids.Count)
+            throw new RequestValidationException("invalid_page_order", "Each page must appear once.");
+        await dashboards.ReorderAsync(tenant.TenantId, ids, token);
+        return await dashboards.ListAsync(tenant.TenantId, token);
     }
 
     /// <summary>已保存頁面的數字卡與長條圖（先檢查這個人看得到這頁）。</summary>

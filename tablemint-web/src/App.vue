@@ -16,6 +16,7 @@ import {
   store,
 } from './store';
 import { parentTableOf } from './tableRelations';
+import { groupPages, landingPage, movePage } from './pageGroups';
 import { fieldTypeNames, usageText } from './fieldTypes';
 import AuthGate from './components/AuthGate.vue';
 import AddFieldDialog from './components/AddFieldDialog.vue';
@@ -140,12 +141,54 @@ function showPage(id) {
   selectedTable.value = null; showRelations.value = false; pageId.value = id;
   history.replaceState(null, '', `#page-${id}`);
 }
-// 沒有頁面時：看得到資料表的人回首頁，其他人看到「還沒有給你的頁面」。
+// 側欄分區：我的頁面、共用、其他職務（只有管理者）。預覽時當成只有那個職務。
+const viewerRoleIds = computed(() => store.previewRoleId ? [store.previewRoleId] : store.myJobRoles.map(role => role.id));
+const pageGroups = computed(() => groupPages(store.pages, viewerRoleIds.value));
+const canArrangePages = computed(() => canManageSchema() && !store.previewRoleId);
+const pageSections = computed(() => [
+  { key: 'mine', title: '我的頁面', pages: pageGroups.value.mine },
+  { key: 'shared', title: '共用', pages: pageGroups.value.shared, add: true },
+  { key: 'others', title: '其他職務', pages: pageGroups.value.others, roles: true },
+].filter(section => section.pages.length || (section.add && canArrangePages.value)));
+const pageRoleNames = page => (page.roleIds || []).map(id => store.jobRoles.find(role => role.id === id)?.name).filter(Boolean).join('、');
+// 成員（或預覽中）沒有任何頁面時，主畫面寫一行說明。
+const noPagesMessage = computed(() => !selectedTable.value && !showRelations.value && (!canManageSchema() || !!store.previewRoleId));
+// 進入規則：先進「我的頁面」第一頁，沒有就進「共用」第一頁；都沒有時管理者回資料表首頁，成員看到一行說明。
 function firstPage() {
-  const first = store.pages[0];
+  const first = landingPage(pageGroups.value);
   if (first) { showPage(first.id); return; }
   selectedTable.value = null; showRelations.value = false; pageId.value = '';
   history.replaceState(null, '', location.pathname);
+}
+
+// 管理者排頁面順序（整個工作區共用，存在後端）：在側欄拖拉，或在側欄的頁面上按 Alt＋↑↓。
+const draggingPage = ref(''), dropTarget = ref('');
+async function savePageOrder(ids) {
+  const previous = store.pages;
+  store.pages = ids.map(id => previous.find(page => page.id === id)).filter(Boolean);
+  try {
+    store.pages = await api('/api/dashboards/order', { method: 'PUT', body: { pageIds: ids } });
+  } catch (error) {
+    showToast(error.body?.code === 'page_order_changed' ? '頁面剛有變動，已重新載入' : error.message, 'error');
+    await loadPages().catch(() => { store.pages = previous; });
+  }
+}
+function dragPageStart(page, event) {
+  draggingPage.value = page.id;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', page.id);
+}
+function dropPage(page, event) {
+  const moving = draggingPage.value;
+  draggingPage.value = ''; dropTarget.value = '';
+  if (!moving || moving === page.id) return;
+  const box = event.currentTarget.getBoundingClientRect();
+  savePageOrder(movePage(store.pages.map(item => item.id), moving, page.id, event.clientY > box.top + box.height / 2));
+}
+function nudgePage(section, page, delta) {
+  const index = section.pages.findIndex(item => item.id === page.id), neighbor = section.pages[index + delta];
+  if (!canArrangePages.value || !neighbor) return;
+  savePageOrder(movePage(store.pages.map(item => item.id), page.id, neighbor.id, delta > 0));
 }
 async function loadPages() {
   store.pages = await api(`/api/dashboards${store.previewRoleId ? `?asRole=${store.previewRoleId}` : ''}`);
@@ -181,11 +224,11 @@ async function onPageDeleted() {
   if (canManageSchema() && !store.previewRoleId) goHome(); else firstPage();
 }
 // 管理者「以〔職務〕預覽」：側欄只列這個職務的頁面，資料表依它的「也能開資料表」；頁面上不顯示編輯按鈕。
+// 照進入規則直接跳到該職務的第一頁；結束預覽時留在原頁。
 async function startPreview(roleId) {
   store.previewRoleId = roleId || '';
   try { await loadPages(); } catch (error) { showToast(error.message, 'error'); store.previewRoleId = ''; await loadPages().catch(() => {}); return; }
-  if (!store.previewRoleId) return;
-  if (!store.pages.some(page => page.id === pageId.value)) firstPage();
+  if (store.previewRoleId || !store.pages.some(page => page.id === pageId.value)) firstPage();
 }
 
 // 從關聯圖操作某張表的結構：先讀最新結構作為面板對象，畫面仍停在關聯圖。
@@ -249,8 +292,7 @@ async function route() {
     const target = tableIdFromHash();
     if (target && store.tables.some(table => table.id === target)) { await selectTable(target, false); return; }
   }
-  if (!canManageSchema() || !canSeeTables()) { firstPage(); return; }
-  selectedTable.value = null; pageId.value = ''; showRelations.value = false;
+  firstPage();
 }
 
 async function refreshTables(selectId) {
@@ -413,6 +455,17 @@ async function createWorkspace() {
 }
 
 async function onCreated(table) {
+  // 範本附了頁面（例如進銷存）：建好後照進入規則打開頁面，看得到分工。
+  const pagesBefore = store.pages.length;
+  await loadPages().catch(() => {});
+  if (store.pages.length > pagesBefore) {
+    dialog.value = null;
+    store.tableCache[table.id] = table;
+    showToast(`已建立「${table.name}」等資料表與頁面`);
+    await loadTables().catch(() => {});
+    if (await canLeaveView()) firstPage();
+    return;
+  }
   dialog.value=null;
   store.tableCache[table.id]=table;
   if (!store.tables.some(t=>t.id===table.id)) store.tables.push(table);
@@ -779,15 +832,22 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @change="switchWorkspace"
         @create="dialog = 'workspace'"
         @members="dialog = 'members'" />
-      <div class="sidebar-heading">
-        <span>頁面</span>
-        <button v-if="canManageSchema() && !store.previewRoleId" class="icon-button" type="button" aria-label="新增頁面" @click="createPage">＋</button>
-      </div>
-      <nav class="table-list page-list" aria-label="頁面清單">
-        <a v-for="page in store.pages" :key="page.id" class="table-link" :class="{ active: page.id === pageId }" :aria-current="page.id === pageId ? 'page' : undefined"
-          :href="`#page-${page.id}`" @click.prevent="openPage(page.id)">{{ page.name }}</a>
-        <div v-if="!store.pages.length" class="text-secondary small px-2 py-2">還沒有頁面</div>
-      </nav>
+      <template v-for="section in pageSections" :key="section.key">
+        <div class="sidebar-heading">
+          <span>{{ section.title }}</span>
+          <button v-if="section.add && canArrangePages" class="icon-button" type="button" aria-label="新增頁面" @click="createPage">＋</button>
+        </div>
+        <nav class="table-list page-list" :aria-label="section.title">
+          <a v-for="page in section.pages" :key="page.id" class="table-link" :class="{ active: page.id === pageId, 'drop-before': dropTarget === page.id }"
+            :aria-current="page.id === pageId ? 'page' : undefined" :href="`#page-${page.id}`" :draggable="canArrangePages"
+            :title="canArrangePages ? '拖拉可排順序' : undefined" @click.prevent="openPage(page.id)"
+            @dragstart="dragPageStart(page, $event)" @dragend="draggingPage = ''; dropTarget = ''"
+            @dragover.prevent="dropTarget = draggingPage ? page.id : ''" @dragleave="dropTarget = ''" @drop.prevent="dropPage(page, $event)"
+            @keydown.alt.up.prevent="nudgePage(section, page, -1)" @keydown.alt.down.prevent="nudgePage(section, page, 1)">{{ page.name }}<small v-if="section.roles" class="page-roles">{{ pageRoleNames(page) }}</small></a>
+          <div v-if="!section.pages.length" class="text-secondary small px-2 py-2">還沒有頁面</div>
+        </nav>
+      </template>
+      <div v-if="!pageSections.length" class="text-secondary small px-3 py-2">還沒有頁面</div>
       <template v-if="canSeeTables()">
         <button class="sidebar-nav" :class="{ active: showRelations }" type="button" :aria-current="showRelations ? 'page' : undefined" @click="openRelations()">關聯圖</button>
         <div class="sidebar-heading">
@@ -799,7 +859,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       <div class="sidebar-footer">
         <span class="status-dot"></span>
         <span>{{ store.user?.workspace?.name || '工作區' }}</span>
-        <button v-if="!store.authEnabled && store.user?.id && canManageSchema()" class="sidebar-help" type="button" @click="dialog = 'members'; sidebarOpen = false">成員與職務</button>
+        <button v-if="!store.authEnabled && store.user?.id && canArrangePages" class="sidebar-help" type="button" @click="dialog = 'members'; sidebarOpen = false">成員與職務</button>
         <button class="sidebar-help" type="button" @click="helpOpen = true; sidebarOpen = false">使用說明</button>
       </div>
     </aside>
@@ -830,7 +890,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         </div>
         <DashboardPage v-if="showDashboard" ref="dashboardRef" :page-id="pageId" :preview-role-id="store.previewRoleId"
           @saved="onPageSaved" @deleted="onPageDeleted" @open-record="openLinkedRecord" @preview="startPreview" @open-members="dialog = 'members'" />
-        <div v-else-if="!canSeeTables()" class="home-panel dash-empty"><p>還沒有給你的頁面。</p></div>
+        <div v-else-if="noPagesMessage" class="home-panel dash-empty"><p>還沒有你的頁面，請管理者設定。</p></div>
         <RelationGraph v-else-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
           @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" @link-to="graphLinkTo" />
         <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" />

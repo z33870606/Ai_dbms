@@ -31,6 +31,7 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.Property<JsonElement>("Widgets").HasColumnType("jsonb");
                     b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
                     b.Property<Guid[]>("RoleIds").IsRequired().HasColumnType("uuid[]");
+                    b.Property<int>("Position").HasColumnType("integer");
                     b.HasKey("Id");
                     b.HasIndex("TenantId");
                     b.ToTable("dashboards");

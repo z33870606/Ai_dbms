@@ -33,6 +33,11 @@ public sealed class DashboardsController(DashboardManagement dashboards) : Contr
         return NoContent();
     }
 
+    /// <summary>頁面順序（整個工作區共用）：送全部頁面 Id。</summary>
+    [HttpPut("order"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    public async Task<IActionResult> Reorder(ReorderDashboardsRequest request, CancellationToken token) =>
+        Ok(await dashboards.ReorderAsync(request, token));
+
     /// <summary>已保存頁面的數字卡與長條圖。</summary>
     [HttpPost("{id:guid}/data"), Authorize(Policy = AuthorizationPolicies.ReadData)]
     public async Task<IActionResult> PageData(Guid id, CancellationToken token) =>

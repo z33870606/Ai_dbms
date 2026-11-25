@@ -54,6 +54,14 @@ public sealed class JobRoleManagement(IJobRoleRepository roles, ITenantContext t
         return updated;
     }
 
+    /// <summary>範本用：工作區已有同名職務（忽略大小寫與前後空白）就沿用，沒有才建立。</summary>
+    public async Task<JobRole> EnsureAsync(string name, CancellationToken token)
+    {
+        var existing = (await roles.ListAsync(tenant.TenantId, token))
+            .FirstOrDefault(role => string.Equals(role.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
+        return existing ?? await SaveAsync(null, new SaveJobRoleRequest(name), token);
+    }
+
     public async Task DeleteAsync(Guid id, int version, CancellationToken token)
     {
         _ = await roles.GetAsync(tenant.TenantId, id, token) ?? throw NotFound();

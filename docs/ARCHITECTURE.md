@@ -83,7 +83,7 @@ flowchart TB
 | `fields` | 欄位定義 | 同表 `FieldKey` 唯一；Link／Lookup／Rollup 以欄位 Id 互相指向 |
 | `records` | 動態內容、獨立 Approval jsonb | `Data` jsonb + GIN 索引；`Version` 樂觀鎖；軟刪除 |
 | `field_presets` | 常用欄位範本 | 屬於工作區 |
-| `dashboards` | 頁面（原儀表板）：`Name`、`Widgets` jsonb（區塊）、`RoleIds` uuid[]（給哪些職務看，空＝全部） | `Version` 樂觀鎖 |
+| `dashboards` | 頁面（原儀表板）：`Name`、`Widgets` jsonb（區塊）、`RoleIds` uuid[]（給哪些職務看，空＝全部）、`Position`（工作區共用的順序，新頁面排最後） | `Version` 樂觀鎖 |
 | `job_roles` | 職務（倉管、出貨……）：`Name`、`CanOpenTables` | 同工作區名稱唯一；`Version` 樂觀鎖；工作區刪除時一起刪 |
 | `workspace_member_job_roles` | 成員與職務（多對多） | 主鍵 `(WorkspaceId, UserId, JobRoleId)`；成員或職務刪除時一起刪 |
 
@@ -244,7 +244,8 @@ POST   /api/tables/{tableId}/records/{recordId}/restore     { expectedVersion } 
 頁面與職務：
 
 ```text
-GET    /api/dashboards?asRole=                      列出看得到的頁面（管理者帶 asRole＝以職務預覽）
+GET    /api/dashboards?asRole=                      列出看得到的頁面，依 Position（管理者帶 asRole＝以職務預覽）
+PUT    /api/dashboards/order                        { pageIds } 整個工作區的頁面順序（ManageSchema；少頁或多頁回 409 page_order_changed）
 POST   /api/dashboards                              新增頁面（ManageSchema）
 GET    /api/dashboards/{id}                         讀頁面（看不到回 403 page_forbidden）
 PUT    /api/dashboards/{id}                         { name, widgets, roleIds?, expectedVersion }（roleIds 沒給＝維持）
@@ -350,10 +351,12 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
   - 區塊 `{id,type:kpi|bar|list|detail,title,tableId,filters,metric,valueFieldId,groupFieldId,size:small|medium|large,sorts,visibleFieldIds,followWidgetId,followFieldId}`，每頁最多 24 個；寬度 small／medium／large＝三分之一／一半／整列（12 欄格線的 4／6／12）。保存時逐一驗證：表屬於本工作區、篩選（清單另含排序與顯示欄位）沿用 ViewQueryRules、sum／avg 只准數字或公式欄、長條圖分組只准文字／單選／連結／日期；「跟著」只能指向同頁的清單，清單要用本表指向對方表的連結欄、明細必須同一張表、不能繞成一圈；`roleIds` 須是本工作區職務。
   - 清單：`POST /{id}/widgets/{widgetId}/records` 先檢查頁面權限，再把區塊的篩選（加上「跟著」的 `連結欄 eq 選的那筆`）、排序、顯示欄位交給 `RecordManagement.QueryViewAsync`（與共用檢視 records/query 同一條查詢），所以篩選、排序、筆數與分頁都在後端；有「跟著」但還沒選時回空清單。日期篩選值 `today` 由 `ViewQueryRules` 在每次查詢時換成台灣時間的今天（共用檢視也適用）。
   - 連動（DashboardPage）：`selection[widgetId]＝recordId`；ListBlock 點一列 emit select，雙擊或 ↗ 開 RecordDetailPanel；有東西跟著的清單載入後自動選第一筆；換選取前若跟著的明細有未存修改先確認。明細或詳情面板存檔後（`store.linkedRevision`）清單與數字重讀。
-  - 職務與預覽：頁面「給：…」開職務勾選（PUT 帶 roleIds）；管理者在頁面右上「以〔職務〕預覽」→ App.startPreview 以 `?asRole=` 重讀側欄、依該職務的 canOpenTables 決定資料表與關聯圖、頁面不顯示編輯按鈕。非管理者：`/api/auth/me` 回 `jobRoles`、`canOpenTables`；App.route 沒有網址時進第一個頁面，`canSeeTables()` 為 false 時 #table／#relations 轉回頁面，看不到的頁面顯示「你沒有這個頁面的權限。」（後端 403）。
+  - 職務與預覽：頁面「給：…」開職務勾選（PUT 帶 roleIds）；管理者在頁面右上「以〔職務〕預覽」→ App.startPreview 以 `?asRole=` 重讀側欄、依該職務的 canOpenTables 決定資料表與關聯圖、頁面不顯示編輯按鈕，並照進入規則跳到該職務的第一頁。`/api/auth/me` 回 `jobRoles`、`canOpenTables`；`canSeeTables()` 為 false 時 #table／#relations 轉回頁面，看不到的頁面顯示「你沒有這個頁面的權限。」（後端 403）。
+  - 側欄分區與進入規則（純邏輯 `pageGroups.js`）：`groupPages` 把後端順序的頁面分成我的頁面（限定職務且自己有；預覽時＝那個職務）、共用（沒限定）、其他職務（只有管理者拿得到，旁邊寫職務名）；`landingPage`＝我的頁面第一頁，否則共用第一頁。App.route 沒有網址時走 `firstPage()`，管理者也一樣（沒有職務就是總覽）；都沒有頁面時管理者回資料表首頁，成員看到「還沒有你的頁面，請管理者設定」。頁面順序：管理者在側欄拖拉或 Alt＋↑↓（`movePage` 算出整個工作區的新順序）→ `PUT /api/dashboards/order`，migration `20261126090000_AddPagePosition` 加 `Position`，既有頁面依原本名稱順序編號。
   - 計算不另寫 SQL：`data` 端點對每個元件重用 IReportRepository.AggregateAsync（同一條 COUNT／SUM／GROUP BY，最多 200 組），所以跨表統計就是一頁裡多個元件各算各的表，不做跨表 join。平均＝加總÷有值筆數：後端替該元件多加一個 `notEmpty` 條件，空白不當 0；沒有資料回 null。單一元件的 400／404（表被刪、欄位停用、分組過多）只寫進該元件的 errorCode，不讓整頁失敗；前端也先用 widgetProblem 擋下指向已刪表／欄位的元件不送出。
   - 前端：數字卡與長條圖一次以 `POST /{id}/data` 計算，序號排除舊回應。沒有編輯模式與草稿：管理者的加區塊、修改、往前／往後、⇔ 寬度、移除、改名、誰看得到都經 `dashboardSave.updateDashboard`——讀最新版本、以區塊 Id 套用這個動作、帶版本 PUT（roleIds 沒改就沿用最新的）；409 時再讀一次重做（不會蓋掉別人的修改），仍失敗才提示並重新載入。新增頁面從側欄「頁面」旁的＋直接 POST；刪除先讀最新版本再 DELETE；被其他區塊跟著的清單不能移除。區塊面板即時預覽：數字卡與長條圖用 `POST /api/dashboards/data`，清單用資料表的 records/query（不含「跟著」條件）。上次看的頁面存 localStorage（依工作區），決定分組統計「加到頁面」加到哪個。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併），連結欄分組顯示名稱。
-  - 範本附頁面：AppTemplate.Dashboard（TemplateWidget 以範本欄位代號描述）在 TemplateCenter.BuildAsync 的同一交易內經 DashboardManagement.SaveAsync 建立「○○總覽」（與表名相同的編號後綴），驗證與手動建立相同；卡片無效時整組範本回復，同一 operationId 重送不重複建立。
+  - 範本附職務與頁面（進銷存）：AppTemplate.Roles（職務名稱）與 Pages（`TemplatePage(Name, Roles, Widgets)`，TemplateWidget 以 Key／Follow／FollowField 描述「跟著」，Sorts／Columns 描述清單）。TemplateCenter.BuildAsync 在同一交易內：`JobRoleManagement.EnsureAsync`（同名職務沿用）→ 每頁經 DashboardManagement.SaveAsync 建立（名稱已有時加最小可用編號，排在既有頁面之後）。範例資料的日期可用 `TemplateDays(n)`，套用時換成台灣時間今天加 n 天。範本預覽（`GET /api/templates`）另回 `roles` 與 `pages`；前端套用後若多了頁面，就照進入規則打開頁面。
+- 範本附頁面（舊）：AppTemplate.Dashboard（TemplateWidget 以範本欄位代號描述）在 TemplateCenter.BuildAsync 的同一交易內經 DashboardManagement.SaveAsync 建立「○○總覽」（與表名相同的編號後綴），驗證與手動建立相同；卡片無效時整組範本回復，同一 operationId 重送不重複建立。
 
 - **歷程與復原（第 8 階段第一批）**：
   - **記錄**：migration 20261108090000_AddRecordChanges 新增 `record_changes`（TenantId、TableId、RecordId、Kind created／updated／deleted／restored、Source、ActorId、ActorName、At、Version、Changes jsonb `[{field,before,after}]`），另加 records 已刪除資料的部分索引。寫入點只有 `PostgresRecordRepository.AddAsync／UpdateAsync`：與資料同一交易寫一列，UpdateAsync 先讀出舊 Data／DeletedAt，以 `RecordDiff.Compute` 逐欄比較（null 與缺少同義；公式欄變動也記），沒有實際變動且不是刪除／還原時不記。因為所有寫入都經 repository，格線、批次、匯入、範本、規則、母表重算、欄位設定變更與還原都會留下紀錄；簽核狀態不在這裡記（ApprovalInfo 已有歷史，前端合併顯示）。直接 SQL 的欄位刪除清鍵（PostgresTableRepository）不另記，Application 層先逐筆移除的那次會記為「欄位設定變更」。

@@ -17,6 +17,7 @@ export function describeField(field) {
 export function templateSummary(template) {
   const parts = [`${template.tables.length} 張表`, `${template.relations.length} 個連結`];
   if (template.views.length) parts.push(`${template.views.length} 個預設檢視`);
+  if (template.pages?.length) parts.push(`${template.pages.length} 個頁面`);
   return parts.join(' · ');
 }
 

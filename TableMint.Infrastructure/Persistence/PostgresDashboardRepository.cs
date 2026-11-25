@@ -8,7 +8,7 @@ namespace TableMint.Infrastructure.Persistence;
 public sealed class PostgresDashboardRepository(AppDbContext db) : IDashboardRepository
 {
     public async Task<IReadOnlyList<Dashboard>> ListAsync(Guid tenantId, CancellationToken token) =>
-        (await db.Set<DashboardRow>().AsNoTracking().Where(d => d.TenantId == tenantId).OrderBy(d => d.Name).ThenBy(d => d.Id).ToListAsync(token))
+        (await db.Set<DashboardRow>().AsNoTracking().Where(d => d.TenantId == tenantId).OrderBy(d => d.Position).ThenBy(d => d.Name).ThenBy(d => d.Id).ToListAsync(token))
         .Select(Map).ToArray();
 
     public async Task<Dashboard?> GetAsync(Guid tenantId, Guid id, CancellationToken token)
@@ -22,7 +22,10 @@ public sealed class PostgresDashboardRepository(AppDbContext db) : IDashboardRep
         var json = JsonSerializer.SerializeToElement(dashboard.Widgets);
         if (create)
         {
-            db.Add(new DashboardRow { Id = dashboard.Id, TenantId = dashboard.TenantId, Name = dashboard.Name, Widgets = json, Version = 1, RoleIds = dashboard.RoleIds.ToArray() });
+            // 新頁面排在最後。
+            var last = await db.Set<DashboardRow>().Where(d => d.TenantId == dashboard.TenantId).MaxAsync(d => (int?)d.Position, token);
+            db.Add(new DashboardRow { Id = dashboard.Id, TenantId = dashboard.TenantId, Name = dashboard.Name, Widgets = json, Version = 1,
+                RoleIds = dashboard.RoleIds.ToArray(), Position = (last ?? -1) + 1 });
             await db.SaveChangesAsync(token);
             return;
         }
@@ -41,6 +44,22 @@ public sealed class PostgresDashboardRepository(AppDbContext db) : IDashboardRep
         if (affected == 0) throw new ConflictException("dashboard_version_conflict", "Dashboard has changed or was removed.");
     }
 
+    public async Task ReorderAsync(Guid tenantId, IReadOnlyList<Guid> ids, CancellationToken token)
+    {
+        await using var transaction = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(token) : null;
+        var existing = await db.Set<DashboardRow>().Where(d => d.TenantId == tenantId).Select(d => d.Id).ToListAsync(token);
+        if (existing.Count != ids.Count || !existing.All(ids.Contains))
+            throw new ConflictException("page_order_changed", "Pages were added or removed; reload and try again.");
+        for (var index = 0; index < ids.Count; index++)
+        {
+            var id = ids[index];
+            var position = index;
+            await db.Set<DashboardRow>().Where(d => d.TenantId == tenantId && d.Id == id)
+                .ExecuteUpdateAsync(s => s.SetProperty(d => d.Position, position), token);
+        }
+        if (transaction is not null) await transaction.CommitAsync(token);
+    }
+
     private static Dashboard Map(DashboardRow row) =>
-        new(row.Id, row.TenantId, row.Name, row.Widgets.Deserialize<DashboardWidget[]>() ?? [], row.Version, row.RoleIds);
+        new(row.Id, row.TenantId, row.Name, row.Widgets.Deserialize<DashboardWidget[]>() ?? [], row.Version, row.RoleIds, row.Position);
 }
