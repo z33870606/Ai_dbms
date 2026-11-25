@@ -26,34 +26,23 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 | [ROADMAP.md](ROADMAP.md) | 現況、已知問題與下一步 |
 | [AGENTS.md](AGENTS.md) | Codex、Claude 修改專案時的規則 |
 
-過往開發與驗證紀錄見 Git commit 與 PR 說明；私人草稿放 `local-notes/`（不納入 Git）。
+過往開發與驗證紀錄見 Git commit 說明；私人草稿放 `local-notes/`（不納入 Git）。
 
 ## 啟動
 
-### 方式一：Docker Compose
+需要 Docker Desktop。
 
 ```bash
-docker compose up --build
+docker compose up --build -d
 ```
 
 - 工作台：<http://localhost:8080>
 - Swagger UI：<http://localhost:8080/swagger>
 - Health：<http://localhost:8080/health>
 
-Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migration。資料存在 `tablemint-postgres` volume，一般 `docker compose down` 不會刪除資料。修改前端時用 `docker compose -f compose.yaml -f compose.ui.yaml up --build`（Vite 熱更新）。
+Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migration。資料存在 `tablemint-postgres` volume，一般 `docker compose down` 不會刪除資料。
 
 > Compose 使用 Authgear 登入，Authgear 只允許 8080 來源。不要加 `down -v`，以免刪掉資料。Docker Desktop 偶爾會自己關閉，重新開啟後用 `docker compose up -d` 叫回來。
-
-### 方式二：不用 Docker 的本機展示
-
-需要 .NET 10 SDK、本機安裝的 PostgreSQL（只用到它的執行檔）、Node 22（建置前端時）。
-
-```powershell
-cd tablemint-web; npm install; npm run build; cd ..      # 前端輸出到 TableMint.WebApi/wwwroot
-powershell -ExecutionPolicy Bypass -File scripts/run-local.ps1
-```
-
-腳本會在 `%LOCALAPPDATA%\TableMintTools\pgdata` 建立只供本機使用的 PostgreSQL 叢集（port 5433、trust 驗證）、建立 `tablemint` 資料庫，然後以「關閉登入、套用 migration、帶範例資料」啟動 API：<http://localhost:5080>。關閉登入時所有人共用一個工作區且都是 admin，**只能用於本機展示**。
 
 ## 設定
 
@@ -73,8 +62,7 @@ powershell -ExecutionPolicy Bypass -File scripts/run-local.ps1
 
 | 用途 | 網址 | 資料庫 | 啟動方式 |
 |---|---|---|---|
-| Docker Compose（Authgear 登入） | <http://localhost:8080> | Compose volume `tablemint-postgres` | `docker compose up --build -d` |
-| 沒有 Docker 的電腦（本機展示） | <http://localhost:5080> | `tablemint`（本機 5433 叢集） | `scripts/run-local.ps1` |
+| 使用（Authgear 登入） | <http://localhost:8080> | Compose volume `tablemint-postgres` | `docker compose up --build -d` |
 | 瀏覽器驗證（免登入、範例資料） | <http://localhost:5090> | Compose volume `tablemint-verify-postgres` | `docker compose -f compose.verify.yaml up --build -d` |
 
 5090 只供開發時在瀏覽器確認畫面：沒帶身分就是「本機管理者」；在「成員與職務」邀請後，用 Cookie 或 API 標頭 `X-Test-User=<使用者 Id>` 扮成那位成員。可以和正式環境一樣建立、切換、刪除工作區。不要對 8080 執行會寫資料的操作。
@@ -89,5 +77,6 @@ TableMint.Application/     使用案例、驗證、公式、交易介面
 TableMint.Infrastructure/  EF Core、PostgreSQL jsonb、migrations、交易實作
 TableMint.WebApi/          HTTP API、授權、錯誤格式、靜態工作台
 tablemint-web/             Vue 工作台（src/）
-scripts/run-local.ps1      不用 Docker 的本機展示環境
+compose.yaml               8080 使用環境
+compose.verify.yaml        5090 驗證環境
 ```
