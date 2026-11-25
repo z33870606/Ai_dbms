@@ -1,5 +1,7 @@
 # TableMint 開發路線
 
+> **暫停中（2026-11-26）**：以下是之前的開發規劃，目前暫停自動執行，等待重新審視。「現在有什麼」與「已知問題」仍反映目前狀態。
+
 方向見 [PRODUCT_REQUIREMENTS](docs/PRODUCT_REQUIREMENTS.md)，安裝與啟動見 [README](README.md)。
 
 ## 現在有什麼
