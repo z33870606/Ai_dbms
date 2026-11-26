@@ -22,6 +22,7 @@ const nameDraft = ref(''), renaming = ref(false), nameInput = ref(null);
 const selection = ref({});
 const detailRefs = new Map();
 const canManage = computed(() => canManageSchema());
+const widgets = computed(() => page.value?.widgets || []);
 // 篩選條件裡的連結值換成名稱（區塊副標用）。
 const filterNames = ref({});
 watch(() => JSON.stringify(widgets.value.map(w => w.filters)), async () => {
@@ -37,7 +38,6 @@ watch(() => JSON.stringify(widgets.value.map(w => w.filters)), async () => {
   try { for (const [tableId, ids] of wanted) Object.assign(found, await fetchRecordNames(tableId, ids)); } catch { /* 讀不到名稱時寫「指定的資料」 */ }
   filterNames.value = found;
 });
-const widgets = computed(() => page.value?.widgets || []);
 const tableOf = id => store.tables.find(t => t.id === id) || null;
 const widgetById = id => widgets.value.find(w => w.id === id) || null;
 const roleNamesOf = ids => ids.map(id => store.jobRoles.find(r => r.id === id)?.name).filter(Boolean);
