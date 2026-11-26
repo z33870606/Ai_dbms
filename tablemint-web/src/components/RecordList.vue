@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, visibleFieldKeys } from '../columns';
+import { keepSelected, toggleAllSelected, toggleSelected } from '../recordSelection';
 import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, getTable, loadTables, recordLabel, showToast, store } from '../store';
 import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
@@ -17,6 +18,8 @@ import RecordImportPanel from './RecordImportPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
+  // 編輯結構時才出現新增欄位、欄位設定、子表格加總等建置工具。
+  building: { type: Boolean, default: false },
 });
 const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'add-link', 'field-menu', 'table-updated', 'open-dashboard']);
 
@@ -40,7 +43,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', guardUnload));
 const reportRevision = ref(0);
 const recycleOpen = ref(false);
 const importOpen = ref(false);
-// 分組統計：表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
+// 分組統計：工具列或表頭「⋯ → 分組統計…」開側面板，從那一欄開始（分組欄或要合計的數字欄），算目前條件下的全部資料。
 const groupStart = ref(null); // { groupId, sumId }
 // field 為 null 時（工具列按鈕）：預設依第一個單選或連結欄分組，只算筆數。
 function openGroup(field) {
@@ -84,7 +87,7 @@ function savePersonalIds(ids) {
   storedKeys.value = keys;
   try { localStorage.setItem(storageKey(), JSON.stringify(keys)); } catch { /* 只影響這次畫面 */ }
 }
-// 連結欄可收起它的自動帶入欄（只存此瀏覽器，與欄寬相同）；預設全部展開。
+// 連結欄可收起它的自動帶入欄（只存此瀏覽器，與欄寬相同）；帶入欄預設不在顯示欄位裡。
 const collapsedLinks = ref([]);
 const linkToggles = computed(() => collapsibleLinkIds(shownFields.value));
 const gridFields = computed(() => hideCollapsedLookups(shownFields.value, collapsedLinks.value));
@@ -99,6 +102,9 @@ function toggleLink(linkId) {
   collapsedLinks.value = toggleCollapsedLink(collapsedLinks.value, linkId);
   try { localStorage.setItem(collapsedKey(), JSON.stringify(collapsedLinks.value)); } catch { /* 無法保存時只影響這次畫面 */ }
 }
+// 勾選：勾了才出現「刪除所選」。
+const selectedIds = ref([]);
+const removing = ref(false);
 // 格線上的計算欄：null 或 { field（修改時）, columns, results, name }。
 const calc = ref(null);
 const calcBar = ref(null);
@@ -238,14 +244,14 @@ watch(inspectedSource, source => {
   loadTables().catch(() => {}).finally(() => { sourceChecking.value = false; });
 });
 
-// 有自動計算欄或數字合計時，格線上方固定留一行 ƒx（點格子時不會把格線往下推）。
-const hasSourceBar = computed(() => gridFields.value.some(field => ['formula', 'lookup', 'number'].includes(field.type)));
+// 點到自動計算的格子或合計時，格線上方才出現 ƒx 列寫出怎麼算的；平常不佔位。
+const hasSourceBar = computed(() => !!inspected.value);
 
 // 底部合計列：數字欄的全部資料合計（跟著檢視條件與搜尋），由伺服器計算，不是只加目前這一頁。
 const totals = ref(null); // { count, sums: fieldId → 合計, filtered }
 const hiddenTotals = computed(() => props.table.hiddenTotalFieldIds || []);
 const totalFields = computed(() => gridFields.value.filter(field => ['number', 'formula'].includes(field.type) && !hiddenTotals.value.includes(field.id)));
-// 表頭「⋯ → 不顯示合計／顯示合計」：存在資料表上，所有人看到的都一樣。
+// 編輯結構時表頭「⋯ → 不顯示合計／顯示合計」：存在資料表上，所有人看到的都一樣。
 async function toggleTotal(field) {
   const hidden = hiddenTotals.value.includes(field.id);
   const next = hidden ? hiddenTotals.value.filter(id => id !== field.id) : [...hiddenTotals.value, field.id];
@@ -314,6 +320,7 @@ async function load() {
     if (seq !== loadSeq) return;
     items.value = result.items;
     total.value = result.totalCount;
+    selectedIds.value = keepSelected(selectedIds.value, result.items.map(record => record.id));
     loadTotals();
     await resolveLinks(result.items);
   } catch (caught) {
@@ -358,27 +365,51 @@ async function onRecordSaved(saved) {
   emit('changed');
 }
 
-async function remove(record) {
+// 刪除勾選的資料：每筆沿用單筆刪除（先檢查、再刪，各自一個交易），不在前端假裝整批成功。
+async function removeSelected() {
+  const records = items.value.filter(record => selectedIds.value.includes(record.id));
+  if (!records.length || removing.value) return;
+  removing.value = true;
+  try { await removeRecords(records); } finally { removing.value = false; }
+}
+async function removeRecords(records) {
   const children = subtablesOf(props.table, listWorkspaceTables(store.tables, store.tableCache))
     .filter(child => child.linkField.isDetail).map(child => `「${child.table.name}」`);
-  const note = children.length ? `底下${[...new Set(children)].join('、')}的資料會一起移到回收區，可一起還原。` : '可從回收區還原。';
-  const blocked = caught => {
+  const blockedToast = caught => {
     const body = caught.body;
     const target = body?.code === 'record_referenced' && body.referencingTableId && body.referencingRecordId
       ? { tableId: body.referencingTableId, recordId: body.referencingRecordId } : null;
     showToast(caught.message, 'error', target ? { label: '查看', run: () => emit('open-link', target) } : null);
   };
-  // 先問能不能刪：被其他資料連到就直接說明，不先跳確認框。
-  try { await api(`/api/tables/${props.table.id}/records/${record.id}/delete-check`); }
-  catch (caught) { blocked(caught); return; }
-  if (!await confirmAction(`刪除「${recordLabel(props.table, record, labels.value)}」？`, note)) return;
-  try {
-    await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
+  // 先問能不能刪：被其他資料連到的不刪，並說明原因。
+  const ready = [], blocked = [];
+  for (const record of records) {
+    try { await api(`/api/tables/${props.table.id}/records/${record.id}/delete-check`); ready.push(record); }
+    catch (caught) { blocked.push(caught); }
+  }
+  if (!ready.length) { blockedToast(blocked[0]); return; }
+  const title = ready.length === 1 ? `刪除「${recordLabel(props.table, ready[0], labels.value)}」？` : `刪除 ${ready.length} 筆資料？`;
+  const notes = [
+    children.length ? `底下${[...new Set(children)].join('、')}的資料會一起移到回收區，可一起還原。` : '可從回收區還原。',
+    blocked.length ? `另有 ${blocked.length} 筆被其他資料連到，不會刪除。` : '',
+  ].filter(Boolean).join('');
+  if (!await confirmAction(title, notes)) return;
+  let done = 0;
+  const failed = [...blocked];
+  for (const record of ready) {
+    try {
+      await api(`/api/tables/${props.table.id}/records/${record.id}?expectedVersion=${record.version}`, { method: 'DELETE' });
+      done++;
+    } catch (caught) { failed.push(caught); }
+  }
+  if (done) {
     reportRevision.value++;
-    showToast('已移到回收區');
     emit('changed');
-    await load();
-  } catch (caught) { blocked(caught); }
+  }
+  if (failed.length) blockedToast(Object.assign(new Error(`${done ? `已移到回收區 ${done} 筆；` : ''}${failed.length} 筆沒有刪除：${failed[0].message}`), { body: failed[0].body }));
+  else showToast(done === 1 ? '已移到回收區' : `已移到回收區 ${done} 筆`);
+  selectedIds.value = [];
+  await load();
 }
 
 async function onCreated() {
@@ -396,6 +427,7 @@ watch(search, () => {
 watch(() => props.table.id, () => {
   recycleOpen.value = false;
   importOpen.value = false;
+  selectedIds.value = [];
   viewDefinition.value = null;
   page.value = 1;
   search.value = '';
@@ -416,7 +448,6 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
   <div class="panel-card record-workspace">
     <ViewPanel ref="viewPanel" :key="table.id" :table="table" :default-ids="personalIds" @apply="applyView" @personal-ids="savePersonalIds">
       <template #search>
-        <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
         <label v-if="searchable" class="toolbar-search">
           <span class="visually-hidden">搜尋資料</span>
           <input
@@ -426,8 +457,19 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
             placeholder="搜尋">
         </label>
       </template>
+      <template #tools>
+        <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
+      </template>
       <template #actions>
-        <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 用表單新增</button>
+        <template v-if="selectedIds.length">
+          <span class="toolbar-selection" role="status">已勾選 {{ selectedIds.length }} 筆</span>
+          <button class="btn btn-outline-danger" type="button" :disabled="removing" @click="removeSelected">{{ removing ? '刪除中…' : '刪除' }}</button>
+          <button class="btn btn-link" type="button" @click="selectedIds = []">取消勾選</button>
+        </template>
+        <template v-else>
+          <slot name="extra" />
+          <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 新增{{ table.name }}</button>
+        </template>
       </template>
     </ViewPanel>
     <RecycleBin v-if="recycleOpen" :table="table" @close="recycleOpen = false" @restored="reportRevision++; load(); emit('changed')" />
@@ -466,7 +508,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         :field="inspectedField && (inspected.total ? totals : inspectedSource) ? inspectedField : null"
         :record="inspectedRecord"
         :total="inspected?.total && totals ? { value: totals.sums[inspectedField?.id], count: totals.count, filtered: totals.filtered } : null"
-        :can-manage="canManageSchema()"
+        :can-manage="canManageSchema() && building"
         :checking="sourceChecking"
         @edit="startCalc($event)"
         @settings="$emit('field-menu', $event)"
@@ -481,9 +523,12 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         :records="items"
         :labels="labels"
         :can-edit="canEditRecords()"
-        :can-add-field="canManageSchema()"
+        :can-add-field="canManageSchema() && building"
+        :selectable="canEditRecords()"
+        :selected-ids="selectedIds"
+        @toggle-select="selectedIds = toggleSelected(selectedIds, $event)"
+        @toggle-select-all="selectedIds = toggleAllSelected(selectedIds, $event)"
         @open="$emit('edit', $event)"
-        @delete="remove"
         @record-saved="onRecordSaved"
         @created="onCreated"
         @reload="load"

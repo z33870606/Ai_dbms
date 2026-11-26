@@ -989,7 +989,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
   </ModalDialog>
 
   <SchemaPanel v-if="dialog === 'field' || dialog === 'field-settings'" ref="schemaPanel"
-    :title="dialog === 'field' ? (fieldMode === 'detail' ? '建立子表格' : '新增欄位') : `欄位設定：${editingField.label}`"
+    :title="dialog === 'field' ? (fieldMode === 'detail' ? '建立子表格' : fieldMode === 'relation' ? '連結其他資料表' : '新增欄位') : `欄位設定：${editingField.label}`"
     :dirty="!!schemaEditor?.hasDraft?.()" :busy="schemaWorking" @close="dialog = null">
     <p v-if="schemaLoading" role="status">正在讀取資料表…</p>
     <div v-if="schemaError" class="alert alert-danger" role="alert">

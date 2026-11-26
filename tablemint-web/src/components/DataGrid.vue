@@ -17,6 +17,7 @@ import GridEditor from './GridEditor.vue';
 import PastePreview from './PastePreview.vue';
 import { matchesFormat } from '../viewQuery';
 import { defaultValues, hiddenFieldIds, layoutItems } from '../formLayout';
+import { canDeleteRecord } from '../recordSelection';
 
 // 試算表式格線：單擊選取、雙擊／Enter 編輯、方向鍵移動、貼上預覽、底部草稿列。
 // 寫入沿用單筆 PATCH（同一筆依序送出）與批次 API（貼上），不在前端假裝原子性。
@@ -47,8 +48,13 @@ const props = defineProps({
   detailColumns: { type: Array, default: () => [] },
   // 主格線可以拖拉表頭調整欄位順序。
   canReorder: { type: Boolean, default: false },
+  // 列首的勾選框（主格線、可編輯時）：勾了才出現「刪除所選」。
+  selectable: { type: Boolean, default: false },
+  selectedIds: { type: Array, default: () => [] },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group', 'toggle-select', 'toggle-select-all']);
+const selectableIds = computed(() => props.records.filter(canDeleteRecord).map(record => record.id));
+const allSelected = computed(() => selectableIds.value.length > 0 && selectableIds.value.every(id => props.selectedIds.includes(id)));
 const addMenu = ref(false);
 const addMenuStyle = ref({});
 const addButton = ref(null);
@@ -630,7 +636,10 @@ function cellClass(row, col) {
       <table class="grid-table">
         <thead>
           <tr>
-            <th class="grid-rowhead" scope="col">#</th>
+            <th class="grid-rowhead" scope="col">
+              <input v-if="selectable && selectableIds.length" class="grid-check" type="checkbox" :checked="allSelected" aria-label="勾選這一頁全部" @change="emit('toggle-select-all', selectableIds)">
+              <span v-else>#</span>
+            </th>
             <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" scope="col"
               :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id, 'can-menu': !calc && canQuery(field) }"
               :title="canPick(field) ? `放入「${field.label}」` : isComputed(field) ? (field.type === 'formula' ? '自動計算' : '自動帶入') : undefined"
@@ -659,12 +668,12 @@ function cellClass(row, col) {
             </th>
             <th v-if="calc && !calc.fieldId" class="calc-new-col is-computed" scope="col">{{ calc.name || '新計算欄' }}</th>
             <th v-if="canAddField" class="grid-addcol" scope="col">
-              <button ref="addButton" type="button" title="新增欄位" aria-haspopup="menu" :aria-expanded="String(addMenu)" :disabled="!!calc" @click="toggleAddMenu">＋</button>
+              <button ref="addButton" type="button" title="新增欄位" aria-label="新增欄位" aria-haspopup="menu" :aria-expanded="String(addMenu)" :disabled="!!calc" @click="toggleAddMenu">＋</button>
               <div v-if="addMenu" class="grid-add-menu" :style="addMenuStyle" role="menu" @keydown.esc="addMenu = false">
-                <button type="button" role="menuitem" @click="chooseAdd('add-field')"><b>一般欄位</b><small>文字、數字、日期、單選</small></button>
-                <button type="button" role="menuitem" @click="chooseAdd('add-link')"><b>連結其他資料表</b><small>例如訂單選客戶</small></button>
-                <button type="button" role="menuitem" @click="chooseAdd('add-detail')"><b>子表格</b><small>每筆底下再列多筆，例如訂單明細</small></button>
-                <button type="button" role="menuitem" @click="chooseAdd('add-calc')"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-field')"><b>填文字、數字、日期或選項</b><small>一般欄位</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-link')"><b>每筆{{ table.name }}要選一筆別張表的資料</b><small>連結，例如選一位客戶</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-detail')"><b>每筆{{ table.name }}底下有好幾筆明細</b><small>子表格，例如一張單有很多品項</small></button>
+                <button type="button" role="menuitem" @click="chooseAdd('add-calc')"><b>用其他欄位算出來</b><small>計算欄，例如 數量 × 單價</small></button>
               </div>
             </th>
           </tr>
@@ -672,8 +681,12 @@ function cellClass(row, col) {
         <tbody>
           <tr v-for="(record, row) in records" :key="record.id">
             <th class="grid-rowhead" scope="row">
-              <button class="grid-open" type="button" title="查看詳情／整筆編輯" :aria-label="`查看「${recordLabel(table, record, labels)}」詳情`" @click="emit('open', record)">⤢</button>
-              <button v-if="canEdit && !['pending','approved'].includes(record.approval?.state)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record, labels)}」`" @click="emit('delete', record)">×</button>
+              <input v-if="selectable && canDeleteRecord(record)" class="grid-check" type="checkbox" :checked="selectedIds.includes(record.id)" :aria-label="`勾選「${recordLabel(table, record, labels)}」`" @change="emit('toggle-select', record.id)">
+              <button class="grid-open" type="button" title="打開這筆" :aria-label="`打開「${recordLabel(table, record, labels)}」`" @click="emit('open', record)">
+                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8.5 7.5M6.5 13.5h-4v-4M2.5 13.5l5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </button>
+              <!-- 子表格（沒有勾選框）保留每列的刪除；主格線改成勾選後刪除。 -->
+              <button v-if="!selectable && canEdit && canDeleteRecord(record)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record, labels)}」`" @click="emit('delete', record)">×</button>
               <span v-if="approvalNames[record.approval?.state]" class="grid-approval" :data-state="record.approval.state">{{ approvalNames[record.approval.state] }}</span>
             </th>
             <td

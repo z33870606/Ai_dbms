@@ -19,7 +19,8 @@ const filters = ref([]), sorts = ref([]), ids = ref([]), formats = ref([]);
 const approvalState = ref('');
 const approvalOptions = [['draft', '草稿'], ['pending', '待審'], ['approved', '已核准'], ['rejected', '已退回']];
 const approvalPart = () => approvalState.value ? { approvalStates: [approvalState.value] } : {};
-const expanded = ref(false), busy = ref(false), error = ref(''), conflict = ref(false);
+// 打開的設定：'' | 'filter' | 'sort' | 'columns'（顯示欄位與醒目顯示）。
+const section = ref(''), busy = ref(false), error = ref(''), conflict = ref(false);
 const naming = ref(false), newName = ref(''), nameInput = ref(null);
 const baseline = ref('');
 const fields = computed(() => props.table.fields.filter(f => f.isActive));
@@ -37,7 +38,8 @@ const snapshot = () => {
   return JSON.stringify({ filters: ready.filters, sorts: ready.sorts, formats: readyFormats(), approval: approvalState.value, ids: selected.value ? ready.visibleFieldIds : null });
 };
 const changed = computed(() => baseline.value !== snapshot());
-const activeCount = computed(() => readyDefinition(filters.value, [], [], fields.value).filters.length + sorts.value.length + (approvalState.value ? 1 : 0));
+const filterCount = computed(() => readyDefinition(filters.value, [], [], fields.value).filters.length + (approvalState.value ? 1 : 0));
+const sectionTitles = { filter: '篩選', sort: '排序', columns: '顯示欄位' };
 
 function setState(view) {
   filters.value = JSON.parse(JSON.stringify(view?.definition.filters || []));
@@ -169,40 +171,48 @@ function filterBy(fieldId) {
   const target = field(fieldId);
   if (!target) return;
   filters.value.push({ fieldId, operator: target.type === 'text' ? 'contains' : 'eq', value: '' });
-  expanded.value = true;
+  section.value = 'filter';
   setTimeout(() => document.querySelector('.view-filter:last-of-type [aria-label="篩選值"], .view-filter:last-of-type input')?.focus(), 50);
 }
 const sortState = computed(() => sorts.value[0] || null);
+// 還沒有條件時，打開「篩選」直接給第一列（沒填值前不生效），不必再按「＋ 篩選」。
+function openFilter() {
+  if (!filters.value.length && queryFields.value.length) filterBy(queryFields.value[0].id);
+  else section.value = 'filter';
+}
 
 watch(() => props.table.id, async () => {
   selected.value = ''; naming.value = false; conflict.value = false;
   setState(null);
   await load();
 }, { immediate: true });
-defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy, sortState, moveBefore, hasDraft: () => false, allowUnload: () => {} });
+defineExpose({ openSettings: (name = 'filter') => { section.value = name; }, sortBy, filterBy, sortState, moveBefore, hasDraft: () => false, allowUnload: () => {} });
 </script>
 
 <template>
   <section class="view-panel">
     <div class="table-toolbar" aria-label="資料表工具列">
       <label class="toolbar-view">檢視 <select :value="selected" class="form-select" aria-label="檢視" :disabled="busy" @change="choose($event.target.value)"><option value="">全部資料</option><option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option></select></label>
-      <button class="btn btn-outline-secondary" type="button" :aria-expanded="expanded" @click="expanded = true">篩選與排序<span v-if="activeCount" class="view-count">{{ activeCount }}</span></button>
       <slot name="search" />
+      <button class="btn btn-outline-secondary" type="button" :aria-expanded="section === 'filter'" @click="openFilter">篩選<span v-if="filterCount" class="view-count">{{ filterCount }}</span></button>
+      <button class="btn btn-outline-secondary" type="button" :aria-expanded="section === 'sort'" @click="section = 'sort'">排序<span v-if="sorts.length" class="view-count">{{ sorts.length }}</span></button>
+      <button class="btn btn-outline-secondary" type="button" :aria-expanded="section === 'columns'" @click="section = 'columns'">顯示欄位</button>
+      <slot name="tools" />
       <div class="table-toolbar-actions"><slot name="actions" /></div>
     </div>
-    <div v-if="changed && !expanded" class="view-changed" role="status">
+    <div v-if="changed && !section" class="view-changed" role="status">
       <span>{{ selected ? `已改「${current?.name}」` : '已套用條件' }}</span>
       <template v-if="canSave">
         <button v-if="selected" type="button" class="btn btn-link btn-sm" :disabled="busy || conflict" @click="save(false)">更新檢視</button>
-        <button type="button" class="btn btn-link btn-sm" :disabled="busy" @click="expanded = true; startNaming()">{{ selected ? '另存新檢視' : '存成檢視' }}</button>
+        <button type="button" class="btn btn-link btn-sm" :disabled="busy" @click="section = 'columns'; startNaming()">{{ selected ? '另存新檢視' : '存成檢視' }}</button>
       </template>
       <button type="button" class="btn btn-link btn-sm" @click="revert">{{ selected ? '還原' : '清除條件' }}</button>
       <span v-if="error" class="text-danger">{{ error }} <button v-if="conflict" type="button" class="btn btn-link btn-sm" @click="loadLatest">載入最新</button></span>
     </div>
 
-    <SidePanel v-if="expanded" title="篩選與排序" @close="expanded = false; naming = false">
+    <SidePanel v-if="section" :title="sectionTitles[section]" @close="section = ''; naming = false">
       <fieldset :disabled="busy" class="view-settings">
-        <h3 class="h6">篩選</h3>
+        <template v-if="section === 'filter'">
         <div v-for="(filter, i) in filters" :key="i" class="view-filter">
           <select v-model="filter.fieldId" aria-label="篩選欄位" class="form-select" @change="filter.operator = 'eq'; filter.value = ''"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
           <select v-model="filter.operator" aria-label="比較方式" class="form-select view-narrow"><option v-for="op in operators(field(filter.fieldId))" :key="op" :value="op">{{ operatorNames[op] }}</option></select>
@@ -217,15 +227,26 @@ defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy,
         <label v-if="table.approvalEnabled || approvalState" class="view-filter view-approval mt-3"><span>簽核狀態</span>
           <select v-model="approvalState" class="form-select" aria-label="簽核狀態"><option value="">全部</option><option v-for="[value, label] in approvalOptions" :key="value" :value="value">{{ label }}</option></select>
         </label>
+        </template>
 
-        <h3 class="h6 mt-4">排序</h3>
+        <template v-if="section === 'sort'">
         <div v-for="(sort, i) in sorts" :key="i" class="view-filter">
           <select v-model="sort.fieldId" aria-label="排序欄位" class="form-select"><option v-for="f in queryFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
           <select v-model="sort.direction" aria-label="排序方向" class="form-select view-narrow"><option value="asc">由小到大</option><option value="desc">由大到小</option></select>
           <button class="btn btn-link btn-sm view-remove" type="button" :aria-label="`移除第 ${i + 1} 個排序`" @click="sorts.splice(i, 1)">×</button>
         </div>
         <button type="button" class="btn btn-sm btn-light" :disabled="!queryFields.length || sorts.length >= 10" @click="sorts.push({ fieldId: queryFields[0].id, direction: 'asc' })">＋ 排序</button>
+        </template>
 
+        <template v-if="section === 'columns'">
+        <p class="small text-secondary">沒勾的欄位，打開一筆就看得到。</p>
+        <ul class="view-columns">
+          <li v-for="(f, i) in columns" :key="f.id" :class="{ dragging: dragging === i }" draggable="true"
+            @dragstart="dragging = i" @dragend="dragging = -1" @dragover.prevent @drop.prevent="moveColumn(dragging, i); dragging = -1">
+            <button type="button" class="view-column-handle" :aria-label="`移動「${f.label}」`" title="拖拉或按上下鍵移動" @keydown="onHandleKey($event, i)">⠿</button>
+            <label><input type="checkbox" :checked="ids.includes(f.id)" :disabled="ids.length === 1 && ids.includes(f.id)" @change="toggle(f.id)"> {{ f.label }}</label>
+          </li>
+        </ul>
         <h3 class="h6 mt-4">醒目顯示</h3>
         <div v-for="(format, i) in formats" :key="i" class="view-filter">
           <select v-model="format.fieldId" class="form-select" aria-label="醒目欄位"><option v-for="f in numberFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
@@ -234,15 +255,7 @@ defineExpose({ openSettings: () => { expanded.value = true; }, sortBy, filterBy,
           <button type="button" class="btn btn-link btn-sm view-remove" :aria-label="`移除第 ${i + 1} 個醒目顯示`" @click="formats.splice(i, 1)">×</button>
         </div>
         <button type="button" class="btn btn-sm btn-light" :disabled="!numberFields.length || formats.length >= 20" @click="formats.push({ fieldId: numberFields[0].id, operator: 'lt', threshold: '' })">＋ 醒目顯示</button>
-
-        <h3 class="h6 mt-4">顯示欄位</h3>
-        <ul class="view-columns">
-          <li v-for="(f, i) in columns" :key="f.id" :class="{ dragging: dragging === i }" draggable="true"
-            @dragstart="dragging = i" @dragend="dragging = -1" @dragover.prevent @drop.prevent="moveColumn(dragging, i); dragging = -1">
-            <button type="button" class="view-column-handle" :aria-label="`移動「${f.label}」`" title="拖拉或按上下鍵移動" @keydown="onHandleKey($event, i)">⠿</button>
-            <label><input type="checkbox" :checked="ids.includes(f.id)" :disabled="ids.length === 1 && ids.includes(f.id)" @change="toggle(f.id)"> {{ f.label }}</label>
-          </li>
-        </ul>
+        </template>
       </fieldset>
 
       <div class="view-settings-footer">

@@ -120,6 +120,7 @@ async function create() {
       </select>
     </label>
     <p v-if="!others.length" class="text-secondary small mt-2">沒有其他資料表可以連結。</p>
+    <p v-if="target" class="relation-sentence">每筆「{{ table.name }}」可以選一筆「{{ target.name }}」。一筆底下要列好幾筆明細時，改用子表格。</p>
 
     <template v-if="target">
       <label class="form-field mt-3">
@@ -137,6 +138,7 @@ async function create() {
 
       <fieldset v-if="lookupChoices.length" class="mt-3">
         <legend class="form-legend">自動帶入</legend>
+        <p class="small text-secondary mb-2">勾選的欄位會加在「{{ table.name }}」上。只是要看的話不必勾，點連結就能打開那筆；要拿來計算或篩選才需要。</p>
         <div class="choice-list choice-inline">
           <label v-for="field in lookupChoices" :key="field.id" class="choice">
             <input v-model="lookupIds" type="checkbox" :value="field.id">

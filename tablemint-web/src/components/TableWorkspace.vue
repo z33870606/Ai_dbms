@@ -13,10 +13,13 @@ const props = defineProps({
   reorderBusy: { type: Boolean, default: false },
 });
 const emit = defineEmits(['set-display', 'create-record', 'edit-record', 'create-field', 'rename-field', 'reorder-fields', 'delete-table', 'records-changed', 'open-link', 'table-updated', 'open-relations', 'open-table', 'open-dashboard']);
+// 平常是「使用」：只有找資料、新增、修改的工具。管理者按「編輯結構」才出現欄位、連結、規則與簽核。
+// 換資料表時保留目前模式（建置時常一張接一張改）；沒有欄位的新表直接進編輯結構。
+const building = ref(canManageSchema() && !props.table.fields.some(field => field.isActive));
+// 編輯結構裡的三個分頁：表格（在格線上加欄位）、欄位清單（順序與設定）、規則與簽核。
 const tab = ref('records');
-const designTab = ref('fields');
 const records = ref(null);
-// 回收區收在「⋯」選單：先關選單、焦點回到「⋯」，關閉回收區後焦點才能回到看得見的按鈕。
+// 回收區收在「更多」選單：先關選單、焦點回到選單按鈕，關閉回收區後焦點才能回到看得見的按鈕。
 function openRecycle(event) {
   const menu = event.currentTarget.closest('details');
   menu.open = false;
@@ -38,10 +41,11 @@ async function exportTable(event) {
   catch (caught) { showToast(caught.message, 'error'); }
   finally { exporting.value = false; }
 }
-// 分組統計改在表頭「⋯ → 分組統計…」，不另設分頁。
-const modes = [{ id: 'records', label: '資料' }, { id: 'design', label: '設計' }, { id: 'automations', label: '流程' }];
+const modes = [{ id: 'records', label: '表格' }, { id: 'design', label: '欄位清單' }, { id: 'automations', label: '規則與簽核' }];
+function startBuilding() { building.value = true; changeTab('records'); }
+function stopBuilding() { building.value = false; tab.value = 'records'; }
 const visited = ref(new Set(['records']));
-// 「代表一筆資料的欄位」是整張表的設定，放在資料表選單（不在個別欄位的設定裡）。
+// 「代表一筆資料的欄位」是整張表的設定，放在編輯結構的「資料表設定」（不在個別欄位的設定裡）。
 const displayOpen = ref(false);
 const displayChoices = computed(() => props.table.fields.filter(item => item.isActive && displayFieldTypes.includes(item.type)));
 const automation = ref(null);
@@ -55,18 +59,11 @@ async function moveMode(event, index) {
   changeTab(modes[next].id);
   await nextTick(); document.getElementById(`mode-${modes[next].id}`)?.focus();
 }
-// 設計頁「＋ 新增欄位」與表格表頭「＋」同一組選項：計算欄回到表格上建，其他欄位與子表格開面板。
-async function addCalc(event) {
-  event.currentTarget.closest('details').open = false;
-  changeTab('records');
-  await nextTick();
-  records.value?.startCalc();
-}
-function addOther(event, mode) {
-  event.currentTarget.closest('details').open = false;
-  emit('create-field', mode);
-}
-watch(() => props.table.id, () => { tab.value = 'records'; designTab.value = 'fields'; visited.value = new Set(['records']); });
+watch(() => props.table.id, () => {
+  tab.value = 'records'; visited.value = new Set(['records']);
+  if (!canManageSchema()) building.value = false;
+  else if (!props.table.fields.some(field => field.isActive)) building.value = true;
+});
 
 defineExpose({
   reloadRecords: () => records.value?.load(),
@@ -78,28 +75,27 @@ defineExpose({
 
 <template>
   <section class="workspace-panel">
-    <div class="table-header workspace-modebar">
-    <nav class="tabs" aria-label="工作模式">
-      <button v-for="(mode, index) in modes" :id="`mode-${mode.id}`" :key="mode.id" class="tab-button"
-        :class="{ active: tab === mode.id }" :aria-pressed="tab === mode.id" type="button"
-        @click="changeTab(mode.id)" @keydown="moveMode($event, index)">{{ mode.label }}</button>
-    </nav>
-
-      <details class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
-        <summary class="btn btn-outline-secondary" aria-label="資料表選單">⋯</summary>
+    <div v-if="building" class="table-header workspace-modebar building-bar">
+      <span class="building-label">編輯結構</span>
+      <nav class="tabs" aria-label="編輯結構">
+        <button v-for="(mode, index) in modes" :id="`mode-${mode.id}`" :key="mode.id" class="tab-button"
+          :class="{ active: tab === mode.id }" :aria-pressed="tab === mode.id" type="button"
+          @click="changeTab(mode.id)" @keydown="moveMode($event, index)">{{ mode.label }}</button>
+      </nav>
+      <details class="table-actions ms-auto" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
+        <summary class="btn btn-outline-secondary">資料表設定</summary>
         <div class="table-actions-menu">
-          <button v-if="canEditRecords()" class="btn btn-link" type="button" @click="openImport($event)">匯入資料…</button>
-          <button class="btn btn-link" type="button" :disabled="exporting" @click="exportTable($event)">{{ exporting ? '匯出中…' : '匯出 Excel' }}</button>
-          <button v-if="canEditRecords()" class="btn btn-link" type="button" @click="openRecycle($event)">回收區</button>
-          <button v-if="canManageSchema()" class="btn btn-link" type="button" @click="displayOpen = true; $event.currentTarget.closest('details').open = false">代表一筆資料的欄位…</button>
-          <button v-if="canManageSchema()" class="btn btn-link text-danger" type="button" @click="$emit('delete-table'); $event.currentTarget.closest('details').open = false">刪除資料表</button>
+          <button class="btn btn-link" type="button" @click="displayOpen = true; $event.currentTarget.closest('details').open = false">代表一筆資料的欄位…</button>
+          <button class="btn btn-link text-danger" type="button" @click="$emit('delete-table'); $event.currentTarget.closest('details').open = false">刪除資料表</button>
         </div>
       </details>
+      <button class="btn btn-mint" type="button" @click="stopBuilding">完成</button>
     </div>
     <RecordList
       v-show="tab === 'records'"
       ref="records"
       :table="table"
+      :building="building"
       @create="$emit('create-record')"
       @edit="$emit('edit-record', $event)"
       @changed="$emit('records-changed')"
@@ -109,22 +105,21 @@ defineExpose({
       @add-detail="$emit('create-field', 'detail')"
       @add-link="$emit('create-field', 'relation')"
       @table-updated="$emit('table-updated', $event)"
-      @field-menu="$emit('rename-field', $event)" />
-    <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="資料表設計">
-      <nav class="workspace-subnav" aria-label="設計工具">
-        <details v-if="designTab === 'fields' && canManageSchema()" class="table-actions ms-auto"
-          @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()"
-          @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
-          <summary class="btn btn-mint">＋ 新增欄位</summary>
-          <div class="table-actions-menu add-field-choices">
-            <button class="btn btn-link" type="button" @click="addOther($event)"><b>一般欄位</b><small>文字、數字、日期、單選</small></button>
-            <button class="btn btn-link" type="button" @click="addOther($event, 'relation')"><b>連結其他資料表</b><small>例如訂單選客戶</small></button>
-            <button class="btn btn-link" type="button" @click="addOther($event, 'detail')"><b>子表格</b><small>每筆底下再列多筆，例如訂單明細</small></button>
-            <button class="btn btn-link" type="button" @click="addCalc"><b>計算欄</b><small>用其他欄位算，像 Excel 打 =</small></button>
+      @field-menu="$emit('rename-field', $event)">
+      <template #extra>
+        <details class="table-actions" @keydown.esc.prevent="$event.currentTarget.open = false; $event.currentTarget.querySelector('summary').focus()" @focusout="!$event.currentTarget.contains($event.relatedTarget) && ($event.currentTarget.open = false)">
+          <summary class="btn btn-outline-secondary">更多</summary>
+          <div class="table-actions-menu">
+            <button v-if="canEditRecords()" class="btn btn-link" type="button" @click="openImport($event)">匯入資料…</button>
+            <button class="btn btn-link" type="button" :disabled="exporting" @click="exportTable($event)">{{ exporting ? '匯出中…' : '匯出 Excel' }}</button>
+            <button v-if="canEditRecords()" class="btn btn-link" type="button" @click="openRecycle($event)">回收區（還原刪除的資料）</button>
           </div>
         </details>
-      </nav>
-      <FieldList v-show="designTab === 'fields'" :table="table" :busy="reorderBusy"
+        <button v-if="canManageSchema() && !building" class="btn btn-outline-secondary" type="button" @click="startBuilding">編輯結構</button>
+      </template>
+    </RecordList>
+    <section v-if="visited.has('design')" v-show="tab === 'design'" aria-label="欄位清單">
+      <FieldList :table="table" :busy="reorderBusy"
         @rename="$emit('rename-field', $event)" @reorder="$emit('reorder-fields', $event)" />
     </section>
     <SidePanel v-if="displayOpen" title="代表一筆資料的欄位" @close="displayOpen = false">

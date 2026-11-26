@@ -1,17 +1,19 @@
 export const defaultVisibleColumnCount = 12;
 
-/** 帶入與公式（含統計明細的加總／筆數）是系統算出的結果，預設列表一律顯示。 */
-const computedTypes = new Set(['lookup', 'formula']);
+/** 公式（含統計明細的加總／筆數）是這張表算出的結果，預設一律顯示。 */
+const computedTypes = new Set(['formula']);
 
 /**
- * 沒有存過時顯示前 12 個啟用欄位，再加上之後的所有計算欄位，依原欄位順序；
+ * 沒有存過時顯示前 12 個啟用欄位（不含自動帶入欄），再加上之後的所有計算欄，依原欄位順序；
  * 存的鍵都已不在這張表上時改顯示全部。
+ * 自動帶入欄是別張表的資料，預設不擠在表格上：在「顯示欄位」勾選，或打開一筆就看得到。
  */
 export function visibleFieldKeys(fields, stored) {
   const activeFields = (fields || []).filter(field => field.isActive);
   const active = activeFields.map(field => field.fieldKey);
   if (!Array.isArray(stored)) {
     return activeFields
+      .filter(field => field.type !== 'lookup')
       .filter((field, index) => index < defaultVisibleColumnCount || computedTypes.has(field.type))
       .map(field => field.fieldKey);
   }
@@ -44,3 +46,4 @@ export function toggleCollapsedLink(collapsedIds, linkId) {
   if (current.has(linkId)) current.delete(linkId); else current.add(linkId);
   return [...current];
 }
+

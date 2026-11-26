@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue';
 import { canManageSchema, store } from '../store';
 import { downloadWorkbook } from '../api';
-// 首頁就是資料表清單；匯出整個工作區放在工具列，單張表的匯出在資料表「⋯」選單。
+// 首頁就是資料表清單；匯出整個工作區放在工具列，單張表的匯出在資料表的「更多」選單。
 const exporting = ref(false), exportError = ref('');
 watch(() => store.currentWorkspaceId, () => { exportError.value = ''; });
 const tooMany = computed(() => store.tables.length > 20);
@@ -22,7 +22,7 @@ const tables = computed(() => store.tables.filter(table => table.name.toLocaleLo
       <h2 class="h4 mb-0">資料表</h2>
       <input v-model="search" type="search" class="form-control" aria-label="尋找資料表" placeholder="尋找資料表">
       <button v-if="store.tables.length" type="button" class="btn btn-outline-secondary" :disabled="exporting || tooMany"
-        :title="tooMany ? '一次最多 20 張，請從各資料表的「⋯」匯出' : undefined" @click="exportAll">{{ exporting ? '匯出中…' : '全部匯出 Excel' }}</button>
+        :title="tooMany ? '一次最多 20 張，請從各資料表的「更多」匯出' : undefined" @click="exportAll">{{ exporting ? '匯出中…' : '全部匯出 Excel' }}</button>
       <button v-if="canManageSchema()" type="button" class="btn btn-mint" @click="emit('create')">建立與範本</button>
     </header>
     <p v-if="exportError" role="alert" class="text-danger">{{ exportError }}</p>

@@ -20,7 +20,7 @@ describe('visibleFieldKeys', () => {
     assert.deepEqual(visibleFieldKeys(many, null), many.slice(0, 12).map(field => field.fieldKey));
   });
 
-  it('always adds later lookup and formula fields in field order, skipping inactive ones', () => {
+  it('always adds later formula fields but leaves lookups out until the user picks them', () => {
     const many = Array.from({ length: 15 }, (_, index) => ({ fieldKey: `field_${index}`, isActive: true, type: 'text' }));
     many.splice(3, 0, { fieldKey: 'hidden', isActive: false, type: 'text' });
     many.push({ fieldKey: 'phone', isActive: true, type: 'lookup' });
@@ -29,7 +29,7 @@ describe('visibleFieldKeys', () => {
     many.push({ fieldKey: 'total', isActive: true, type: 'formula' });
     assert.deepEqual(
       visibleFieldKeys(many, null),
-      [...Array.from({ length: 12 }, (_, index) => `field_${index}`), 'phone', 'total'],
+      [...Array.from({ length: 12 }, (_, index) => `field_${index}`), 'total'],
     );
   });
 
@@ -67,4 +67,5 @@ describe('collapsing a link hides its lookup columns', () => {
     assert.deepEqual(toggleCollapsedLink([], 'cust'), ['cust']);
     assert.deepEqual(toggleCollapsedLink(['cust'], 'cust'), []);
   });
+
 });

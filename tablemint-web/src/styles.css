@@ -633,6 +633,12 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .workspace-panel .table-header { align-items: center; gap: 12px; }
 .workspace-modebar > .tabs { flex-wrap: wrap; }
 @media (max-width: 560px) { .workspace-modebar > .tabs { gap: 0; } .workspace-modebar > .tabs .tab-button { flex: 1; padding: 12px 8px; } }
+/* 編輯結構：與平常使用區隔的一條提示列。 */
+.building-bar { padding: 8px 12px; margin-bottom: 12px; border: 1px dashed var(--mint-dark); border-radius: 8px; background: var(--mint-soft); }
+.building-label { font-weight: 700; color: var(--mint-dark); }
+.toolbar-selection { align-self: center; color: var(--muted); font-size: 14px; }
+.grid-check { width: 15px; height: 15px; margin: 0 4px; vertical-align: middle; accent-color: var(--mint-dark); }
+.grid-open { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; }
 
 .workspace-modebar > .tabs { flex: 1; margin: 0; }
 .workspace-modebar { margin-bottom: 16px; }
@@ -1068,3 +1074,4 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .dash-card.dash-alert-on { border-color: #e9b4a8; background: #fff6f3; }
 .dash-card.dash-alert-on .dash-kpi strong { color: var(--danger); }
 .dash-card.dash-alert-off .dash-kpi strong { color: var(--muted); opacity: .55; }
+.relation-sentence { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--mint-soft); color: var(--mint-dark); font-size: 14px; }
