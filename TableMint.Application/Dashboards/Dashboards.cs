@@ -11,11 +11,17 @@ namespace TableMint.Application.Dashboards;
 // 數字與清單一律在讀取時由後端沿用報表與共用檢視的查詢重新計算，不快取也不寫回資料。
 //
 // 區塊類型：kpi 數字卡、bar 長條圖、list 清單（篩選＋排序＋顯示欄位，同共用檢視）、detail 明細（單筆詳情）。
-// FollowWidgetId：跟著同頁另一個清單選的那筆。清單以本表的連結欄（FollowFieldId）篩選；明細就是那一筆（同一張表）。
+// FollowWidgetId：跟著同頁另一個清單選的那筆。清單以本表的連結欄（FollowFieldId）篩選；
+// 明細沒有 FollowFieldId 時就是那一筆（同一張表），有的話是那一筆的連結欄（在對方清單的表上）指到的資料（例如品項的商品）。
+// LinkedColumns：清單直接顯示連結對方表的欄位（例如「商品 › 現有庫存」），不必先在資料表加帶入欄。
 public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid TableId, IReadOnlyList<ViewFilter>? Filters,
     string Metric, Guid? ValueFieldId = null, Guid? GroupFieldId = null, string Size = "small",
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
-    Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null);
+    Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null,
+    IReadOnlyList<LinkedColumn>? LinkedColumns = null);
+/// <param name="LinkFieldId">清單這張表的連結欄。</param>
+/// <param name="FieldId">連結對方表要顯示的欄位。</param>
+public sealed record LinkedColumn(Guid LinkFieldId, Guid FieldId);
 // Size：small／medium／wide／large＝三分之一／一半／三分之二／整列。Alert：數字卡「大於 0 時標示為提醒」。
 /// <param name="RoleIds">給哪些職務看；空的代表全部成員。</param>
 /// <param name="Position">工作區共用的頁面順序（管理者排）；也決定成員先進哪一頁。新頁面排最後。</param>
@@ -44,6 +50,9 @@ public sealed class DashboardManagement(
     RecordManagement records, IJobRoleRepository jobRoles, IPageViewerContext viewers)
 {
     public const int MaxWidgets = 24;
+    public const int MaxLinkedColumns = 8;
+    // 連結帶來的欄位只顯示使用者填的或算好存起來的值（帶入欄本身也是讀取時才算，不再往下串）。
+    private static readonly FieldType[] LinkedColumnTypes = [FieldType.Text, FieldType.Number, FieldType.Date, FieldType.SingleSelect, FieldType.Formula];
     private const int MaxText = 100;
 
     /// <summary>目前的人看得到的頁面。管理者帶 asRoleId 時只列這個職務看得到的（預覽）。</summary>
@@ -201,7 +210,14 @@ public sealed class DashboardManagement(
                 throw Invalid("A block can only follow another list block on the same page.");
             if (widget.Type == "detail")
             {
-                if (target.TableId != widget.TableId) throw Invalid("A detail block shows a record of the list it follows.");
+                if (widget.FollowFieldId is null)
+                {
+                    if (target.TableId != widget.TableId) throw Invalid("A detail block shows a record of the list it follows.");
+                    continue;
+                }
+                // 跟著選的那筆「連到的」資料：連結欄在對方清單的表上，指向明細這張表。
+                var source = schemas[target.TableId].Fields.SingleOrDefault(f => f.Id == widget.FollowFieldId && f.IsActive && f.Type == FieldType.Link);
+                if (source?.LinkedTableId != widget.TableId) throw Invalid("A detail block can follow a link of the followed list to this table.");
                 continue;
             }
             var link = schemas[widget.TableId].Fields.SingleOrDefault(f => f.Id == widget.FollowFieldId && f.IsActive && f.Type == FieldType.Link);
@@ -239,17 +255,18 @@ public sealed class DashboardManagement(
         if (widget.Type is "list" or "detail")
         {
             if (widget.ValueFieldId is not null || widget.GroupFieldId is not null) throw Invalid("List and detail blocks do not calculate values.");
-            if (widget.Type == "detail" && (filters.Count > 0 || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.FollowFieldId is not null))
+            if (widget.Type == "detail" && (filters.Count > 0 || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.LinkedColumns is { Count: > 0 }))
                 throw Invalid("A detail block only follows a list.");
             var sorts = widget.Type == "list" && widget.Sorts is { Count: > 0 } s ? s : null;
             var visible = widget.Type == "list" && widget.VisibleFieldIds is { Count: > 0 } v ? v : null;
             var listQuery = ViewQueryRules.Validate(table, new ViewDefinition(filters, sorts, visible));
-            if (widget.Type == "list" && widget.FollowWidgetId is null && widget.FollowFieldId is not null) throw Invalid("A link filter needs a followed list.");
-            return (widget with { Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null }, table, listQuery, null, null);
+            if (widget.FollowWidgetId is null && widget.FollowFieldId is not null) throw Invalid("A link filter needs a followed list.");
+            var linked = widget.Type == "list" ? await ValidateLinkedColumnsAsync(table, widget.LinkedColumns, token) : null;
+            return (widget with { Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null, LinkedColumns = linked }, table, listQuery, null, null);
         }
 
         if (widget.Metric is not ("count" or "sum" or "avg")) throw Invalid("Widget metric must be count, sum or avg.");
-        if (widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.FollowWidgetId is not null || widget.FollowFieldId is not null)
+        if (widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.FollowWidgetId is not null || widget.FollowFieldId is not null || widget.LinkedColumns is { Count: > 0 })
             throw Invalid("Charts do not list or follow records.");
         var query = ViewQueryRules.Validate(table, new ViewDefinition(filters));
 
@@ -278,7 +295,32 @@ public sealed class DashboardManagement(
                 ?? throw Invalid("Bar charts need an active text, select, link or date field of this table to group by.");
             groupKey = field.FieldKey;
         }
-        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null }, table, query, valueKey, groupKey);
+        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, LinkedColumns = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null }, table, query, valueKey, groupKey);
+    }
+
+    // 清單顯示連結對方表的欄位：連結欄要是這張表的連結，對方欄位要是可直接顯示的類型。
+    // 連結欄或對方欄位之後被刪除（停用或找不到）時直接略過，不讓整個頁面存不了；類型不對才拒絕。
+    private async Task<IReadOnlyList<LinkedColumn>?> ValidateLinkedColumnsAsync(Table table, IReadOnlyList<LinkedColumn>? columns, CancellationToken token)
+    {
+        if (columns is not { Count: > 0 }) return null;
+        if (columns.Count > MaxLinkedColumns) throw Invalid($"A list can show at most {MaxLinkedColumns} fields from linked tables.");
+        if (columns.Any(c => c is null) || columns.Distinct().Count() != columns.Count) throw Invalid("Linked columns must be distinct.");
+        var kept = new List<LinkedColumn>();
+        var targets = new Dictionary<Guid, Table?>();
+        foreach (var column in columns)
+        {
+            var link = table.Fields.SingleOrDefault(f => f.Id == column.LinkFieldId && f.IsActive);
+            if (link is null) continue;
+            if (link.Type != FieldType.Link || link.LinkedTableId is not { } targetId) throw Invalid("A linked column needs a link field of this table.");
+            if (!targets.TryGetValue(targetId, out var target))
+                targets[targetId] = target = await tables.GetAsync(tenant.TenantId, targetId, token);
+            var field = target?.Fields.SingleOrDefault(f => f.Id == column.FieldId && f.IsActive);
+            if (field is null) continue;
+            if (!LinkedColumnTypes.Contains(field.Type))
+                throw Invalid("A linked column must show a text, number, date, select or formula field of the linked table.");
+            kept.Add(column);
+        }
+        return kept.Count > 0 ? kept : null;
     }
 
     private static RequestValidationException Invalid(string message) => new("invalid_dashboard_widget", message);

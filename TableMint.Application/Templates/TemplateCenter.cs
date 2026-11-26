@@ -209,14 +209,23 @@ public sealed class TemplateCenter(
     }
 
     // 範本區塊 → 頁面區塊：代號換成實際 Id；「跟著」以同頁區塊的 Key 對應新產生的區塊 Id。
+    // 明細的 FollowField 是對方清單那張表的連結欄（跟著選的那筆連到的資料）；清單的 FollowField 在自己這張表。
     private static DashboardWidget[] Widgets(IReadOnlyList<TemplateWidget> widgets, IReadOnlyDictionary<string, TableView> created)
     {
         var ids = widgets.Select(widget => (widget, id: Guid.NewGuid())).ToArray();
         Guid? FollowId(string? key) => key is null ? null : ids.Single(pair => pair.widget.Key == key).id;
+        TableView FollowTable(TemplateWidget widget) => created[ids.Single(pair => pair.widget.Key == widget.Follow).widget.Table];
+        LinkedColumn Linked(TableView table, TemplateLinkedColumn column)
+        {
+            var link = Field(table, column.Link);
+            var target = created.Values.Single(candidate => candidate.Id == link.LinkedTableId);
+            return new LinkedColumn(link.Id, Field(target, column.Field).Id);
+        }
         return ids.Select(pair =>
         {
             var (widget, id) = pair;
             var table = created[widget.Table];
+            var followFieldTable = widget.Type == "detail" && widget.Follow is not null ? FollowTable(widget) : table;
             return new DashboardWidget(id, widget.Type, widget.Title, table.Id,
                 widget.Filters?.Select(filter => new ViewFilter(Field(table, filter.Field).Id, filter.Operator,
                     filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
@@ -227,8 +236,9 @@ public sealed class TemplateCenter(
                 widget.Sorts?.Select(sort => new ViewSort(Field(table, sort.Field).Id, sort.Direction)).ToArray(),
                 widget.Columns?.Select(column => Field(table, column).Id).ToArray(),
                 FollowId(widget.Follow),
-                widget.FollowField is null ? null : Field(table, widget.FollowField).Id,
-                widget.Alert ? true : null);
+                widget.FollowField is null ? null : Field(followFieldTable, widget.FollowField).Id,
+                widget.Alert ? true : null,
+                widget.Linked?.Select(column => Linked(table, column)).ToArray());
         }).ToArray();
     }
 

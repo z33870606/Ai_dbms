@@ -5,7 +5,7 @@ import { confirmAction, store } from '../store';
 import { operators, operatorNames } from '../viewQuery';
 import LinkPicker from './LinkPicker.vue';
 import {
-  chartTypes, filterFields, followLinks, groupFields, listColumns, newWidget, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
+  chartTypes, detailLinks, filterFields, followLinks, groupFields, linkedChoices, linkedColumnDefs, listColumns, MAX_LINKED_COLUMNS, newWidget, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
 } from '../dashboard';
 import SidePanel from './SidePanel.vue';
 import DashboardWidget from './DashboardWidget.vue';
@@ -20,7 +20,9 @@ const emit = defineEmits(['apply', 'close']);
 // 新區塊預設沿用上一個區塊的資料表，連續加同一張表時不必每次重選。
 const copy = props.widget ? JSON.parse(JSON.stringify(props.widget)) : null;
 const initial = copy
-  ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null, alert: !!copy.alert }
+  ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null, alert: !!copy.alert,
+    // 已刪除的連結欄或對方欄位不留在草稿裡（畫面上也勾不掉它）。
+    linkedColumns: linkedColumnDefs(copy, store.tables.find(t => t.id === copy.tableId), store.tables).map(d => ({ linkFieldId: d.link.id, fieldId: d.field.id })) }
   : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
 const draft = ref(initial);
 const baseline = JSON.stringify(initial);
@@ -54,6 +56,7 @@ function changeTable() {
   draft.value.groupFieldId = draft.value.type === 'bar' ? newWidget('bar', table.value).groupFieldId : null;
   draft.value.visibleFieldIds = draft.value.type === 'list' ? listColumns(null, table.value).map(f => f.id) : [];
   draft.value.followFieldId = links.value[0]?.id || null;
+  draft.value.linkedColumns = [];
   if (draft.value.metric !== 'count' && !numeric.value.length) draft.value.metric = 'count';
   loadViews();
 }
@@ -65,12 +68,31 @@ function changeType(type) {
   if (type === 'list' && !draft.value.visibleFieldIds?.length) draft.value.visibleFieldIds = fresh.visibleFieldIds;
   if (chartTypes.includes(type)) { draft.value.followWidgetId = null; draft.value.followFieldId = null; draft.value.sorts = []; }
   else draft.value.metric = 'count';
-  if (type === 'detail') { draft.value.filters = []; draft.value.sorts = []; if (!draft.value.followWidgetId && lists.value.length) changeFollow(lists.value[0].id); else if (followed.value) draft.value.tableId = followed.value.tableId; }
+  if (type === 'detail') { draft.value.filters = []; draft.value.sorts = []; draft.value.followFieldId = null; draft.value.linkedColumns = []; if (!draft.value.followWidgetId && lists.value.length) changeFollow(lists.value[0].id); else if (followed.value) draft.value.tableId = followed.value.tableId; }
 }
 function changeFollow(id) {
   draft.value.followWidgetId = id || null;
-  if (draft.value.type === 'detail' && followed.value) draft.value.tableId = followed.value.tableId;
+  if (draft.value.type === 'detail') {
+    // 換清單時先回到「選的那筆」；要看那筆連到的資料再從下面選。
+    if (followed.value) draft.value.tableId = followed.value.tableId;
+    draft.value.followFieldId = null;
+    return;
+  }
   draft.value.followFieldId = id ? links.value[0]?.id || null : null;
+}
+// 明細顯示哪一筆：選的那筆，或那筆的某個連結欄連到的資料（例如品項的商品）。
+const detailTargets = computed(() => detailLinks(followedTable.value));
+function changeDetailTarget(linkId) {
+  const link = detailTargets.value.find(f => f.id === linkId);
+  draft.value.followFieldId = link?.id || null;
+  draft.value.tableId = link ? link.linkedTableId : followed.value?.tableId || draft.value.tableId;
+}
+// 清單：連結帶來的欄位（不必先在資料表加帶入欄）。
+const linkChoices = computed(() => linkedChoices(table.value, store.tables));
+const hasLinked = (linkId, fieldId) => (draft.value.linkedColumns || []).some(c => c.linkFieldId === linkId && c.fieldId === fieldId);
+function toggleLinked(linkId, fieldId, on) {
+  const rest = (draft.value.linkedColumns || []).filter(c => !(c.linkFieldId === linkId && c.fieldId === fieldId));
+  draft.value.linkedColumns = on ? [...rest, { linkFieldId: linkId, fieldId }] : rest;
 }
 function changeMetric() {
   if (draft.value.metric === 'count') draft.value.valueFieldId = null;
@@ -143,6 +165,12 @@ defineExpose({ requestClose });
         <label v-else class="form-field">跟著哪個清單
           <select class="form-select" :value="draft.followWidgetId || ''" @change="changeFollow($event.target.value)">
             <option v-for="w in lists" :key="w.id" :value="w.id">{{ w.title }}</option>
+          </select>
+        </label>
+        <label v-if="lists.length && detailTargets.length" class="form-field">顯示
+          <select class="form-select" :value="draft.followFieldId || ''" @change="changeDetailTarget($event.target.value)">
+            <option value="">選的那筆{{ followedTable ? `（${followedTable.name}）` : '' }}</option>
+            <option v-for="f in detailTargets" :key="f.id" :value="f.id">選的那筆的「{{ f.label }}」（{{ store.tables.find(t => t.id === f.linkedTableId)?.name || '' }}）</option>
           </select>
         </label>
       </template>
@@ -228,6 +256,14 @@ defineExpose({ requestClose });
             <legend>顯示欄位</legend>
             <label v-for="f in activeFields" :key="f.id" class="required-check">
               <input type="checkbox" :checked="draft.visibleFieldIds?.includes(f.id)" @change="toggleColumn(f.id, $event.target.checked)"> <span>{{ f.label }}</span>
+            </label>
+          </fieldset>
+          <fieldset v-for="choice in linkChoices" :key="choice.link.id" class="dash-editor-columns">
+            <legend>從「{{ choice.link.label }}」帶來</legend>
+            <label v-for="f in choice.fields" :key="f.id" class="required-check">
+              <input type="checkbox" :checked="hasLinked(choice.link.id, f.id)"
+                :disabled="!hasLinked(choice.link.id, f.id) && (draft.linkedColumns || []).length >= MAX_LINKED_COLUMNS"
+                @change="toggleLinked(choice.link.id, f.id, $event.target.checked)"> <span>{{ f.label }}</span>
             </label>
           </fieldset>
         </template>

@@ -76,7 +76,7 @@ public sealed record TemplateView(
 
 /// <summary>
 /// 範本頁面上的區塊；欄位以範本欄位代號表示，套用時換成實際 Id，經頁面相同驗證。
-/// <paramref name="Key"/> 供同頁其他區塊以 <paramref name="Follow"/> 跟著；<paramref name="FollowField"/> 是本表指向對方表的連結欄（明細不用填）。
+/// <paramref name="Key"/> 供同頁其他區塊以 <paramref name="Follow"/> 跟著；<paramref name="FollowField"/> 是清單本表指向對方表的連結欄；明細不填＝顯示選的那筆，填了＝對方清單那張表的連結欄指到的資料。<paramref name="Linked"/> 是清單顯示連結對方表的欄位。
 /// </summary>
 public sealed record TemplateWidget(
     string Table,
@@ -92,7 +92,11 @@ public sealed record TemplateWidget(
     IReadOnlyList<string>? Columns = null,
     string? Follow = null,
     string? FollowField = null,
-    bool Alert = false);
+    bool Alert = false,
+    IReadOnlyList<TemplateLinkedColumn>? Linked = null);
+
+/// <summary>清單顯示連結對方表的欄位：本表的連結欄代號與對方表的欄位代號。</summary>
+public sealed record TemplateLinkedColumn(string Link, string Field);
 
 /// <summary>範例資料的日期：套用當天（台灣時間）往前或往後幾天，讓「今天的出貨單」一套用就有資料。</summary>
 public sealed record TemplateDays(int FromToday);

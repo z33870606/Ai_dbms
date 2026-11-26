@@ -1075,3 +1075,4 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .dash-card.dash-alert-on .dash-kpi strong { color: var(--danger); }
 .dash-card.dash-alert-off .dash-kpi strong { color: var(--muted); opacity: .55; }
 .relation-sentence { margin: 10px 0 0; padding: 8px 10px; border-radius: 6px; background: var(--mint-soft); color: var(--mint-dark); font-size: 14px; }
+.list-block-table th.list-linked { color: var(--mint-dark); }

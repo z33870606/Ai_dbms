@@ -31,6 +31,53 @@ export function listColumns(widget, table) {
   return chosen.length ? chosen : active.slice(0, 6);
 }
 
+// ---- 連結帶來的欄位：清單直接顯示連結對方表的欄位（例如「商品 › 現有庫存」），不必先在資料表加帶入欄 ----
+export const MAX_LINKED_COLUMNS = 8;
+/** 可以從連結對方表帶來顯示的欄位類型（與後端相同；帶入欄是讀取時才算的，不再往下串）。 */
+export const linkedFieldTypes = ['text', 'number', 'date', 'singleSelect', 'formula'];
+const tableById = (tables, id) => (tables || []).find(t => t.id === id) || null;
+
+/** 這張表每個連結欄可以帶來的欄位：[{ link, target, fields }]，對方表讀不到的略過。 */
+export function linkedChoices(table, tables) {
+  return (table?.fields || []).filter(f => f.isActive && f.type === 'link' && f.linkedTableId).map(link => {
+    const target = tableById(tables, link.linkedTableId);
+    return { link, target, fields: (target?.fields || []).filter(f => f.isActive && linkedFieldTypes.includes(f.type)) };
+  }).filter(choice => choice.target && choice.fields.length);
+}
+
+/** 區塊設定的連結帶來欄位，轉成可顯示的定義；連結欄或對方欄位已刪除的略過。 */
+export function linkedColumnDefs(widget, table, tables) {
+  return (widget?.linkedColumns || []).map(column => {
+    const link = (table?.fields || []).find(f => f.id === column.linkFieldId && f.isActive && f.type === 'link');
+    const target = tableById(tables, link?.linkedTableId);
+    const field = (target?.fields || []).find(f => f.id === column.fieldId && f.isActive && linkedFieldTypes.includes(f.type));
+    return link && field ? { key: `${link.id}/${field.id}`, link, field, targetTableId: target.id, label: `${link.label} › ${field.label}` } : null;
+  }).filter(Boolean);
+}
+
+/** 清單的欄位順序：連結帶來的欄位緊接在它的連結欄後面；連結欄沒顯示時放最後。 */
+export function listEntries(widget, table, tables) {
+  const fields = listColumns(widget, table);
+  const linked = linkedColumnDefs(widget, table, tables);
+  const entries = [];
+  for (const field of fields) {
+    entries.push({ key: field.id, field });
+    for (const def of linked.filter(d => d.link.id === field.id)) entries.push({ key: def.key, field: def.field, linked: def });
+  }
+  for (const def of linked.filter(d => !fields.some(f => f.id === d.link.id))) entries.push({ key: def.key, field: def.field, linked: def });
+  return entries;
+}
+
+/** 連結帶來的值寫成文字：單選顯示選項名稱，計算欄照小數位數。 */
+export function linkedText(field, value) {
+  if (value == null || value === '') return '';
+  if (field.type === 'singleSelect') return field.options?.find(o => o.value === value)?.label ?? String(value);
+  return fixedNumber(field, value);
+}
+
+/** 明細可以跟著的：選的那筆（同一張表），或選的那筆連到的資料（對方清單那張表的連結欄）。 */
+export const detailLinks = followedTable => (followedTable?.fields || []).filter(f => f.isActive && f.type === 'link' && f.linkedTableId);
+
 /** 這個清單要跟著的另一個清單：可選的連結欄（本表指向對方表）。 */
 export const followLinks = (table, targetTableId) =>
   (table?.fields || []).filter(f => f.isActive && f.type === 'link' && f.linkedTableId === targetTableId);
@@ -41,7 +88,7 @@ export function newWidget(type, table) {
     groupFieldId: type === 'bar' ? (groupFields(table).find(f => f.type === 'singleSelect') || groupFields(table)[0])?.id || null : null,
     size: type === 'kpi' ? 'small' : type === 'bar' ? 'medium' : 'medium',
     sorts: [], visibleFieldIds: type === 'list' ? listColumns(null, table).map(f => f.id) : [],
-    followWidgetId: null, followFieldId: null, alert: false,
+    followWidgetId: null, followFieldId: null, alert: false, linkedColumns: [],
   };
 }
 
@@ -81,6 +128,8 @@ export function widgetPayload(widget, table) {
   const follow = { followWidgetId: widget.followWidgetId || null, followFieldId: null };
   if (widget.type === 'detail') {
     if (!follow.followWidgetId) throw new Error('明細要跟著一個清單');
+    // 跟著選的那筆連到的資料（例如品項的商品）：連結欄在對方清單那張表上，由後端再驗證指向這張表。
+    follow.followFieldId = widget.followFieldId || null;
     return { id: widget.id, type: 'detail', title, tableId: table.id, filters: [], metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts: null, visibleFieldIds: null, ...follow };
   }
   if (widget.type === 'list') {
@@ -93,7 +142,10 @@ export function widgetPayload(widget, table) {
     const active = (table.fields || []).filter(f => f.isActive);
     const visibleFieldIds = (widget.visibleFieldIds || []).filter(id => active.some(f => f.id === id));
     if (!visibleFieldIds.length) throw new Error('清單至少顯示一個欄位');
-    return { id: widget.id, type: 'list', title, tableId: table.id, filters, metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts, visibleFieldIds, ...follow };
+    const linkedColumns = (widget.linkedColumns || []).map(c => ({ linkFieldId: c.linkFieldId, fieldId: c.fieldId }));
+    if (linkedColumns.length > MAX_LINKED_COLUMNS) throw new Error(`連結帶來的欄位最多 ${MAX_LINKED_COLUMNS} 個`);
+    return { id: widget.id, type: 'list', title, tableId: table.id, filters, metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts, visibleFieldIds, ...follow,
+      linkedColumns: linkedColumns.length ? linkedColumns : null };
   }
   let valueFieldId = null, groupFieldId = null;
   if (widget.metric !== 'count') {
@@ -117,7 +169,10 @@ export function widgetProblem(widget, tables) {
   if (widget.groupFieldId && !active(widget.groupFieldId)) return '分組欄位已刪除';
   if ((widget.filters || []).some(f => !active(f.fieldId))) return '篩選條件的欄位已刪除';
   if ((widget.sorts || []).some(s => !active(s.fieldId))) return '排序的欄位已刪除';
-  if (widget.followFieldId && !active(widget.followFieldId)) return '跟著用的連結欄已刪除';
+  // 明細跟著的連結欄在對方清單那張表上，所以在所有表裡找。
+  const anyActive = id => tables.some(t => t.fields.some(f => f.id === id && f.isActive));
+  if (widget.followFieldId && !anyActive(widget.followFieldId)) return '跟著用的連結欄已刪除';
+  // 連結帶來的欄位被刪掉時不算問題：清單直接不顯示那欄，下次儲存時後端也會略過。
   return '';
 }
 
@@ -139,10 +194,13 @@ export function filterText(filters, table, names = {}) {
   }).filter(Boolean).join('、');
 }
 
-export function describeWidget(widget, table, followTitle = '', names = {}) {
+export function describeWidget(widget, table, followTitle = '', names = {}, followLinkLabel = '') {
   if (!table) return '';
   const parts = [table.name];
-  if (widget.type === 'detail') return followTitle ? `${table.name} · 「${followTitle}」選的那筆` : table.name;
+  if (widget.type === 'detail') {
+    if (!followTitle) return table.name;
+    return followLinkLabel ? `${table.name} · 「${followTitle}」選的那筆的${followLinkLabel}` : `${table.name} · 「${followTitle}」選的那筆`;
+  }
   if (followTitle) parts.push(`跟著「${followTitle}」`);
   parts.push(filterText(widget.filters, table, names) || '全部資料');
   if (widget.metric === 'avg') parts.push('空白不計入平均');

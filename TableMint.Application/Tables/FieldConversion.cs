@@ -191,9 +191,12 @@ public sealed class FieldConversion(
 
         foreach (var dashboard in await dashboards.ListAsync(tenant.TenantId, token))
         {
-            if (dashboard.Widgets.Any(w => w.TableId == table.Id &&
-                    (w.ValueFieldId == field.Id || w.GroupFieldId == field.Id || w.FollowFieldId == field.Id ||
-                     w.Filters?.Any(f => f.FieldId == field.Id) == true || w.Sorts?.Any(s => s.FieldId == field.Id) == true)))
+            // 明細跟著的連結欄在對方清單的表上；連結帶來的欄位在對方表上：欄位 Id 全域唯一，直接比對。
+            if (dashboard.Widgets.Any(w => (w.TableId == table.Id &&
+                    (w.ValueFieldId == field.Id || w.GroupFieldId == field.Id ||
+                     w.Filters?.Any(f => f.FieldId == field.Id) == true || w.Sorts?.Any(s => s.FieldId == field.Id) == true)) ||
+                    w.FollowFieldId == field.Id ||
+                    w.LinkedColumns?.Any(c => c.LinkFieldId == field.Id || c.FieldId == field.Id) == true))
                 Add("dashboard", dashboard.Name);
         }
 

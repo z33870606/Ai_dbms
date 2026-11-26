@@ -84,3 +84,56 @@ test('moving widgets swaps neighbours and ignores moves past the ends', () => {
   assert.deepEqual(moveItem(['a', 'b', 'c'], 0, -1), ['a', 'b', 'c']);
   assert.deepEqual(moveItem(['a', 'b', 'c'], 2, 1), ['a', 'b', 'c']);
 });
+
+// 連結帶來的欄位：出貨品項 → 商品。
+const products = {
+  id: 'p', name: '商品',
+  fields: [
+    { id: 'p-name', label: '名稱', type: 'text', isActive: true },
+    { id: 'p-stock', label: '現有庫存', type: 'number', isActive: true },
+    { id: 'p-kind', label: '類別', type: 'singleSelect', isActive: true, options: [{ value: 'a', label: '文具' }] },
+    { id: 'p-sup', label: '供應商名稱', type: 'lookup', isActive: true },
+    { id: 'p-gone', label: '舊欄', type: 'number', isActive: false },
+  ],
+};
+const lines = {
+  id: 'l', name: '出貨品項',
+  fields: [
+    { id: 'l-qty', label: '數量', type: 'number', isActive: true },
+    { id: 'l-product', label: '商品', type: 'link', linkedTableId: 'p', isActive: true },
+  ],
+};
+const allTables = [products, lines];
+
+test('a list offers plain fields of each linked table and puts them right after their link', async () => {
+  const { linkedChoices, listEntries } = await import('./dashboard.js');
+  const [choice] = linkedChoices(lines, allTables);
+  assert.equal(choice.link.id, 'l-product');
+  assert.deepEqual(choice.fields.map(f => f.id), ['p-name', 'p-stock', 'p-kind']); // 不含帶入欄與停用欄
+  const widget = { visibleFieldIds: ['l-product', 'l-qty'], linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-stock' }, { linkFieldId: 'l-product', fieldId: 'p-gone' }] };
+  assert.deepEqual(listEntries(widget, lines, allTables).map(e => e.linked?.label || e.field.label), ['商品', '商品 › 現有庫存', '數量']);
+  // 連結欄沒顯示時，帶來的欄位放最後。
+  assert.deepEqual(listEntries({ ...widget, visibleFieldIds: ['l-qty'] }, lines, allTables).map(e => e.key), ['l-qty', 'l-product/p-stock']);
+});
+
+test('linked values are written like the source field and saved with the list', async () => {
+  const { linkedText } = await import('./dashboard.js');
+  assert.equal(linkedText(products.fields[2], 'a'), '文具');
+  assert.equal(linkedText({ type: 'formula', decimals: 1 }, 2), '2.0');
+  assert.equal(linkedText(products.fields[1], null), '');
+  const list = { ...newWidget('list', lines), visibleFieldIds: ['l-qty'], linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-stock' }] };
+  assert.deepEqual(widgetPayload(list, lines).linkedColumns, [{ linkFieldId: 'l-product', fieldId: 'p-stock' }]);
+  assert.equal(widgetPayload({ ...list, linkedColumns: [] }, lines).linkedColumns, null);
+  assert.throws(() => widgetPayload({ ...list, linkedColumns: Array.from({ length: 9 }, (_, i) => ({ linkFieldId: 'l-product', fieldId: `x${i}` })) }, lines), /最多 8/);
+});
+
+test('a detail can follow the record that the selected row links to', () => {
+  const detail = { ...newWidget('detail', products), followWidgetId: 'w-lines', followFieldId: 'l-product' };
+  assert.equal(widgetPayload(detail, products).followFieldId, 'l-product');
+  assert.equal(widgetPayload({ ...detail, followFieldId: null }, products).followFieldId, null);
+  // 跟著用的連結欄在對方表上：找得到就不是問題；刪了才提醒。
+  assert.equal(widgetProblem({ ...detail, tableId: 'p' }, allTables), '');
+  assert.equal(widgetProblem({ ...detail, tableId: 'p', followFieldId: 'missing' }, allTables), '跟著用的連結欄已刪除');
+  // 連結帶來的欄位被刪掉：清單照常顯示其他欄，不擋整個區塊。
+  assert.equal(widgetProblem({ type: 'list', tableId: 'l', linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-gone' }] }, allTables), '');
+});

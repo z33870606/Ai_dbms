@@ -2,8 +2,9 @@
 import { computed, ref, watch } from 'vue';
 import { api } from '../api';
 import { fixedNumber } from '../fieldTypes';
-import { fetchRecordNames } from '../linkNames';
-import { LIST_PAGE_SIZE, listColumns } from '../dashboard';
+import { fetchLinkedRecords, fetchRecordNames } from '../linkNames';
+import { LIST_PAGE_SIZE, linkedText, listEntries } from '../dashboard';
+import { store } from '../store';
 
 // 頁面上的清單：篩選、排序、筆數與分頁都由後端算（頁面 API 會先檢查這個人看得到這頁）。
 // 點一列＝選這筆（跟著它的明細與清單會換）；雙擊或「開啟」打開單筆詳情。
@@ -15,7 +16,10 @@ const props = defineProps({
 });
 const emit = defineEmits(['select', 'open', 'loaded']);
 const rows = ref([]), total = ref(0), page = ref(1), loading = ref(false), error = ref(''), names = ref({});
-const columns = computed(() => listColumns(props.widget, props.table));
+// 欄位：這張表的欄位，加上「連結帶來的欄位」（緊接在連結欄後面，值從連到的那筆讀）。
+const entries = computed(() => listEntries(props.widget, props.table, store.tables));
+const columns = computed(() => entries.value.filter(entry => !entry.linked).map(entry => entry.field));
+const linkedRecords = ref({}); // 連結欄 Id → { 資料 Id → 資料 }
 const pages = computed(() => Math.max(1, Math.ceil(total.value / LIST_PAGE_SIZE)));
 const waiting = computed(() => props.following && !props.followRecordId && !props.preview);
 
@@ -34,7 +38,9 @@ async function load() {
     if (current !== seq) return;
     rows.value = result.items; total.value = result.totalCount;
     emit('loaded', result.items);
-    names.value = await linkNames(result.items);
+    const [found, linked] = await Promise.all([linkNames(result.items), loadLinked(result.items)]);
+    if (current !== seq) return;
+    names.value = found; linkedRecords.value = linked;
   } catch (caught) {
     if (current === seq) { error.value = caught.message; rows.value = []; emit('loaded', []); }
   } finally { if (current === seq) loading.value = false; }
@@ -50,6 +56,20 @@ async function linkNames(items) {
     }
   } catch { /* 名稱讀不到時顯示「…」 */ }
   return found;
+}
+
+// 連結帶來的欄位：每個連結欄讀一次它連到的那幾筆。讀不到時那幾格空白，不影響清單。
+async function loadLinked(items) {
+  const found = {};
+  const links = [...new Map(entries.value.filter(e => e.linked).map(e => [e.linked.link.id, e.linked])).values()];
+  try {
+    for (const def of links) found[def.link.id] = await fetchLinkedRecords(def.targetTableId, items.map(r => r.data?.[def.link.fieldKey]));
+  } catch { /* 讀不到時空白 */ }
+  return found;
+}
+function linkedCell(record, def) {
+  const target = linkedRecords.value[def.link.id]?.[record.data?.[def.link.fieldKey]];
+  return target ? linkedText(def.field, target.data?.[def.field.fieldKey]) : '';
 }
 
 function cell(record, field) {
@@ -79,11 +99,11 @@ function keySelect(event, record) {
     <p v-else-if="!loading && !rows.length" class="dash-state">沒有符合條件的資料</p>
     <div v-else class="list-block-scroll">
       <table class="list-block-table">
-        <thead><tr><th v-for="field in columns" :key="field.id" :class="{ num: numeric(field) }" scope="col">{{ field.label }}</th><th class="list-open-col"><span class="visually-hidden">開啟</span></th></tr></thead>
+        <thead><tr><th v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-linked': entry.linked }" scope="col">{{ entry.linked ? entry.linked.label : entry.field.label }}</th><th class="list-open-col"><span class="visually-hidden">開啟</span></th></tr></thead>
         <tbody>
           <tr v-for="record in rows" :key="record.id" :class="{ selected: record.id === selectedId }" tabindex="0" :aria-selected="record.id === selectedId"
             @click="emit('select', record.id)" @dblclick="emit('open', record.id)" @keydown="keySelect($event, record)">
-            <td v-for="field in columns" :key="field.id" :class="{ num: numeric(field) }">{{ cell(record, field) }}</td>
+            <td v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field) }">{{ entry.linked ? linkedCell(record, entry.linked) : cell(record, entry.field) }}</td>
             <td class="list-open-col"><button type="button" class="btn btn-sm btn-link" :aria-label="'開啟這筆'" title="開啟" @click.stop="emit('open', record.id)">↗</button></td>
           </tr>
         </tbody>

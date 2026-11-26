@@ -126,7 +126,12 @@ public static class TemplateCatalog
             [
                 new("shipments", "list", "今天的出貨單", Filters: [new("ship_date", "eq", "today")], Size: "medium", Key: "today",
                     Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id", "status", "item_count"]),
-                new("shipments", "detail", "出貨單明細", Size: "medium", Follow: "today"),
+                // 第一列：選出貨單、看它的品項與庫存（庫存從商品表帶來，出貨明細不必為了顯示加帶入欄）。
+                new("lines", "list", "出貨品項", Size: "medium", Key: "items", Follow: "today", FollowField: "shipment_id",
+                    Columns: ["product_id", "quantity"], Linked: [new("product_id", "on_hand"), new("product_id", "min_stock")]),
+                // 第二列：改出貨單（例如改成已出貨）；點一個品項，右邊是那個商品。
+                new("shipments", "detail", "出貨單明細", Size: "wide", Follow: "today"),
+                new("products", "detail", "商品庫存", Size: "small", Follow: "items", FollowField: "product_id"),
             ]),
         ]);
 

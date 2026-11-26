@@ -1,3 +1,4 @@
+using TableMint.Application.Dashboards;
 using TableMint.Application.Errors;
 using TableMint.Application.JobRoles;
 using TableMint.Infrastructure.Persistence;
@@ -47,6 +48,21 @@ public sealed class InventoryTemplateTests
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asWarehouse.ComputePageAsync(shippingPage.Id, default))).Code);
         var restock = pages.Single(p => p.Name == "倉管頁").Widgets.Single(w => w.Type == "list");
         Assert.Equal(3, (await asWarehouse.QueryListAsync(pages.Single(p => p.Name == "倉管頁").Id, restock.Id, new(), default)).TotalCount);
+
+        // 出貨頁：出貨品項跟著今天的出貨單，直接顯示商品的現有與最低庫存；點品項，商品庫存明細跟著那個商品。
+        var lines = tables.Single(t => t.Name == "出貨明細");
+        var items = shippingPage.Widgets.Single(w => w.Title == "出貨品項");
+        var product = lines.Fields.Single(f => f.FieldKey == "product_id").Id;
+        Assert.Equal([new LinkedColumn(product, products.Fields.Single(f => f.FieldKey == "on_hand").Id),
+            new LinkedColumn(product, products.Fields.Single(f => f.FieldKey == "min_stock").Id)], items.LinkedColumns);
+        var stock = shippingPage.Widgets.Single(w => w.Title == "商品庫存");
+        Assert.Equal((items.Id, product, products.Id), (stock.FollowWidgetId!.Value, stock.FollowFieldId!.Value, stock.TableId));
+
+        var asShipping = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(shipping.Id));
+        var sh001 = (await Records(db, tenant).ListAsync(main.Id, new())).Items
+            .Single(r => r.Data.GetProperty("ship_no").GetString() == "SH-001");
+        Assert.Equal(2, (await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(sh001.Id), default)).TotalCount);
+        Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asWarehouse.QueryListAsync(shippingPage.Id, items.Id, new(sh001.Id), default))).Code);
     }
 
     [Fact]

@@ -20,6 +20,8 @@ const results = ref({}), computing = ref(false), revision = ref(0);
 const saving = ref(false), editorTarget = ref(null), menuOpen = ref(false), rolesOpen = ref(false), roleDraft = ref([]);
 const nameDraft = ref(''), renaming = ref(false), nameInput = ref(null);
 const selection = ref({});
+// 每個清單目前這一頁的資料：明細跟著「選的那筆連到的資料」時，從這裡讀那筆的連結欄。
+const listRows = ref({});
 const detailRefs = new Map();
 const canManage = computed(() => canManageSchema());
 const widgets = computed(() => page.value?.widgets || []);
@@ -55,7 +57,7 @@ async function load() {
     else loadError.value = error.status === 404 ? '這個頁面已被刪除' : error.message;
   } finally { loading.value = false; }
 }
-watch(() => props.pageId, () => { selection.value = {}; editorTarget.value = null; renaming.value = false; load(); }, { immediate: true });
+watch(() => props.pageId, () => { selection.value = {}; listRows.value = {}; editorTarget.value = null; renaming.value = false; load(); }, { immediate: true });
 // 在別處（詳情面板）改了資料，清單與數字跟著重讀。
 watch(() => store.linkedRevision, () => { revision.value++; });
 
@@ -85,6 +87,16 @@ function dependents(id) {
   return found;
 }
 const followRecord = widget => widget.followWidgetId ? selection.value[widget.followWidgetId] || '' : '';
+const followLink = widget => widget.type === 'detail' && widget.followFieldId
+  ? tableOf(widgetById(widget.followWidgetId)?.tableId)?.fields.find(f => f.id === widget.followFieldId) || null : null;
+function detailRecord(widget) {
+  const selected = followRecord(widget);
+  const link = followLink(widget);
+  if (!widget.followFieldId || !selected) return selected;
+  const row = (listRows.value[widget.followWidgetId] || []).find(r => r.id === selected);
+  return link && row ? row.data?.[link.fieldKey] || '' : '';
+}
+const detailEmpty = widget => followRecord(widget) && followLink(widget) ? `選的那筆沒有填「${followLink(widget).label}」。` : '';
 async function select(widget, recordId) {
   if (selection.value[widget.id] === recordId) return;
   const drafts = dependents(widget.id).some(w => detailRefs.get(w.id)?.hasDraft());
@@ -93,6 +105,7 @@ async function select(widget, recordId) {
 }
 // 有東西跟著這個清單時，自動選第一筆，打開頁面就看得到內容。
 function loaded(widget, items) {
+  listRows.value = { ...listRows.value, [widget.id]: items };
   if (!followersOf(widget.id).length) return;
   const current = selection.value[widget.id];
   if (current && items.some(r => r.id === current)) return;
@@ -258,13 +271,13 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
                 <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)">×</button>
               </div>
             </header>
-            <p class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title, filterNames) || '資料表已刪除' }}</p>
+            <p class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title, filterNames, followLink(widget)?.label) || '資料表已刪除' }}</p>
             <p v-if="widgetProblem(widget, store.tables)" class="dash-state dash-error" role="alert">{{ widgetProblem(widget, store.tables) }}</p>
             <ListBlock v-else-if="widget.type === 'list'" :page-id="page.id" :widget="widget" :table="tableOf(widget.tableId)"
               :following="!!widget.followWidgetId" :follow-record-id="followRecord(widget)" :selected-id="selection[widget.id] || ''" :revision="revision"
               @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" />
             <DetailBlock v-else :ref="el => el ? detailRefs.set(widget.id, el) : detailRefs.delete(widget.id)"
-              :table-id="widget.tableId" :record-id="followRecord(widget)" @changed="revision++" @open-source="emit('open-record', $event)" />
+              :table-id="widget.tableId" :record-id="detailRecord(widget)" :empty-text="detailEmpty(widget)" @changed="revision++" @open-source="emit('open-record', $event)" />
           </article>
         </template>
       </div>

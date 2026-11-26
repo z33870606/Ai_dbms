@@ -16,3 +16,17 @@ export async function fetchRecordNames(tableId, ids) {
   for (const id of wanted) if (!names[id]) names[id] = '（已刪除的資料）';
   return names;
 }
+
+// 頁面清單「連結帶來的欄位」：讀出連到的那幾筆（同一頁最多 20 筆，一次讀完），回傳 Id → 資料。
+// 與名稱一樣走資料表的 records?ids=，權限照資料表 API。
+export async function fetchLinkedRecords(tableId, ids) {
+  const wanted = [...new Set((ids || []).filter(Boolean))];
+  if (!tableId || !wanted.length) return {};
+  const found = {};
+  for (let start = 0; start < wanted.length; start += 100) {
+    const chunk = wanted.slice(start, start + 100);
+    const page = await api(`/api/tables/${tableId}/records?${buildQuery({ page: 1, pageSize: 100, ids: chunk.join(',') })}`);
+    for (const record of page.items) found[record.id] = record;
+  }
+  return found;
+}
