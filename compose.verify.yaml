@@ -1,9 +1,12 @@
-# 只供瀏覽器驗證用的免登入環境（與 8080 分開，資料庫也分開）。不放任何測試腳本。
+# 瀏覽器驗證用的免登入環境（與 8080 分開，資料庫也分開），以及後端自動化測試。
 #   啟動：docker compose -f compose.verify.yaml up --build -d
 #   開啟：http://localhost:5090 （啟動時建立「訂單管理」範例資料）
 #   切換身分：沒帶身分就是「本機管理者」；在成員面板邀請後，用 Cookie 或 API 標頭 X-Test-User=<使用者 Id> 扮成那位成員。
 #   工作區：和正式環境一樣可以建立、切換（X-Workspace-Id）、刪除與還原。
 #   停止：docker compose -f compose.verify.yaml down        （加 -v 會清掉驗證用資料庫）
+# 自動化測試（後端）：docker compose -f compose.verify.yaml run --rm tests
+#   測試用獨立的 tests-postgres（資料放記憶體，不碰 5090 與 8080 的資料庫）；清掉測試資料庫：
+#   docker compose -f compose.verify.yaml rm -sf tests-postgres
 name: tablemint-verify
 
 services:
@@ -42,5 +45,37 @@ services:
     ports:
       - "127.0.0.1:5090:8080"
 
+  tests-postgres:
+    image: postgres:17-alpine
+    profiles: ["tests"]
+    environment:
+      POSTGRES_USER: tablemint
+      POSTGRES_DB: tablemint_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+      # C 排序：測試一律用 Ordinal 比較，和正式環境的中文排序無關。
+      POSTGRES_INITDB_ARGS: "--locale=C --encoding=UTF8"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tablemint -d tablemint_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  tests:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    profiles: ["tests"]
+    depends_on:
+      tests-postgres:
+        condition: service_healthy
+    working_dir: /src
+    environment:
+      TABLEMINT_TEST_CONNECTION: Host=tests-postgres;Database=tablemint_test;Username=tablemint
+    volumes:
+      - .:/src:ro
+      - tablemint-test-nuget:/root/.nuget/packages
+    command: ["dotnet", "test", "TableMint.slnx", "--artifacts-path", "/tmp/art", "--nologo", "--logger", "console;verbosity=minimal"]
+
 volumes:
   tablemint-verify-postgres:
+  tablemint-test-nuget:
