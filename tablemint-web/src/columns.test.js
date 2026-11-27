@@ -69,3 +69,19 @@ describe('collapsing a link hides its lookup columns', () => {
   });
 
 });
+
+describe('name column and field order', async () => {
+  const { moveIdBefore, pinNameField } = await import('./columns.js');
+  const name = { id: 'name' }, qty = { id: 'qty' }, note = { id: 'note' };
+  it('always shows the name column first, even when it was hidden', () => {
+    assert.deepEqual(pinNameField([qty, name, note], name).map(f => f.id), ['name', 'qty', 'note']);
+    assert.deepEqual(pinNameField([qty, note], name).map(f => f.id), ['name', 'qty', 'note']);
+    assert.deepEqual(pinNameField([qty], null).map(f => f.id), ['qty']);
+  });
+  it('moves a field before another one', () => {
+    assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'c', 'a'), ['c', 'a', 'b']);
+    assert.deepEqual(moveIdBefore(['a', 'b', 'c'], 'a', 'c'), ['b', 'a', 'c']);
+    assert.deepEqual(moveIdBefore(['a', 'b'], 'a', 'missing'), ['b', 'a']);
+    assert.deepEqual(moveIdBefore(['a', 'b'], 'x', 'a'), ['a', 'b']);
+  });
+});

@@ -1,4 +1,5 @@
 <script setup>
+import AppIcon from './AppIcon.vue';
 import { computed, reactive, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
 import { canInlineEdit, parseInlineValue } from '../inlineValue';
@@ -524,7 +525,7 @@ watch(() => store.linkedRevision, () => {
     </div>
     <header class="subtable-head">
       <div>
-        <h3><span class="subtable-icon" aria-hidden="true">{{ reference ? '↗' : '▤' }}</span>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span>
+        <h3><span class="subtable-icon" aria-hidden="true"><AppIcon :name="reference ? 'link' : 'subtable'" /></span>{{ title }}<span v-if="countLabel" class="subtable-count">（{{ countLabel }}）</span>
         </h3>
         <p v-if="!live" class="subtable-note">儲存後一起建立</p>
       </div>

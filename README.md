@@ -14,7 +14,7 @@ TableMint 是通用的無程式碼資料平台，概念類似 Ragic 或 Airtable
 - **建立與匯入匯出**：應用範本、多檔 Excel／CSV 匯入建表、匯入到既有資料表、匯出 Excel。
 - **關聯圖、表單版面、簽核與自動化、修改紀錄與回收區、成員與權限**（權限在伺服器端檢查）。
 
-現況與下一步見 [ROADMAP.md](ROADMAP.md)，操作方式在 App 側欄「使用說明」。AI 仍屬規劃。
+現況與下一步見 [ROADMAP.md](ROADMAP.md)，操作方式在 App 右上「使用說明」。AI 仍屬規劃。
 
 ## 文件
 
@@ -65,7 +65,7 @@ Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migrati
 | 使用（Authgear 登入） | <http://localhost:8080> | Compose volume `tablemint-postgres` | `docker compose up --build -d` |
 | 瀏覽器驗證（免登入、範例資料） | <http://localhost:5090> | Compose volume `tablemint-verify-postgres` | `docker compose -f compose.verify.yaml up --build -d` |
 
-5090 只供開發時在瀏覽器確認畫面：沒帶身分就是「本機管理者」；在「成員與職務」產生邀請後，用 Cookie 或 API 標頭 `X-Test-User=<使用者 Id>` 扮成那位成員，再以 `POST /api/invitations/accept`（body：`{"token": "..."}`）加入（免登入時前端不會自動接受邀請連結）。可以和正式環境一樣建立、切換、刪除工作區；驗收時建立自己的測試工作區，做完刪除並永久刪除。不要對 8080 執行會寫資料的操作。
+5090 只供開發時在瀏覽器確認畫面：沒帶身分就是「本機管理者」；在上方「成員」區產生邀請後，用 Cookie 或 API 標頭 `X-Test-User=<使用者 Id>` 扮成那位成員，再以 `POST /api/invitations/accept`（body：`{"token": "..."}`）加入（免登入時前端不會自動接受邀請連結）。可以和正式環境一樣建立、切換、刪除工作區；驗收時建立自己的測試工作區，做完刪除並永久刪除。不要對 8080 執行會寫資料的操作。
 
 本機環境備註：這台 Windows 的「智慧型應用程式控制」會封鎖剛建好的 DLL（0x800711C7），所以後端在 Docker 裡建置與執行；Node 在 `%LOCALAPPDATA%\TableMintTools\node-v22.20.0-win-x64`。
 

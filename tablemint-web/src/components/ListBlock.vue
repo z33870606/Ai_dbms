@@ -5,6 +5,7 @@ import { fixedNumber } from '../fieldTypes';
 import { fetchLinkedRecords, fetchRecordNames } from '../linkNames';
 import { LIST_PAGE_SIZE, linkedText, listEntries } from '../dashboard';
 import { store } from '../store';
+import AppIcon from './AppIcon.vue';
 
 // 頁面上的清單：篩選、排序、筆數與分頁都由後端算（頁面 API 會先檢查這個人看得到這頁）。
 // 點一列＝選這筆（跟著它的明細與清單會換）；雙擊或「開啟」打開單筆詳情。
@@ -104,7 +105,7 @@ function keySelect(event, record) {
           <tr v-for="record in rows" :key="record.id" :class="{ selected: record.id === selectedId }" tabindex="0" :aria-selected="record.id === selectedId"
             @click="emit('select', record.id)" @dblclick="emit('open', record.id)" @keydown="keySelect($event, record)">
             <td v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field) }">{{ entry.linked ? linkedCell(record, entry.linked) : cell(record, entry.field) }}</td>
-            <td class="list-open-col"><button type="button" class="btn btn-sm btn-link" :aria-label="'開啟這筆'" title="開啟" @click.stop="emit('open', record.id)">↗</button></td>
+            <td class="list-open-col"><button type="button" class="btn btn-sm btn-link" :aria-label="'開啟這筆'" title="開啟" @click.stop="emit('open', record.id)"><AppIcon name="open" :size="14" /></button></td>
           </tr>
         </tbody>
       </table>

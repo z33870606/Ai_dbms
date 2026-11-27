@@ -17,6 +17,10 @@ const invite = ref(null); // { url, role, expiresAt }
 const isAdmin = computed(() => canManageSchema());
 const me = computed(() => store.user?.id);
 const dateText = value => new Date(value).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
+// 每個職務看得到哪些頁面：只給這個職務（或含它）的頁面，加上沒限定職務的共用頁面。
+const sharedPages = computed(() => store.pages.filter(page => !page.roleIds?.length).map(page => page.name));
+const pagesOf = roleId => store.pages.filter(page => page.roleIds?.includes(roleId)).map(page => page.name);
+const membersWith = roleId => members.value.filter(member => member.jobRoleIds?.includes(roleId)).length;
 
 async function load() {
   loading.value = true; loadError.value = '';
@@ -128,7 +132,7 @@ onMounted(load);
 </script>
 
 <template>
-  <div class="members-panel">
+  <div class="members-panel members-area">
     <p v-if="!store.authEnabled && !store.user?.id" class="small text-secondary">本機展示沒有登入，所有人都是管理者。</p>
     <p v-if="loading" role="status">讀取成員中…</p>
     <div v-else-if="loadError" class="alert alert-danger" role="alert">
@@ -136,6 +140,10 @@ onMounted(load);
     </div>
     <template v-else>
       <p v-if="message" class="text-danger" role="alert">{{ message }}</p>
+      <div class="members-grid">
+      <section class="members-card" aria-label="成員">
+        <h2 class="members-card-title">成員 <small>{{ members.length }} 人</small></h2>
+        <p class="members-card-hint">權限等級決定能改什麼；職務決定看得到哪些頁面。點職務切換。</p>
       <ul class="member-list">
         <li v-for="member in members" :key="member.userId">
           <span class="member-name">{{ member.displayName || '使用者' }}<template v-if="member.userId === me">（你）</template></span>
@@ -153,25 +161,32 @@ onMounted(load);
             :aria-label="`移除「${member.displayName || '使用者'}」`" @click="remove(member)">移除</button>
         </li>
       </ul>
+      </section>
 
-      <section v-if="isAdmin" class="mt-3" aria-label="職務">
-        <h3 class="h6">職務</h3>
-        <ul v-if="store.jobRoles.length" class="member-list">
-          <li v-for="item in store.jobRoles" :key="item.id">
-            <input class="form-control form-control-sm member-name" :value="item.name" maxlength="50" :aria-label="`職務名稱：${item.name}`" :disabled="busy"
-              @change="updateJobRole(item, { name: $event.target.value })" @keydown.enter.prevent="$event.target.blur()">
-            <label class="required-check"><input type="checkbox" :checked="item.canOpenTables" :disabled="busy" @change="updateJobRole(item, { canOpenTables: $event.target.checked })"> <span>也能開資料表</span></label>
-            <button class="btn btn-sm btn-outline-danger" type="button" :disabled="busy" :aria-label="`刪除職務「${item.name}」`" @click="removeJobRole(item)">刪除</button>
+      <section v-if="isAdmin" class="members-card" aria-label="職務">
+        <h2 class="members-card-title">職務 <small>{{ store.jobRoles.length }} 個</small></h2>
+        <ul v-if="store.jobRoles.length" class="role-cards">
+          <li v-for="item in store.jobRoles" :key="item.id" class="role-card">
+            <div class="role-card-head">
+              <input class="form-control form-control-sm" :value="item.name" maxlength="50" :aria-label="`職務名稱：${item.name}`" :disabled="busy"
+                @change="updateJobRole(item, { name: $event.target.value })" @keydown.enter.prevent="$event.target.blur()">
+              <span class="role-card-count">{{ membersWith(item.id) }} 人</span>
+              <button class="btn btn-sm btn-link text-danger" type="button" :disabled="busy" :aria-label="`刪除職務「${item.name}」`" @click="removeJobRole(item)">刪除</button>
+            </div>
+            <p class="role-card-pages"><b>看得到：</b>{{ [...pagesOf(item.id), ...sharedPages].join('、') || '還沒有頁面' }}</p>
+            <label class="required-check"><input type="checkbox" :checked="item.canOpenTables" :disabled="busy" @change="updateJobRole(item, { canOpenTables: $event.target.checked })"> <span>也能開「資料」區的資料表</span></label>
           </li>
         </ul>
+        <p v-else class="members-card-hint">還沒有職務。新增後，頁面可以設定「給哪些職務看」。</p>
         <form class="d-flex gap-2 mt-2" @submit.prevent="addJobRole">
           <input v-model="newRoleName" class="form-control w-auto" maxlength="50" placeholder="例如：倉管" aria-label="新職務名稱">
           <button class="btn btn-outline-secondary" type="submit" :disabled="busy || !newRoleName.trim()">新增職務</button>
         </form>
       </section>
+      </div>
 
-      <section v-if="isAdmin" class="mt-3">
-        <h3 class="h6">邀請</h3>
+      <section v-if="isAdmin" class="members-card mt-3" aria-label="邀請">
+        <h2 class="members-card-title">邀請新成員</h2>
         <div class="d-flex gap-2 align-items-center flex-wrap">
           <select v-model="role" class="form-select w-auto" aria-label="邀請的角色">
             <option v-for="item in roles" :key="item" :value="item">{{ roleNames[item] }}（{{ roleHints[item] }}）</option>

@@ -1,9 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, buildQuery } from '../api';
-import { collapsibleLinkIds, hideCollapsedLookups, toggleCollapsedLink, visibleFieldKeys } from '../columns';
+import { collapsibleLinkIds, hideCollapsedLookups, moveIdBefore, pinNameField, toggleCollapsedLink, visibleFieldKeys } from '../columns';
 import { keepSelected, toggleAllSelected, toggleSelected } from '../recordSelection';
-import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, getTable, loadTables, recordLabel, showToast, store } from '../store';
+import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, displayFieldOf, getTable, loadTables, recordLabel, showToast, store } from '../store';
 import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
 import { fieldSource } from '../fieldSource';
@@ -18,10 +18,9 @@ import RecordImportPanel from './RecordImportPanel.vue';
 
 const props = defineProps({
   table: { type: Object, required: true },
-  // 編輯結構時才出現新增欄位、欄位設定、子表格加總等建置工具。
-  building: { type: Boolean, default: false },
 });
-const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'add-link', 'field-menu', 'table-updated', 'open-dashboard']);
+const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'add-link', 'field-menu', 'table-updated', 'open-dashboard',
+  'delete-field', 'set-display', 'reorder-fields']);
 
 const page = ref(1);
 const pageSize = 50;
@@ -70,10 +69,23 @@ const reportDefinition = computed(() => ({
   ...(searchText.value ? { search: searchText.value } : {}),
 }));
 const pageCount = computed(() => Math.max(1, Math.ceil(total.value / pageSize)));
+// 名稱欄（別的表連過來時顯示這欄）固定在第一欄、一定顯示。
+const nameField = computed(() => displayFieldOf(props.table));
 const shownFields = computed(() => {
-  if (viewDefinition.value?.visibleFieldIds) return viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean);
-  return personalIds.value.map(id => fields.value.find(field => field.id === id)).filter(Boolean);
+  const chosen = viewDefinition.value?.visibleFieldIds
+    ? viewDefinition.value.visibleFieldIds.map(id => fields.value.find(f => f.id === id)).filter(Boolean)
+    : personalIds.value.map(id => fields.value.find(field => field.id === id)).filter(Boolean);
+  return pinNameField(chosen, nameField.value);
 });
+// 拖表頭換順序：管理者在「全部資料」時改的是這張表的欄位順序（大家預設看到的順序、表單預設順序）；
+// 選了檢視時改的是檢視；其他人改的是自己的顯示順序。
+function reorderColumn({ fieldId, beforeId }) {
+  viewPanel.value?.moveBefore(fieldId, beforeId);
+  if (!canManageSchema() || viewPanel.value?.isViewSelected()) return;
+  const ids = props.table.fields.filter(field => field.isActive).map(field => field.id);
+  const next = moveIdBefore(ids, fieldId, beforeId);
+  if (next.join(',') !== ids.join(',')) emit('reorder-fields', [...next, ...props.table.fields.filter(f => !f.isActive).map(f => f.id)]);
+}
 // 「全部資料」用個人顯示欄位，順序照個人設定（沒存過照欄位順序）。
 const personalIds = computed(() => {
   const keys = visibleFieldKeys(props.table.fields, storedKeys.value);
@@ -467,7 +479,6 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
           <button class="btn btn-link" type="button" @click="selectedIds = []">取消勾選</button>
         </template>
         <template v-else>
-          <slot name="extra" />
           <button v-if="canEditRecords()" class="btn btn-mint" type="button" @click="$emit('create')">＋ 新增{{ table.name }}</button>
         </template>
       </template>
@@ -508,7 +519,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         :field="inspectedField && (inspected.total ? totals : inspectedSource) ? inspectedField : null"
         :record="inspectedRecord"
         :total="inspected?.total && totals ? { value: totals.sums[inspectedField?.id], count: totals.count, filtered: totals.filtered } : null"
-        :can-manage="canManageSchema() && building"
+        :can-manage="canManageSchema()"
         :checking="sourceChecking"
         @edit="startCalc($event)"
         @settings="$emit('field-menu', $event)"
@@ -523,7 +534,8 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         :records="items"
         :labels="labels"
         :can-edit="canEditRecords()"
-        :can-add-field="canManageSchema() && building"
+        :can-add-field="canManageSchema()"
+        :name-field-id="nameField?.id || ''"
         :selectable="canEditRecords()"
         :selected-ids="selectedIds"
         @toggle-select="selectedIds = toggleSelected(selectedIds, $event)"
@@ -551,7 +563,10 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         @group="openGroup"
         :hidden-totals="hiddenTotals"
         :can-reorder="true"
-        @reorder="viewPanel?.moveBefore($event.fieldId, $event.beforeId)"
+        @reorder="reorderColumn"
+        @hide-field="viewPanel?.hideField($event.id)"
+        @set-name="$emit('set-display', $event.id)"
+        @delete-field="$emit('delete-field', $event)"
         :detail-columns="calc ? [] : detailColumns"
         @add-rollup="addRollupForCalc($event, false)"
         @toggle-total="toggleTotal"

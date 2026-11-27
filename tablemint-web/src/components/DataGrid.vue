@@ -18,6 +18,8 @@ import PastePreview from './PastePreview.vue';
 import { matchesFormat } from '../viewQuery';
 import { defaultValues, hiddenFieldIds, layoutItems } from '../formLayout';
 import { canDeleteRecord } from '../recordSelection';
+import { displayFieldTypes } from '../fieldBatch';
+import AppIcon from './AppIcon.vue';
 
 // 試算表式格線：單擊選取、雙擊／Enter 編輯、方向鍵移動、貼上預覽、底部草稿列。
 // 寫入沿用單筆 PATCH（同一筆依序送出）與批次 API（貼上），不在前端假裝原子性。
@@ -51,8 +53,10 @@ const props = defineProps({
   // 列首的勾選框（主格線、可編輯時）：勾了才出現「刪除所選」。
   selectable: { type: Boolean, default: false },
   selectedIds: { type: Array, default: () => [] },
+  // 名稱欄（別的表連過來時顯示這欄）：表頭標 ★，不能隱藏。
+  nameFieldId: { type: String, default: '' },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group', 'toggle-select', 'toggle-select-all']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group', 'toggle-select', 'toggle-select-all', 'hide-field', 'set-name', 'delete-field']);
 const selectableIds = computed(() => props.records.filter(canDeleteRecord).map(record => record.id));
 const allSelected = computed(() => selectableIds.value.length > 0 && selectableIds.value.every(id => props.selectedIds.includes(id)));
 const addMenu = ref(false);
@@ -80,20 +84,23 @@ function onHeaderClick(field, event) {
   if (canPick(field)) { emit('calc-pick', field); return; }
   if (props.calc || event?.target?.closest?.('.grid-resize, .grid-th-toggle, .grid-th-menu')) return;
   if (isComputed(field)) emit('inspect', { field, record: null });
-  if (canQuery(field) && event) {
+  if (hasMenu(field) && event) {
     const anchor = event.currentTarget.querySelector('.grid-th-menu') || event.currentTarget;
     headerMenu(field, { currentTarget: anchor }); // 同一欄再點一次就關閉
   }
 }
-// 表頭「⋯」：排序、篩選這欄，管理者另有修改算式／欄位設定。沒有排序篩選時直接開設定（子表格）。
+// 表頭選單：這一欄的事都在這裡——排序、篩選、分組、隱藏；管理者另有欄位設定、名稱欄、刪除。
+// 沒有選單可開時（子表格）直接開設定。
 const columnMenu = ref(null); // { field, style }
 const canQuery = field => props.canSortFilter && field.type !== 'lookup';
 function openSettings(field) {
   if (field.type === 'formula' && field.expression) emit('calc-edit', field);
   else emit('field-menu', field);
 }
+const hasMenu = field => canQuery(field) || (props.canAddField && props.canSortFilter);
+const canBeName = field => props.canAddField && displayFieldTypes.includes(field.type) && field.id !== props.nameFieldId;
 function headerMenu(field, event) {
-  if (!canQuery(field)) { openSettings(field); return; }
+  if (!hasMenu(field)) { openSettings(field); return; }
   if (columnMenu.value?.field.id === field.id) { columnMenu.value = null; return; }
   const rect = event.currentTarget.getBoundingClientRect();
   columnMenu.value = { field, style: { top: `${rect.bottom + 4}px`, left: `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px` } };
@@ -107,6 +114,9 @@ function chooseColumn(action) {
   else if (action === 'filter') emit('filter', field);
   else if (action === 'group') emit('group', field);
   else if (action === 'total') emit('toggle-total', field);
+  else if (action === 'hide') emit('hide-field', field);
+  else if (action === 'name') emit('set-name', field);
+  else if (action === 'delete') emit('delete-field', field);
   else openSettings(field);
 }
 function closeColumnMenu(event) { if (!event.target.closest?.('.grid-column-menu, .grid-th-menu, th.can-menu')) columnMenu.value = null; }
@@ -641,9 +651,9 @@ function cellClass(row, col) {
               <span v-else>#</span>
             </th>
             <th v-for="field in fields" :key="field.id" :style="columnStyle(field)" scope="col"
-              :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id, 'can-menu': !calc && canQuery(field) }"
+              :class="{ 'is-computed': isComputed(field), 'calc-pick': canPick(field), 'calc-dim': calc && !canPick(field) && !isCalcTarget(field), 'calc-target': isCalcTarget(field), 'src-ref': !calc && sourceRefs.includes(field.id), 'src-target': !calc && sourceTarget === field.id, 'can-menu': !calc && hasMenu(field) }"
               :title="canPick(field) ? `放入「${field.label}」` : isComputed(field) ? (field.type === 'formula' ? '自動計算' : '自動帶入') : undefined"
-              :draggable="canReorder && !calc ? 'true' : undefined" :data-drop="dragOver === field.id ? 'before' : undefined"
+              :draggable="canReorder && !calc && field.id !== nameFieldId ? 'true' : undefined" :data-drop="dragOver === field.id ? 'before' : undefined"
               @dragstart="headerDragStart(field, $event)" @dragend="draggingField = ''; dragOver = ''"
               @dragover="draggingField && ($event.preventDefault(), dragOver = field.id)" @dragleave="dragOver === field.id && (dragOver = '')" @drop.prevent="headerDrop(field)"
               @click="onHeaderClick(field, $event)">
@@ -654,21 +664,21 @@ function cellClass(row, col) {
                   :title="isCollapsed(field) ? '展開帶入欄位' : '收起帶入欄位'"
                   @click.stop="emit('toggle-link', field.id)">{{ isCollapsed(field) ? '▸' : '▾' }}</button>
                 <button v-if="canPick(field)" class="grid-th-label grid-th-pick" type="button" draggable="true" @dragstart="$event.dataTransfer.setData('text/plain', `[${field.label}]`)" @click.stop="onHeaderClick(field)">{{ field.label }}</button>
-                <span v-else class="grid-th-label" :title="field.label">{{ field.label }}</span>
+                <span v-else class="grid-th-label" :title="field.id === nameFieldId ? `${field.label}（名稱欄：別的表連到這裡時顯示這欄）` : field.label"><AppIcon v-if="field.id === nameFieldId" name="star" :size="12" class="grid-th-star" />{{ field.label }}</span>
                 <span v-if="!isComputed(field) && field.required" class="grid-th-required" title="必填">*</span>
                 <span v-if="sortState?.fieldId === field.id" class="grid-th-sort" :aria-label="sortState.direction === 'asc' ? '由小到大' : '由大到小'">{{ sortState.direction === 'asc' ? '▲' : '▼' }}</span>
-                <button v-if="showMenuButton(field)" class="grid-th-menu" type="button" :aria-label="`「${field.label}」選單`" :aria-haspopup="canQuery(field) ? 'menu' : undefined" :title="canQuery(field) ? '排序、篩選' : field.type === 'formula' && field.expression ? '修改算式' : '欄位設定'" @click.stop="headerMenu(field, $event)">⋯</button>
+                <button v-if="showMenuButton(field)" class="grid-th-menu" type="button" :aria-label="`「${field.label}」選單`" :aria-haspopup="hasMenu(field) ? 'menu' : undefined" :title="hasMenu(field) ? '這一欄的選單' : field.type === 'formula' && field.expression ? '修改算式' : '欄位設定'" @click.stop="headerMenu(field, $event)"><AppIcon name="chevron-down" :size="14" /></button>
               </span>
               <span class="grid-resize" title="拖曳調整欄寬" @mousedown="startResize($event, field)"></span>
             </th>
             <th v-for="child in detailColumns" :key="`d-${child.linkField.id}`" class="grid-detail-col" scope="col">
               <button v-if="canAddField && !calc" type="button" class="grid-detail-head" aria-haspopup="menu" :aria-expanded="String(detailMenu?.child === child)"
-                :title="`在這張表加「${child.table.name}」的加總或筆數`" @click="openDetailMenu(child, $event)">▤ {{ child.table.name }} ▾</button>
-              <span v-else class="grid-th-label">▤ {{ child.table.name }}</span>
+                :title="`在這張表加「${child.table.name}」的加總或筆數`" @click="openDetailMenu(child, $event)"><AppIcon name="subtable" :size="14" /> {{ child.table.name }} <AppIcon name="chevron-down" :size="12" /></button>
+              <span v-else class="grid-th-label"><AppIcon name="subtable" :size="14" /> {{ child.table.name }}</span>
             </th>
             <th v-if="calc && !calc.fieldId" class="calc-new-col is-computed" scope="col">{{ calc.name || '新計算欄' }}</th>
             <th v-if="canAddField" class="grid-addcol" scope="col">
-              <button ref="addButton" type="button" title="新增欄位" aria-label="新增欄位" aria-haspopup="menu" :aria-expanded="String(addMenu)" :disabled="!!calc" @click="toggleAddMenu">＋</button>
+              <button ref="addButton" type="button" title="新增欄位" aria-label="新增欄位" aria-haspopup="menu" :aria-expanded="String(addMenu)" :disabled="!!calc" @click="toggleAddMenu"><AppIcon name="plus" /></button>
               <div v-if="addMenu" class="grid-add-menu" :style="addMenuStyle" role="menu" @keydown.esc="addMenu = false">
                 <button type="button" role="menuitem" @click="chooseAdd('add-field')"><b>填文字、數字、日期或選項</b><small>一般欄位</small></button>
                 <button type="button" role="menuitem" @click="chooseAdd('add-link')"><b>每筆{{ table.name }}要選一筆別張表的資料</b><small>連結，例如選一位客戶</small></button>
@@ -686,7 +696,7 @@ function cellClass(row, col) {
                 <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 8.5 7.5M6.5 13.5h-4v-4M2.5 13.5l5-5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
               </button>
               <!-- 子表格（沒有勾選框）保留每列的刪除；主格線改成勾選後刪除。 -->
-              <button v-if="!selectable && canEdit && canDeleteRecord(record)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record, labels)}」`" @click="emit('delete', record)">×</button>
+              <button v-if="!selectable && canEdit && canDeleteRecord(record)" class="grid-delete" type="button" title="刪除這筆資料" :aria-label="`刪除「${recordLabel(table, record, labels)}」`" @click="emit('delete', record)"><AppIcon name="x" :size="14" /></button>
               <span v-if="approvalNames[record.approval?.state]" class="grid-approval" :data-state="record.approval.state">{{ approvalNames[record.approval.state] }}</span>
             </th>
             <td
@@ -710,7 +720,7 @@ function cellClass(row, col) {
               <template v-else>
                 <span v-if="field.type === 'link' && record.data?.[field.fieldKey] && !stateOf(row, col)" class="grid-link">
                   {{ shownValue(row, col) }}
-                  <button class="grid-link-open" type="button" title="開啟連結的資料" @click.stop="openLink(record, field)">↗</button>
+                  <button class="grid-link-open" type="button" title="開啟連結的資料" aria-label="開啟連結的資料" @click.stop="openLink(record, field)"><AppIcon name="link" :size="12" /></button>
                 </span>
                 <span v-else-if="field.type === 'singleSelect' && shownValue(row, col)" class="pill">{{ shownValue(row, col) }}</span>
                 <span v-else class="grid-value">{{ shownValue(row, col) }}</span>
@@ -720,7 +730,7 @@ function cellClass(row, col) {
               </template>
             </td>
             <td v-for="child in detailColumns" :key="`d-${child.linkField.id}`" class="grid-detail-col">
-              <button type="button" class="grid-detail-open" :aria-label="`打開「${recordLabel(table, record, labels)}」的${child.table.name}`" @click="emit('open', record)">▤ 開啟</button>
+              <button type="button" class="grid-detail-open" :aria-label="`打開「${recordLabel(table, record, labels)}」的${child.table.name}`" @click="emit('open', record)"><AppIcon name="subtable" :size="14" /> 開啟</button>
             </td>
             <td v-if="calc && !calc.fieldId" class="calc-new-col is-computed is-number">
               <span class="calc-cell" :class="{ bad: calcCell(record).bad }"><small v-if="calcCell(record).steps">{{ calcCell(record).steps }} =</small> {{ calcCell(record).text }}</span>
@@ -782,12 +792,20 @@ function cellClass(row, col) {
       </span>
     </div>
     <div v-if="columnMenu" class="grid-add-menu grid-column-menu" :style="columnMenu.style" role="menu" :aria-label="`「${columnMenu.field.label}」選單`" @keydown.esc="columnMenu = null">
-      <button type="button" role="menuitem" @click="chooseColumn('asc')">由小到大排序</button>
-      <button type="button" role="menuitem" @click="chooseColumn('desc')">由大到小排序</button>
-      <button type="button" role="menuitem" @click="chooseColumn('filter')">篩選這欄…</button>
-      <button type="button" role="menuitem" @click="chooseColumn('group')">分組統計…</button>
-      <button v-if="canAddField && ['number', 'formula'].includes(columnMenu.field.type)" type="button" role="menuitem" @click="chooseColumn('total')">{{ hiddenTotals.includes(columnMenu.field.id) ? '顯示合計' : '不顯示合計' }}</button>
-      <button v-if="canAddField" type="button" role="menuitem" @click="chooseColumn('settings')">{{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定' }}</button>
+      <template v-if="canQuery(columnMenu.field)">
+        <button type="button" role="menuitem" @click="chooseColumn('asc')"><AppIcon name="sort" :size="14" /> 由小到大排序</button>
+        <button type="button" role="menuitem" @click="chooseColumn('desc')"><AppIcon name="sort" :size="14" /> 由大到小排序</button>
+        <button type="button" role="menuitem" @click="chooseColumn('filter')"><AppIcon name="filter" :size="14" /> 篩選這欄…</button>
+        <button type="button" role="menuitem" @click="chooseColumn('group')"><AppIcon name="graph" :size="14" /> 分組統計…</button>
+      </template>
+      <button v-if="columnMenu.field.id !== nameFieldId" type="button" role="menuitem" @click="chooseColumn('hide')"><AppIcon name="eye" :size="14" /> 隱藏這欄</button>
+      <template v-if="canAddField">
+        <hr class="grid-menu-sep">
+        <button type="button" role="menuitem" @click="chooseColumn('settings')"><AppIcon name="pencil" :size="14" /> {{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定（名稱、類型、規則）' }}</button>
+        <button v-if="canBeName(columnMenu.field)" type="button" role="menuitem" @click="chooseColumn('name')"><AppIcon name="star" :size="14" /> 設為名稱欄<small>別的表連到這裡時顯示這欄</small></button>
+        <button v-if="['number', 'formula'].includes(columnMenu.field.type)" type="button" role="menuitem" @click="chooseColumn('total')">{{ hiddenTotals.includes(columnMenu.field.id) ? '顯示合計' : '不顯示合計' }}</button>
+        <button type="button" role="menuitem" class="text-danger" @click="chooseColumn('delete')"><AppIcon name="trash" :size="14" /> 刪除欄位</button>
+      </template>
     </div>
     <div v-if="detailMenu" class="grid-add-menu grid-detail-menu" :style="detailMenu.style" role="menu" :aria-label="`「${detailMenu.child.table.name}」選單`" @keydown.esc="detailMenu = null">
       <button v-for="source in detailMenu.child.sources" :key="source.id" type="button" role="menuitem" :disabled="!!source.existing" @click="chooseRollup(detailMenu.child, source)">

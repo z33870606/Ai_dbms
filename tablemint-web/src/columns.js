@@ -47,3 +47,22 @@ export function toggleCollapsedLink(collapsedIds, linkId) {
   return [...current];
 }
 
+
+/**
+ * 名稱欄（別的表連過來時顯示這欄）固定在表格第一欄，而且一定顯示（同 Airtable 的主要欄位）。
+ * fields：要顯示的欄位（依順序）；nameField：名稱欄，沒有時原樣回傳。
+ */
+export function pinNameField(fields, nameField) {
+  if (!nameField) return fields || [];
+  return [nameField, ...(fields || []).filter(field => field.id !== nameField.id)];
+}
+
+/** 把 id 移到 beforeId 前面；beforeId 不在清單裡時放最後。回傳新順序（不改原陣列）。 */
+export function moveIdBefore(ids, id, beforeId) {
+  if (id === beforeId || !ids.includes(id)) return [...ids];
+  const rest = ids.filter(item => item !== id);
+  const index = rest.indexOf(beforeId);
+  if (index < 0) return [...rest, id];
+  rest.splice(index, 0, id);
+  return rest;
+}

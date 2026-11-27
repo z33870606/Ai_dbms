@@ -8,6 +8,7 @@ import { rememberDashboard, updateDashboard } from '../dashboardSave';
 import DashboardWidget from './DashboardWidget.vue';
 import DashboardWidgetEditor from './DashboardWidgetEditor.vue';
 import ListBlock from './ListBlock.vue';
+import AppIcon from './AppIcon.vue';
 import DetailBlock from './DetailBlock.vue';
 import ModalDialog from './ModalDialog.vue';
 
@@ -231,7 +232,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
           <template v-if="canManage">
             <button type="button" class="btn btn-mint" :disabled="saving || widgets.length >= MAX_WIDGETS || !store.tables.length" @click="editorTarget = { widget: null }">＋ 新增區塊</button>
             <div class="dash-more">
-              <button type="button" class="btn btn-outline-secondary" aria-haspopup="menu" :aria-expanded="String(menuOpen)" aria-label="頁面選單" @click="menuOpen = !menuOpen">⋯</button>
+              <button type="button" class="btn btn-outline-secondary" aria-haspopup="menu" :aria-expanded="String(menuOpen)" aria-label="頁面選單" title="改名稱、誰看得到、刪除頁面" @click="menuOpen = !menuOpen"><AppIcon name="more" /></button>
               <div v-if="menuOpen" class="grid-add-menu dash-menu" role="menu" @keydown.esc="menuOpen = false">
                 <button type="button" role="menuitem" @click="menuOpen = false; startRename()">改名稱</button>
                 <button type="button" role="menuitem" @click="openRoles">誰看得到…</button>
@@ -252,11 +253,11 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
             :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" :names="filterNames" @retry="compute">
             <template v-if="canManage" #actions>
               <div class="dash-card-actions">
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }">✎</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往前移`" title="往前" :disabled="saving || i === 0" @click="move(widget, -1)">↑</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往後移`" title="往後" :disabled="saving || i === widgets.length - 1" @click="move(widget, 1)">↓</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`「${widget.title}」寬度：${sizeNames[widget.size]}`" :title="`寬度：${sizeNames[widget.size]}`" :disabled="saving" @click="resize(widget)">⇔</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)">×</button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }"><AppIcon name="pencil" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往前移`" title="往前" :disabled="saving || i === 0" @click="move(widget, -1)"><AppIcon name="arrow-up" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往後移`" title="往後" :disabled="saving || i === widgets.length - 1" @click="move(widget, 1)"><AppIcon name="arrow-down" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`「${widget.title}」寬度：${sizeNames[widget.size]}`" :title="`寬度：${sizeNames[widget.size]}`" :disabled="saving" @click="resize(widget)"><AppIcon name="width" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)"><AppIcon name="x" :size="14" /></button>
               </div>
             </template>
           </DashboardWidget>
@@ -264,11 +265,11 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
             <header class="dash-card-head">
               <h3>{{ widget.title }}</h3>
               <div v-if="canManage" class="dash-card-actions">
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }">✎</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往前移`" title="往前" :disabled="saving || i === 0" @click="move(widget, -1)">↑</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往後移`" title="往後" :disabled="saving || i === widgets.length - 1" @click="move(widget, 1)">↓</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`「${widget.title}」寬度：${sizeNames[widget.size]}`" :title="`寬度：${sizeNames[widget.size]}`" :disabled="saving" @click="resize(widget)">⇔</button>
-                <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)">×</button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }"><AppIcon name="pencil" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往前移`" title="往前" :disabled="saving || i === 0" @click="move(widget, -1)"><AppIcon name="arrow-up" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`將「${widget.title}」往後移`" title="往後" :disabled="saving || i === widgets.length - 1" @click="move(widget, 1)"><AppIcon name="arrow-down" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`「${widget.title}」寬度：${sizeNames[widget.size]}`" :title="`寬度：${sizeNames[widget.size]}`" :disabled="saving" @click="resize(widget)"><AppIcon name="width" :size="14" /></button>
+                <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)"><AppIcon name="x" :size="14" /></button>
               </div>
             </header>
             <p class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title, filterNames, followLink(widget)?.label) || '資料表已刪除' }}</p>

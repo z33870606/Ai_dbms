@@ -1,4 +1,5 @@
 <script setup>
+import AppIcon from './AppIcon.vue';
 import { computed, nextTick, ref, watch } from 'vue';
 import { lookupPayloads, lookupReadableTypes } from '../fieldBatch';
 import { api } from '../api';
@@ -117,7 +118,7 @@ function addLookups() {
     </section>
     <p v-if="isLink" class="field-relation">
       <span class="text-secondary">{{ field.isDetail ? '上層' : '連到' }}</span>
-      <button class="btn btn-link" type="button" @click="$emit('open-table', field.linkedTableId)">{{ linkedName || '已刪除的資料表' }} ↗</button>
+      <button class="btn btn-link" type="button" @click="$emit('open-table', field.linkedTableId)">{{ linkedName || '已刪除的資料表' }} <AppIcon name="link" :size="12" /></button>
       <span v-if="field.isDetail" class="text-secondary">（這張表是它的子表格）</span>
     </p>
     <p v-else-if="lookupLink" class="field-relation">

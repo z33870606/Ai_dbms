@@ -1,9 +1,9 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api';
-import { canEditRecords, confirmAction } from '../store';
+import { canEditRecords, confirmAction, displayFieldOf } from '../store';
 import LinkPicker from './LinkPicker.vue';
-import SidePanel from './SidePanel.vue';
+import PopoverPanel from './PopoverPanel.vue';
 import { operators, operatorNames, readyDefinition } from '../viewQuery';
 
 // 檢視：篩選、排序、醒目顯示與顯示欄位。改了畫面立刻跟著變（像 Excel 的篩選），要留給大家用才「存成檢視」。
@@ -186,11 +186,25 @@ watch(() => props.table.id, async () => {
   setState(null);
   await load();
 }, { immediate: true });
-defineExpose({ openSettings: (name = 'filter') => { section.value = name; }, sortBy, filterBy, sortState, moveBefore, hasDraft: () => false, allowUnload: () => {} });
+// 名稱欄一定顯示（固定在第一欄），顯示欄位裡不能取消。
+const nameFieldId = computed(() => displayFieldOf(props.table)?.id || '');
+// 表頭「隱藏這欄」。
+function hideField(id) { if (ids.value.includes(id) && id !== nameFieldId.value && ids.value.length > 1) ids.value = ids.value.filter(x => x !== id); }
+defineExpose({ openSettings: (name = 'filter') => { section.value = name; }, isViewSelected: () => !!selected.value, hideField, sortBy, filterBy, sortState, moveBefore, hasDraft: () => false, allowUnload: () => {} });
 </script>
 
 <template>
   <section class="view-panel">
+    <!-- 檢視清單放在左側欄（寬螢幕）；窄螢幕改用工具列的下拉。 -->
+    <Teleport defer to="#views-side">
+      <div class="views-side-head">檢視</div>
+      <nav class="views-side-list" aria-label="檢視清單">
+        <button type="button" :class="{ active: !selected }" :aria-current="!selected ? 'true' : undefined" :disabled="busy" @click="choose('')">全部資料</button>
+        <button v-for="view in views" :key="view.id" type="button" :class="{ active: selected === view.id }" :aria-current="selected === view.id ? 'true' : undefined"
+          :disabled="busy" @click="choose(view.id)">{{ view.name }}</button>
+      </nav>
+      <p v-if="canSave" class="views-side-hint">設好篩選、排序或顯示欄位後，可以「存成檢視」給大家用。</p>
+    </Teleport>
     <div class="table-toolbar" aria-label="資料表工具列">
       <label class="toolbar-view">檢視 <select :value="selected" class="form-select" aria-label="檢視" :disabled="busy" @change="choose($event.target.value)"><option value="">全部資料</option><option v-for="view in views" :key="view.id" :value="view.id">{{ view.name }}</option></select></label>
       <slot name="search" />
@@ -210,7 +224,7 @@ defineExpose({ openSettings: (name = 'filter') => { section.value = name; }, sor
       <span v-if="error" class="text-danger">{{ error }} <button v-if="conflict" type="button" class="btn btn-link btn-sm" @click="loadLatest">載入最新</button></span>
     </div>
 
-    <SidePanel v-if="section" :title="sectionTitles[section]" @close="section = ''; naming = false">
+    <PopoverPanel v-if="section" :title="sectionTitles[section]" @close="section = ''; naming = false">
       <fieldset :disabled="busy" class="view-settings">
         <template v-if="section === 'filter'">
         <div v-for="(filter, i) in filters" :key="i" class="view-filter">
@@ -244,7 +258,7 @@ defineExpose({ openSettings: (name = 'filter') => { section.value = name; }, sor
           <li v-for="(f, i) in columns" :key="f.id" :class="{ dragging: dragging === i }" draggable="true"
             @dragstart="dragging = i" @dragend="dragging = -1" @dragover.prevent @drop.prevent="moveColumn(dragging, i); dragging = -1">
             <button type="button" class="view-column-handle" :aria-label="`移動「${f.label}」`" title="拖拉或按上下鍵移動" @keydown="onHandleKey($event, i)">⠿</button>
-            <label><input type="checkbox" :checked="ids.includes(f.id)" :disabled="ids.length === 1 && ids.includes(f.id)" @change="toggle(f.id)"> {{ f.label }}</label>
+            <label><input type="checkbox" :checked="ids.includes(f.id) || f.id === nameFieldId" :disabled="f.id === nameFieldId || (ids.length === 1 && ids.includes(f.id))" @change="toggle(f.id)"> {{ f.label }}<small v-if="f.id === nameFieldId" class="text-secondary">（名稱欄，固定顯示）</small></label>
           </li>
         </ul>
         <h3 class="h6 mt-4">醒目顯示</h3>
@@ -274,6 +288,6 @@ defineExpose({ openSettings: (name = 'filter') => { section.value = name; }, sor
           <button v-if="selected && canSave" type="button" class="btn btn-link text-danger ms-auto" :disabled="busy" @click="remove">刪除檢視</button>
         </div>
       </div>
-    </SidePanel>
+    </PopoverPanel>
   </section>
 </template>
