@@ -66,12 +66,36 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             b.Property(r => r.Name).HasMaxLength(200); b.Property(r => r.Definition).HasColumnType("jsonb");
             b.Property(r => r.Version).IsConcurrencyToken(); b.HasIndex(r => new { r.TenantId, r.TableId });
         });
+        modelBuilder.Entity<InboxSettingsRow>(b =>
+        {
+            b.ToTable("inbox_settings"); b.HasKey(r => r.TenantId);
+            b.Property(r => r.Definition).HasColumnType("jsonb");
+            b.HasOne<WorkspaceRow>().WithMany().HasForeignKey(r => r.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<InboxItemRow>(b =>
+        {
+            b.ToTable("inbox_items"); b.HasKey(r => r.Id);
+            b.Property(r => r.Source).HasMaxLength(100); b.Property(r => r.Text).HasMaxLength(4000);
+            b.Property(r => r.Status).HasMaxLength(20);
+            b.Property(r => r.Proposal).HasColumnType("jsonb"); b.Property(r => r.Written).HasColumnType("jsonb");
+            b.Property(r => r.CreatedBy).HasMaxLength(200); b.Property(r => r.ResolvedBy).HasMaxLength(200);
+            b.Property(r => r.Version).IsConcurrencyToken();
+            b.HasIndex(r => new { r.TenantId, r.CreatedAt });
+            b.HasOne<WorkspaceRow>().WithMany().HasForeignKey(r => r.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<InboxAliasRuleRow>(b =>
+        {
+            b.ToTable("inbox_alias_rules"); b.HasKey(r => r.Id);
+            b.Property(r => r.Term).HasMaxLength(50); b.Property(r => r.CreatedBy).HasMaxLength(200);
+            b.HasIndex(r => r.TenantId);
+            b.HasOne<WorkspaceRow>().WithMany().HasForeignKey(r => r.TenantId).OnDelete(DeleteBehavior.Cascade);
+        });
         modelBuilder.Entity<RecordChangeRow>(b =>
         {
             b.ToTable("record_changes"); b.HasKey(r => r.Id);
             b.Property(r => r.Kind).HasMaxLength(20); b.Property(r => r.Source).HasMaxLength(20);
             b.Property(r => r.ActorId).HasMaxLength(200); b.Property(r => r.ActorName).HasMaxLength(200);
-            b.Property(r => r.Changes).HasColumnType("jsonb");
+            b.Property(r => r.Changes).HasColumnType("jsonb"); b.Property(r => r.SourceRef).HasMaxLength(100);
             b.HasIndex(r => new { r.TenantId, r.TableId, r.RecordId, r.At });
         });
         modelBuilder.Entity<AutomationLogRow>(b =>

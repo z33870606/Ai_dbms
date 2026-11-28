@@ -24,9 +24,9 @@ public sealed class InventoryTemplateTests
         var tables = await Tables(db, tenant).ListAsync();
         Assert.Equal(["供應商", "出貨單", "出貨明細", "商品", "客戶", "進貨單", "進貨明細"], tables.Select(t => t.Name).Order(StringComparer.Ordinal));
         var products = tables.Single(t => t.Name == "商品");
-        Assert.Equal(["product_name", "unit_price", "main_supplier", "lead_days", "opening_stock", "safety_days",
-                "received_total", "shipped_total", "ship_qty_90", "ship_count_90", "avg_cost",
-                "on_hand", "daily_usage", "safety_stock", "reorder_point", "shortage", "days_left"],
+        Assert.Equal(["product_name", "aliases", "unit_price", "main_supplier", "lead_days", "opening_stock", "safety_days",
+                "received_total", "shipped_total", "pending_total", "ship_qty_90", "ship_count_90", "avg_cost",
+                "on_hand", "available", "daily_usage", "safety_stock", "reorder_point", "shortage", "days_left"],
             products.Fields.Select(f => f.FieldKey));
         Assert.Equal(90, products.Fields.Single(f => f.FieldKey == "ship_qty_90").Rollup!.PeriodDays);
         Assert.Equal("avg", products.Fields.Single(f => f.FieldKey == "avg_cost").Rollup!.Function);
@@ -49,7 +49,7 @@ public sealed class InventoryTemplateTests
         Assert.Equal(3, byTitle["今天要補"]);
         Assert.Equal(1, byTitle["逾期未出貨"]);
 
-        // 倉管看得到總覽與倉管頁，看不到出貨頁；「今天要補」最快撐不住的排前面，「資料不足」是出貨少於 10 筆的兩樣。
+        // 倉管看得到總覽與倉管頁，看不到出貨頁；「今天要補」最快撐不住的排前面，「資料不足」是出貨少於 10 筆的三樣（B4 沒有模擬歷史）。
         var asWarehouse = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(warehouse.Id));
         Assert.Equal(["倉管頁", "總覽"], (await asWarehouse.ListAsync(null, default)).Select(p => p.Name).Order(StringComparer.Ordinal));
         var shippingPage = pages.Single(p => p.Name == "出貨頁");
@@ -59,7 +59,7 @@ public sealed class InventoryTemplateTests
         var restockRows = await asWarehouse.QueryListAsync(warehousePage.Id, restock.Id, new(), default);
         Assert.Equal(["便利貼", "A4 影印紙（箱）", "碳粉匣"], restockRows.Items.Select(r => r.Data.GetProperty("product_name").GetString()));
         var lacking = warehousePage.Widgets.Single(w => w.Type == "list" && w.Title.StartsWith("資料不足", StringComparison.Ordinal));
-        Assert.Equal(["標籤貼紙", "釘書機"], (await asWarehouse.QueryListAsync(warehousePage.Id, lacking.Id, new(), default)).Items
+        Assert.Equal(["B4 影印紙（箱）", "標籤貼紙", "釘書機"], (await asWarehouse.QueryListAsync(warehousePage.Id, lacking.Id, new(), default)).Items
             .Select(r => r.Data.GetProperty("product_name").GetString()).Order(StringComparer.Ordinal));
 
         // A4 影印紙：期初＋已入庫－已出貨；建議最低庫存＝日均用量 × 交期＋安全量，附依據（近 90 天 27 筆）。

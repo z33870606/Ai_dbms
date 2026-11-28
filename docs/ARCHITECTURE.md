@@ -58,6 +58,20 @@ flowchart TB
 
 **冪等重試**：`POST /api/tables/import` 與 `/api/imports/relations/apply` 可帶 `operationId`。`TransferExecution` 在同一 IUnitOfWork 內先取工作區寫入鎖，再查 `transfer_receipts`（主鍵 TenantId＋OperationId，存 Kind、請求 SHA-256 與結果 TableId）。找到相同內容即回傳原資料表，不重建、不重寫連結值；內容不同回 409 `transfer_operation_changed`，結果表已刪回 409 `transfer_result_removed`。收據與建表／套用同交易寫入，收據失敗整批回復，可用同鍵重試。未帶鍵的舊呼叫行為不變。收據沒有保留期限，按工作區隔離。
 
+### 收件匣（2026-11-28，示範版）
+
+員工貼上客戶的 LINE 訊息，系統整理成「對既有紀錄的變更提案」，人確認後才寫進帳本。程式在 `Application/Inbox`，端點 `api/inbox`（`InboxController`）。
+
+- **設定**：`inbox_settings`（一個工作區一份，jsonb）寫明哪張表是往來對象、訂單、訂單明細、品項，以及各用哪些欄位（訂單狀態的「未出貨」「取消」選項、明細的數量與備註、品項的別名欄與「可出貨」欄），另附示範訊息。程式只認這份設定，不寫死業務表。進銷存範本套用時寫入（`TemplateInbox`；工作區已有設定且四張表都在時不覆蓋）；`PUT api/inbox/settings` 也能設，會驗證表與欄位型別。
+- **流程**：`InboxManagement.SubmitAsync` → `IInboxInterpreter.UnderstandAsync`（只看訊息：拆句、事件類型下單／改單／補送／取消／不變／無關、品項說法、數量、日期）→ `InboxCandidateSearch`（程式，不是 AI：往來對象依來源或訊息裡的名稱與簡稱；該對象未出貨的單最多 10 張附明細、最近出貨 3 張；每個說法先套別名規則，再比對品項名稱與別名欄）→ `IInboxInterpreter.DecideAsync`（只看候選：唯一候選才直接對到，多個列出讓人選，缺資訊提問）→ 存成 `inbox_items.Proposal`。每一項提案帶依據的原文、候選與理由；改單附當下明細的數量與版本快照（`Known`）。
+- **判斷者**：目前是 `SimulatedInboxInterpreter`（以規則模擬，畫面寫「模擬 AI（規則）」）；換成真正的模型只要在 Program.cs 換掉 `IInboxInterpreter` 的註冊。介面只交給它訊息與少量候選。
+- **試寫**：`POST items/{id}/preview` 照人的選擇組成寫入計畫（`PlanAsync`：新訂單 → 訂單表；加明細、改數量 → 明細表；取消 → 訂單狀態），在交易裡用 `RecordManagement.BatchAsync` 真的寫一次（驗證、版本、計算、規則都相同，也能跨表：明細連到剛建的新單），讀出品項「可出貨」前後的變化，再丟例外整筆回復。這比單表的 dryRun 多了跨表與影響，但會短暫取得工作區寫入鎖。
+- **確認**：`POST items/{id}/confirm` 在同一個交易裡取鎖、核對訊息版本與狀態、重新組計畫（改單的明細版本與分析時不同、訂單已不是未出貨就回 409 `inbox_stale`）、寫入、存規則、把訊息標成已寫入並記下寫了哪些資料（`Written`）。寫入時 `ChangeAmbient.Use("inbox", "inbox:{訊息 Id}")`，所以 `record_changes` 的來源是「收件匣」、`SourceRef` 連回這則訊息；連鎖重算也帶同一個出處。
+- **別名規則**：`inbox_alias_rules`（說法 → 任一張表的某筆資料，可限定某個往來對象；同說法、同表、同範圍只留一條）。人在提案上選定品項並勾「記住」時，於確認的交易內存下；找候選時先套這個對象的規則，再套全部適用的。`GET/DELETE api/inbox/rules`。
+- **權限**：看收件匣與規則要 ReadData；貼上、重新分析、試寫、確認、不處理、刪規則要 EditRecords；設定要 ManageSchema。所有寫入走一般的批次寫入，不另開捷徑。
+- **前端**：上方「收件匣」區（工作區有設定才出現，`#inbox`、`#inbox-{Id}`），`InboxArea.vue` 與純邏輯 `inbox.js`；修改紀錄的「收件匣（看原始訊息）」連回那一則。
+- **限制**：批次寫入沒有刪除，所以「只取消某一項」不提議（會提問）；新單號沿用既有單號格式取最大值加一（只看最近 5000 張、不含回收區）；沒有照片、附件與真正的模型。
+
 ### 應用範本中心
 
 範本以宣告式資料寫在 `TableMint.Application/Templates`：`TemplateCatalog`（訂單管理、維修工單、活動報名）列出資料表、欄位（一般／Link／Lookup／公式／子表加總或計數）、預設檢視與虛構範例資料；不另建資料庫表或 migration。`GET /api/templates` 回傳預覽（欄位白話類型、連結、檢視、範例筆數，名稱已含衝突編號），`POST /api/templates/{key}/apply {operationId, includeSampleData}` 由 `TemplateCenter` 經 `TransferExecution.ExecuteAsync`（kind=`template`）執行：同一交易內取工作區寫入鎖 → 依目前表名決定編號（任一名稱重複時整組加同一個最小可用「 N」，忽略大小寫與前後空白）→ 依序呼叫 `TableManagement.CreateAsync／AddFieldAsync`（Lookup 在連結建好後補，第一個加總欄位起的欄位延到子表建立後補，保持欄位順序）→ `SavedViewManagement.SaveAsync` → `RecordManagement.CreateAsync` 寫範例資料（連結值以範本內參照換成新 Id）。任何一步驗證失敗或收據寫入失敗整組回復；同鍵重送回傳第一次的主表，內容不同回 409。兩支 API 都需 ManageSchema。`DemoDataSeeder`（啟動種子、新工作區勾選範例、`/api/demo/orders`）改用同一引擎建立「訂單管理」，但已有同名表時維持不建立、不加編號。
@@ -394,12 +408,13 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
 5. **關聯與明細**：RelationWizard → relationPayloads；LinkTargetValidator 驗證存在／工作區，LookupReader 讀時計算；SubtablePanel 走自己的 Record API。FormulaApplier.RefreshParentsAsync 重算新舊母表，RollupSourceFieldId 等於 Link 表 COUNT，其他合法數值來源表 SUM。
 6. **公式與交易**：FormulaEditor／formulaText.js 把名稱轉 FieldKey；FormulaExpression 用遞迴下降解析器，ExpressionCycle／OrderExpressions 處理相依；records/preview 與正式保存共用 FormulaApplier。ChangeFormulaAsync 更新與全表／母表重算同交易。IUnitOfWork → EfUnitOfWork；批次貼上 dryRun 不執行自動化，正式提交仍重驗。
 7. **權限與隔離**：api.js 帶 X-Workspace-Id；middleware 驗會員並取角色，Controller 的 ReadData／EditRecords／ManageSchema 授權，repository 帶 TenantId。免登入共用 admin 僅供本機展示。
+9. **收件匣**：InboxArea → InboxController → InboxManagement（IInboxInterpreter、InboxCandidateSearch、PlanAsync／WriteAsync → RecordManagement.BatchAsync）→ PostgresInboxRepository；修改紀錄的 SourceRef 由 ChangeAmbient 帶進 PostgresRecordRepository.Track。
 8. **頁面與職務**：App.loadPages → DashboardsController → DashboardManagement（`IPageViewerContext` 判斷職務；`QueryListAsync` 轉給 RecordManagement.QueryViewAsync）→ PostgresDashboardRepository；職務 JobRolesController → JobRoleManagement（Application/JobRoles）→ PostgresJobRoleRepository；成員指派 WorkspaceMembersController `members/{userId}/job-roles`。前端 DashboardPage → ListBlock／DetailBlock，MembersPanel 管職務。
 
 **自己驗證**：在瀏覽器 Network 抄一個 GET、PATCH、query、reports、approval 或 automations 請求，搜尋 Controller 路由，順著 Application 介面追 Infrastructure。
 
 前端由 `src/components/` 追入口，純邏輯在 `src/*.js`。
 
-嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。AI 目前只有草稿設計，未接模型，未來仍須走相同建表／寫入 API。
+嘗試非法型態、過期版本、viewer 寫入，找到拒絕位置；再刷新確認保存。AI 目前未接模型：收件匣用規則模擬判斷（`IInboxInterpreter`），寫入仍走相同的批次寫入 API。
 
 現況與下一步見 [ROADMAP.md](../ROADMAP.md)。

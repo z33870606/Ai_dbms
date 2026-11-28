@@ -9,7 +9,14 @@ export const sourceNames = {
   formula: '自動重算',
   schema: '欄位設定變更',
   restore: '從回收區還原',
+  inbox: '收件匣',
 };
+
+/** 修改紀錄的出處連結：收件匣的訊息（inbox:{Id}）→ 收件匣裡那一則。 */
+export function sourceLink(entry) {
+  const ref = entry?.sourceRef || '';
+  return ref.startsWith('inbox:') ? { href: `#inbox-${ref.slice(6)}`, label: '看原始訊息' } : null;
+}
 
 // 系統自動產生的修改（公式重算、欄位設定變更）預設收起，只突顯人做的修改。
 export const SYSTEM_SOURCES = ['formula', 'schema'];

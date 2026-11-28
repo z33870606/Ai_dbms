@@ -136,6 +136,11 @@ builder.Services.AddScoped<ImportRelations>();
 builder.Services.AddScoped<TransferExecution>();
 builder.Services.AddScoped<RecordImport>();
 builder.Services.AddScoped<TableMint.Application.Templates.TemplateCenter>();
+builder.Services.AddScoped<TableMint.Application.Inbox.IInboxRepository, TableMint.Infrastructure.Persistence.PostgresInboxRepository>();
+builder.Services.AddScoped<TableMint.Application.Inbox.InboxCandidateSearch>();
+// 收件匣的理解與判斷：目前是以規則模擬的 AI；換成真正的模型只要換這一行。
+builder.Services.AddSingleton<TableMint.Application.Inbox.IInboxInterpreter, TableMint.Application.Inbox.SimulatedInboxInterpreter>();
+builder.Services.AddScoped<TableMint.Application.Inbox.InboxManagement>();
 builder.Services.AddScoped<ITransferReceiptStore, PostgresTransferReceiptStore>();
 builder.Services.AddScoped<TableMint.Infrastructure.Imports.WorkbookExport>();
 builder.Services.AddScoped<FieldPresetManagement>();

@@ -15,10 +15,11 @@ public static partial class TemplateCatalog
     {
         var shipped = new TemplateFilter("ship_status", "eq", "shipped");
         var received = new TemplateFilter("po_status", "eq", "received");
+        var pending = new TemplateFilter("ship_status", "eq", "pending");
         return new(
             "inventory",
             "進銷存",
-            "供應商、商品、出貨、進貨；庫存由進出貨自動計算，並從近 90 天的出貨算出建議最低庫存與還能撐幾天。範例是依套用當天推算約 6 個月的模擬資料（非真實公司）。附倉管、出貨兩個職務與總覽、倉管頁、出貨頁。",
+            "供應商、商品、出貨、進貨；庫存由進出貨自動計算，並從近 90 天的出貨算出建議最低庫存與還能撐幾天。範例是依套用當天推算約 6 個月的模擬資料（非真實公司）。附倉管、出貨兩個職務與總覽、倉管頁、出貨頁，以及可以貼上客戶 LINE 訊息的收件匣。",
             "products",
             [
                 new("suppliers", "供應商",
@@ -30,6 +31,7 @@ public static partial class TemplateCatalog
                 new("products", "商品",
                 [
                     Of(Text("product_name", "商品名稱", true)),
+                    Of(Text("aliases", "別名", max: 200)),
                     Of(Int("unit_price", "單價 (NT$)")),
                     Link("main_supplier", "主要供應商", "suppliers", required: false),
                     Lookup("lead_days", "交期天數", "main_supplier", "lead_days"),
@@ -37,10 +39,12 @@ public static partial class TemplateCatalog
                     Of(Int("safety_days", "安全天數")),
                     Rollup("received_total", "已入庫合計", "purchase_lines", "product_id", "quantity", new(Filters: [received])),
                     Rollup("shipped_total", "已出貨合計", "lines", "product_id", "quantity", new(Filters: [shipped])),
+                    Rollup("pending_total", "已訂未出", "lines", "product_id", "quantity", new(Filters: [pending])),
                     Rollup("ship_qty_90", "近90天出貨量", "lines", "product_id", "quantity", new(Filters: [shipped], PeriodField: "ship_date", PeriodDays: 90)),
                     Rollup("ship_count_90", "近90天出貨筆數", "lines", "product_id", "product_id", new(Filters: [shipped], PeriodField: "ship_date", PeriodDays: 90)),
                     Rollup("avg_cost", "平均進價 (NT$)", "purchase_lines", "product_id", "unit_cost", new("avg", [received])),
                     Formula("on_hand", "現有庫存", "IFBLANK({opening_stock}, 0) + {received_total} - {shipped_total}"),
+                    Formula("available", "可出貨", "{on_hand} - {pending_total}"),
                     Formula("daily_usage", "日均用量", "IF({ship_count_90} < 10, BLANK(), ROUND({ship_qty_90} / 90, 2))"),
                     Formula("safety_stock", "安全量", "ROUND({daily_usage} * {safety_days}, 0)"),
                     Formula("reorder_point", "建議最低庫存", "ROUND({daily_usage} * {lead_days} + {safety_stock}, 0)"),
@@ -48,10 +52,10 @@ public static partial class TemplateCatalog
                     Formula("days_left", "還能撐幾天", "IF({daily_usage} > 0, ROUND({on_hand} / {daily_usage}, 0), BLANK())"),
                 ],
                 // 明細先放倉管要看的數字，再放「建議最低庫存怎麼算」的依據；庫存怎麼算與其他收在預設收合的群組。
-                ["product_name", "on_hand", "reorder_point", "days_left",
+                ["product_name", "on_hand", "available", "reorder_point", "days_left",
                     "# 建議最低庫存怎麼算", "daily_usage", "lead_days", "safety_stock", "safety_days", "ship_qty_90", "ship_count_90", "main_supplier",
-                    "#- 庫存怎麼算", "opening_stock", "received_total", "shipped_total",
-                    "#- 其他", "unit_price", "avg_cost", "shortage"]),
+                    "#- 庫存怎麼算", "opening_stock", "received_total", "shipped_total", "pending_total",
+                    "#- 其他", "aliases", "unit_price", "avg_cost", "shortage"]),
                 new("customers", "客戶",
                 [
                     Of(Text("name", "客戶名稱", true)),
@@ -65,7 +69,7 @@ public static partial class TemplateCatalog
                     Link("customer_id", "客戶", "customers"),
                     Lookup("customer_phone", "電話", "customer_id", "phone"),
                     Lookup("customer_address", "送貨地址", "customer_id", "address"),
-                    Of(Select("status", "狀態", true, ("pending", "待出貨"), ("shipped", "已出貨"))),
+                    Of(Select("status", "狀態", true, ("pending", "待出貨"), ("shipped", "已出貨"), ("cancelled", "已取消"))),
                     Rollup("item_count", "品項數", "lines", "shipment_id", "shipment_id"),
                 ]),
                 new("lines", "出貨明細",
@@ -76,6 +80,7 @@ public static partial class TemplateCatalog
                     Of(Int("quantity", "數量", true, 1)),
                     Lookup("ship_status", "出貨狀態", "shipment_id", "status"),
                     Lookup("ship_date", "出貨日期", "shipment_id", "ship_date"),
+                    Of(Text("note", "備註", max: 200)),
                 ]),
                 new("purchases", "進貨單",
                 [
@@ -140,7 +145,12 @@ public static partial class TemplateCatalog
                     new("shipments", "detail", "出貨單明細", Size: "wide", Follow: "today"),
                     new("products", "detail", "商品庫存", Size: "small", Follow: "items", FollowField: "product_id"),
                 ]),
-            ]);
+            ],
+            Inbox: new("customers", "name",
+                "shipments", "customer_id", "ship_no", "ship_date", "status", "pending", "cancelled",
+                "lines", "shipment_id", "product_id", "quantity", "note",
+                "products", "product_name", "aliases", "available",
+                InventoryHistory.Messages));
     }
 
     /// <summary>
@@ -159,7 +169,20 @@ public static partial class TemplateCatalog
         /// <param name="StopDays">最後幾天不再叫貨（讓它缺貨）。</param>
         /// <param name="Target">缺貨品項最後至少剩多少（前幾天緊急進一點貨）。</param>
         private sealed record Product(string Ref, string Name, int Price, string Supplier, double Freq, int QtyMin, int QtyMax,
-            int Opening, int ReorderLevel, int OrderQty, int StopDays = 0, int Target = 0);
+            int Opening, int ReorderLevel, int OrderQty, int StopDays = 0, int Target = 0, string? Aliases = null);
+
+        /// <summary>
+        /// 收件匣的示範訊息（虛構）：下單、改單、補送、歧義的「白紙」（A4 或 B4）、取消、問候。
+        /// 對應下面為晨光設計工作室、向陽補習班、綠野咖啡安排的未出貨訂單。
+        /// </summary>
+        public static readonly IReadOnlyList<TableMint.Application.Inbox.InboxSample> Messages =
+        [
+            new("LINE 群組：晨光設計工作室", "老闆早～\n明天再幫我們送白紙 10 箱、原子筆 2 盒\n上次少送的資料夾 5 個一起補\n還有原子筆改 5 盒，資料夾不變\n謝謝！"),
+            new("LINE 群組：晨光設計工作室", "後天白紙再 6 箱，謝謝"),
+            new("LINE 群組：向陽補習班", "週五送白紙 8 箱"),
+            new("LINE 群組：綠野咖啡", "那批便利貼先不用了，謝謝"),
+            new("LINE 群組：安心牙醫診所", "好的 收到 謝謝老闆 👍"),
+        ];
 
         /// <summary>與調參用的腳本相同的線性同餘亂數，確保每次結果一樣。</summary>
         private sealed class Lcg(long seed)
@@ -185,14 +208,14 @@ public static partial class TemplateCatalog
             ];
             Product[] products =
             [
-                new("paper", "A4 影印紙（箱）", 650, "paper_co", 0.25, 4, 6, 40, 20, 30, StopDays: 24),
-                new("toner", "碳粉匣", 2200, "office", 0.18, 1, 3, 12, 6, 8, StopDays: 45, Target: 2),
-                new("pen", "原子筆（盒）", 180, "stationery", 0.2, 2, 6, 30, 10, 24),
-                new("folder", "資料夾", 25, "stationery", 0.3, 5, 15, 120, 40, 100),
-                new("sticky", "便利貼", 45, "stationery", 0.3, 3, 7, 40, 15, 30, StopDays: 14, Target: 6),
-                new("stapler", "釘書機", 160, "stationery", 0.07, 1, 3, 15, 4, 10),
+                new("paper", "A4 影印紙（箱）", 650, "paper_co", 0.25, 4, 6, 40, 20, 30, StopDays: 24, Aliases: "白紙、影印紙、A4"),
+                new("toner", "碳粉匣", 2200, "office", 0.18, 1, 3, 12, 6, 8, StopDays: 45, Target: 2, Aliases: "碳粉"),
+                new("pen", "原子筆（盒）", 180, "stationery", 0.2, 2, 6, 30, 10, 24, Aliases: "筆"),
+                new("folder", "資料夾", 25, "stationery", 0.3, 5, 15, 120, 40, 100, Aliases: "L夾"),
+                new("sticky", "便利貼", 45, "stationery", 0.3, 3, 7, 40, 15, 30, StopDays: 14, Target: 6, Aliases: "N次貼"),
+                new("stapler", "釘書機", 160, "stationery", 0.07, 1, 3, 15, 4, 10, Aliases: "訂書機"),
                 new("marker", "白板筆（盒）", 220, "office", 0.2, 2, 5, 25, 10, 20),
-                new("label", "標籤貼紙", 120, "paper_co", 0.05, 1, 4, 20, 3, 10),
+                new("label", "標籤貼紙", 120, "paper_co", 0.05, 1, 4, 20, 3, 10, Aliases: "標籤"),
             ];
             (string Ref, string Name, string Phone, string Address)[] customers =
             [
@@ -249,8 +272,11 @@ public static partial class TemplateCatalog
             rows.AddRange(suppliers.Select(supplier => Row("suppliers", supplier.Ref,
                 ("supplier_name", supplier.Name), ("phone", supplier.Phone), ("lead_days", supplier.Lead))));
             rows.AddRange(products.Select(product => Row("products", product.Ref,
-                ("product_name", product.Name), ("unit_price", product.Price), ("main_supplier", Ref("suppliers", product.Supplier)),
+                ("product_name", product.Name), ("aliases", product.Aliases), ("unit_price", product.Price), ("main_supplier", Ref("suppliers", product.Supplier)),
                 ("opening_stock", product.Opening), ("safety_days", 7))));
+            // B4 影印紙不在模擬歷史裡（沒有出貨紀錄，列在資料不足）；和 A4 一樣常被叫「白紙」，用來示範收件匣的歧義。
+            rows.Add(Row("products", "b4", ("product_name", "B4 影印紙（箱）"), ("aliases", "白紙、影印紙、B4"), ("unit_price", 780),
+                ("main_supplier", Ref("suppliers", "paper_co")), ("opening_stock", 30), ("safety_days", 7)));
             rows.AddRange(customers.Select(customer => Row("customers", customer.Ref,
                 ("name", customer.Name), ("phone", customer.Phone), ("address", customer.Address))));
 
@@ -284,6 +310,20 @@ public static partial class TemplateCatalog
             Shipment(0, "pending", ("sticky", 4));
             Shipment(-2, "pending", ("stapler", 1));
             Shipment(1, "pending", ("folder", 10));
+
+            // 收件匣示範用：指定客戶的未出貨訂單（之後幾天出貨，不影響今天與逾期的數字）。
+            void Order(int day, string customer, params (string Product, int Qty)[] items)
+            {
+                var id = $"s{++shipmentNo}";
+                rows.Add(Row("shipments", id, ("ship_no", $"SH-{shipmentNo:0000}"), ("ship_date", new TemplateDays(day)),
+                    ("customer_id", Ref("customers", customer)), ("status", "pending")));
+                rows.AddRange(items.Select(item => Row("lines", null,
+                    ("shipment_id", Ref("shipments", id)), ("product_id", Ref("products", item.Product)), ("quantity", item.Qty))));
+            }
+
+            Order(2, "studio", ("pen", 10), ("paper", 2), ("folder", 20));
+            Order(3, "school", ("b4", 5), ("marker", 3));
+            Order(4, "cafe", ("sticky", 6));
 
             // 進貨：同一天向同一家供應商下的單合成一張；日期是到貨日（還沒到的是預計到貨，狀態待到貨）。
             var purchaseNo = 0;

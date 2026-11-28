@@ -47,7 +47,8 @@ public sealed class TemplateCenter(
     IRecordRepository repository,
     ITenantContext tenant,
     IUnitOfWork transaction,
-    IClock clock)
+    IClock clock,
+    TableMint.Application.Inbox.IInboxRepository? inbox = null)
 {
     public async Task<IReadOnlyList<TemplatePreview>> ListAsync(CancellationToken token)
     {
@@ -163,6 +164,9 @@ public sealed class TemplateCenter(
             }
         }
 
+        if (template.Inbox is { } inboxTemplate && inbox is not null)
+            await SaveInboxAsync(inboxTemplate, created, token);
+
         if (includeSampleData)
         {
             var ids = new Dictionary<(string, string), Guid>();
@@ -193,6 +197,25 @@ public sealed class TemplateCenter(
         }
 
         return (await tables.GetAsync(created[template.MainTable].Id, token))!;
+    }
+
+    private async Task SaveInboxAsync(TemplateInbox definition, IReadOnlyDictionary<string, TableView> created, CancellationToken token)
+    {
+        var existing = await inbox!.GetSettingsAsync(tenant.TenantId, token);
+        if (existing is not null)
+        {
+            var alive = true;
+            foreach (var id in new[] { existing.PartyTableId, existing.OrderTableId, existing.LineTableId, existing.ItemTableId })
+                alive &= await tables.GetAsync(id, token) is not null;
+            if (alive) return;
+        }
+        await inbox.SaveSettingsAsync(tenant.TenantId, new TableMint.Application.Inbox.InboxSettings(
+            created[definition.PartyTable].Id, definition.PartyNameField,
+            created[definition.OrderTable].Id, definition.OrderPartyField, definition.OrderNoField, definition.OrderDateField, definition.OrderStatusField,
+            definition.OpenStatus, definition.CancelStatus,
+            created[definition.LineTable].Id, definition.LineOrderField, definition.LineItemField, definition.LineQtyField, definition.LineNoteField,
+            created[definition.ItemTable].Id, definition.ItemNameField, definition.ItemAliasField, definition.ItemStockField,
+            definition.Samples), token);
     }
 
     private static FieldView Field(TableView table, string key) =>

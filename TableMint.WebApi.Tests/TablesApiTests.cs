@@ -876,6 +876,59 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Inbox_can_be_read_by_viewers_but_only_editors_paste_confirm_or_delete_rules()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        using var editor = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-erin");
+        editor.DefaultRequestHeaders.Add("X-Test-User", "editor-ed");
+        await FirstWorkspaceIdAsync(viewer);
+        await FirstWorkspaceIdAsync(editor);
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        foreach (var (client, role) in new[] { (viewer, "viewer"), (editor, "editor") })
+        {
+            var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role });
+            var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/invitations/accept", new { token })).StatusCode);
+            client.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        }
+
+        // 看：可檢視的人也能看收件匣與規則。
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/inbox/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/inbox/items")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/inbox/rules")).StatusCode);
+
+        // 寫：可檢視的人不能貼上、重新分析、試寫、確認、不處理或刪規則（後端擋，不靠前端隱藏按鈕）。
+        var id = Guid.NewGuid();
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync("/api/inbox/items", new { source = "LINE", text = "白紙 10 箱" })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"/api/inbox/items/{id}/analyze", new { expectedVersion = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"/api/inbox/items/{id}/preview", new { })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"/api/inbox/items/{id}/confirm", new { expectedVersion = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync($"/api/inbox/items/{id}/dismiss", new { expectedVersion = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.DeleteAsync($"/api/inbox/rules/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.PutAsJsonAsync("/api/inbox/settings", new { })).StatusCode);
+
+        // 可編輯的人通過授權（這個工作區還沒設定收件匣，所以回 404 與白話代碼）；確認不存在的訊息回 404。
+        var paste = await editor.PostAsJsonAsync("/api/inbox/items", new { source = "LINE", text = "白紙 10 箱" });
+        Assert.Equal(HttpStatusCode.NotFound, paste.StatusCode);
+        Assert.Equal("inbox_not_configured", await ProblemCodeAsync(paste));
+        Assert.Equal(HttpStatusCode.NotFound, (await editor.PostAsJsonAsync($"/api/inbox/items/{id}/confirm", new { expectedVersion = 1 })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await editor.DeleteAsync($"/api/inbox/rules/{id}")).StatusCode);
+        // 管理者可以設定（指到不存在的表時回驗證錯誤）。
+        var settings = await alice.PutAsJsonAsync("/api/inbox/settings", new
+        {
+            partyTableId = Guid.NewGuid(), partyNameField = "name", orderTableId = Guid.NewGuid(), orderPartyField = "c", orderNoField = "n",
+            orderDateField = "d", orderStatusField = "s", openStatus = "p", lineTableId = Guid.NewGuid(), lineOrderField = "o", lineItemField = "i",
+            lineQtyField = "q", itemTableId = Guid.NewGuid(), itemNameField = "n",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, settings.StatusCode);
+        Assert.Equal("inbox_settings_invalid", await ProblemCodeAsync(settings));
+    }
+
+    [Fact]
     public async Task Dashboards_are_shared_in_the_workspace_and_only_admins_can_change_them()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -2245,6 +2298,8 @@ public sealed class TablesApiTests
                 services.AddSingleton<IReportRepository, FixedReportRepository>();
                 services.RemoveAll<TableMint.Application.Imports.ITransferReceiptStore>();
                 services.AddSingleton<TableMint.Application.Imports.ITransferReceiptStore, InMemoryTransferReceiptStore>();
+                services.RemoveAll<TableMint.Application.Inbox.IInboxRepository>();
+                services.AddSingleton<TableMint.Application.Inbox.IInboxRepository, InMemoryInboxRepository>();
                 services.RemoveAll<IUnitOfWork>();
                 services.AddSingleton<IUnitOfWork>(ImmediateUnitOfWork.Instance);
                 services.RemoveAll<IWorkspaceMembership>();

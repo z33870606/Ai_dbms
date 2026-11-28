@@ -16,7 +16,20 @@ public sealed record AppTemplate(
     IReadOnlyList<TemplateRow> SampleRows,
     IReadOnlyList<TemplateWidget>? Dashboard = null,
     IReadOnlyList<string>? Roles = null,
-    IReadOnlyList<TemplatePage>? Pages = null);
+    IReadOnlyList<TemplatePage>? Pages = null,
+    TemplateInbox? Inbox = null);
+
+/// <summary>
+/// 範本附帶的收件匣設定：以範本的表與欄位代號表示哪張是客戶、訂單、明細、商品，套用時換成實際 Id。
+/// 工作區還沒有收件匣設定（或原本設定的表已刪除）時才寫入，不覆蓋既有的。
+/// </summary>
+public sealed record TemplateInbox(
+    string PartyTable, string PartyNameField,
+    string OrderTable, string OrderPartyField, string OrderNoField, string OrderDateField, string OrderStatusField,
+    string OpenStatus, string? CancelStatus,
+    string LineTable, string LineOrderField, string LineItemField, string LineQtyField, string? LineNoteField,
+    string ItemTable, string ItemNameField, string? ItemAliasField, string? ItemStockField,
+    IReadOnlyList<TableMint.Application.Inbox.InboxSample> Samples);
 
 /// <summary>
 /// 範本附帶的頁面。<paramref name="Roles"/> 是職務名稱（工作區已有同名職務就沿用）；沒有＝全部人都看得到（共用）。

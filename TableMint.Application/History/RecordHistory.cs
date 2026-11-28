@@ -16,6 +16,7 @@ public static class ChangeSources
     public const string Formula = "formula";
     public const string Schema = "schema";
     public const string Restore = "restore";
+    public const string Inbox = "inbox";
 }
 
 public static class ChangeKinds
@@ -38,6 +39,19 @@ public static class ChangeAmbient
     private static readonly AsyncLocal<string?> source = new();
     private static readonly AsyncLocal<ChangeActor?> actor = new();
     private static readonly AsyncLocal<bool> quiet = new();
+    private static readonly AsyncLocal<string?> reference = new();
+
+    /// <summary>來源的出處（例如收件匣的哪一則訊息，「inbox:{id}」），寫進修改紀錄讓人追回原始資料。</summary>
+    public static string? Reference => reference.Value;
+
+    public static IDisposable Use(string value, string? sourceReference)
+    {
+        var previousSource = source.Value;
+        var previousReference = reference.Value;
+        source.Value = value;
+        reference.Value = sourceReference;
+        return new Reset(() => { source.Value = previousSource; reference.Value = previousReference; });
+    }
 
     /// <summary>不寫修改紀錄（只用於每天重算「近 N 天」這類隨日期變動的統計，避免紀錄每天被灌滿）。</summary>
     public static bool Quiet => quiet.Value;
@@ -120,7 +134,8 @@ public sealed record RecordChangeView(
     string? ActorName,
     DateTimeOffset At,
     int Version,
-    IReadOnlyList<FieldChange> Changes);
+    IReadOnlyList<FieldChange> Changes,
+    string? SourceRef = null);
 
 public sealed record DeletedRecordView(
     Guid Id,

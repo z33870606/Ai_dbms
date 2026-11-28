@@ -87,6 +87,7 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
             RecordId = record.Id,
             Kind = kind,
             Source = ChangeAmbient.Source,
+            SourceRef = Truncate(ChangeAmbient.Reference),
             ActorId = Truncate(actor?.Id),
             ActorName = Truncate(actor?.Name),
             At = record.UpdatedAt,

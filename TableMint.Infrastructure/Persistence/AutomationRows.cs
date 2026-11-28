@@ -35,4 +35,6 @@ internal sealed class RecordChangeRow
     public DateTimeOffset At { get; set; }
     public int Version { get; set; }
     public JsonElement Changes { get; set; }
+    /// <summary>來源的出處，例如「inbox:{收件匣項目 Id}」；一般修改為 null。</summary>
+    public string? SourceRef { get; set; }
 }

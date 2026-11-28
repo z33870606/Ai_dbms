@@ -20,7 +20,7 @@ public sealed class PostgresRecordHistoryStore(AppDbContext db) : IRecordHistory
             .ToListAsync(token);
         return rows.Select(r => new RecordChangeView(
             r.Id, r.Kind, r.Source, r.ActorId, r.ActorName, r.At, r.Version,
-            r.Changes.Deserialize<List<FieldChange>>(HistoryJson.Options) ?? [])).ToArray();
+            r.Changes.Deserialize<List<FieldChange>>(HistoryJson.Options) ?? [], r.SourceRef)).ToArray();
     }
 
     public async Task<DeletedRecordPage> ListDeletedAsync(Guid tenantId, Guid tableId, int page, int pageSize, CancellationToken token)

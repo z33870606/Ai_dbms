@@ -23,6 +23,7 @@ import HelpPanel from './components/HelpPanel.vue';
 import SchemaPanel from './components/SchemaPanel.vue';
 import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
+import InboxArea from './components/InboxArea.vue';
 import ModalDialog from './components/ModalDialog.vue';
 import RecordDetailPanel from './components/RecordDetailPanel.vue';
 import RelationGraph from './components/RelationGraph.vue';
@@ -87,18 +88,21 @@ const showDashboard = computed(() => !!pageId.value);
 const previewRole = computed(() => store.jobRoles.find(role => role.id === store.previewRoleId) || null);
 // 上方四區：頁面（給使用者）、資料（資料表與關聯圖）、流程（規則與簽核）、成員（人與職務）。
 const showFlow = ref(false), showMembers = ref(false), flowRef = ref(null);
-const area = computed(() => showMembers.value ? 'members' : pageId.value || emptyPages.value ? 'pages' : showFlow.value ? 'flow' : 'data');
+// 收件匣：工作區有設定（例如套用進銷存範本）才出現；#inbox 或 #inbox-{訊息 Id}。
+const showInbox = ref(false), inboxItemId = ref(''), inboxSettings = ref(null);
+const area = computed(() => showMembers.value ? 'members' : showInbox.value ? 'inbox' : pageId.value || emptyPages.value ? 'pages' : showFlow.value ? 'flow' : 'data');
 const lastTableId = ref(''), lastPageId = ref('');
 watch(() => selectedTable.value?.id, id => { if (id) lastTableId.value = id; });
 watch(pageId, id => { if (id) lastPageId.value = id; });
 const areas = computed(() => [
   { key: 'pages', label: '頁面' },
+  ...(inboxSettings.value ? [{ key: 'inbox', label: '收件匣' }] : []),
   ...(canSeeTables() ? [{ key: 'data', label: '資料' }] : []),
   ...(canManageSchema() && canSeeTables() ? [{ key: 'flow', label: '流程' }] : []),
   ...(membersEntry.value ? [{ key: 'members', label: '成員' }] : []),
 ]);
 function restoreHash() {
-  history.replaceState(null, '', showMembers.value ? '#members' : pageId.value ? `#page-${pageId.value}` : showRelations.value ? '#relations'
+  history.replaceState(null, '', showMembers.value ? '#members' : showInbox.value ? (inboxItemId.value ? `#inbox-${inboxItemId.value}` : '#inbox') : pageId.value ? `#page-${pageId.value}` : showRelations.value ? '#relations'
     : selectedTable.value ? `#${showFlow.value ? 'flow' : 'table'}-${selectedTable.value.id}` : location.pathname);
 }
 async function openArea(key) {
@@ -111,11 +115,24 @@ async function openArea(key) {
     return;
   }
   if (key === 'members') { await openMembers(); return; }
+  if (key === 'inbox') { await openInbox(); return; }
   const tableId = store.tables.some(t => t.id === (selectedTable.value?.id || lastTableId.value)) ? selectedTable.value?.id || lastTableId.value : store.tables[0]?.id;
   if (key === 'flow') { if (tableId) await openFlow(tableId); else await goHome(); return; }
   if (tableId) await selectTable(tableId); else await goHome();
 }
-function leaveAll() { selectedTable.value = null; showRelations.value = false; showFlow.value = false; showMembers.value = false; emptyPages.value = false; }
+function leaveAll() { selectedTable.value = null; showRelations.value = false; showFlow.value = false; showMembers.value = false; showInbox.value = false; emptyPages.value = false; }
+async function loadInbox() {
+  try { inboxSettings.value = (await api('/api/inbox/settings')).settings; } catch { inboxSettings.value = null; }
+}
+async function openInbox(itemId = '') {
+  sidebarOpen.value = false;
+  if (!showInbox.value && !await canLeaveView()) { restoreHash(); return; }
+  if (!inboxSettings.value) await loadInbox();
+  if (!inboxSettings.value) { firstPage(); return; }
+  leaveAll(); pageId.value = ''; showInbox.value = true; inboxItemId.value = itemId;
+  history.replaceState(null, '', itemId ? `#inbox-${itemId}` : '#inbox');
+}
+const inboxIdFromHash = () => location.hash.startsWith('#inbox-') ? location.hash.slice(7) : '';
 // 頁面區還沒有任何頁面（管理者）：提示新增。
 const emptyPages = ref(false);
 async function openMembers() {
@@ -349,6 +366,7 @@ async function route() {
   if (page) { showPage(page); return; }
   if (location.hash === '#dashboard') { firstPage(); return; }
   if (location.hash === '#members' && membersEntry.value) { leaveAll(); pageId.value = ''; showMembers.value = true; return; }
+  if ((location.hash === '#inbox' || location.hash.startsWith('#inbox-')) && inboxSettings.value) { await openInbox(inboxIdFromHash()); return; }
   if (location.hash.startsWith('#flow-') && canManageSchema()) {
     const target = location.hash.slice(6);
     if (store.tables.some(table => table.id === target)) { await openFlow(target); return; }
@@ -379,7 +397,7 @@ async function loadWorkspaces() {
 
 async function afterWorkspaceReady() {
   await loadWorkspaces();
-  await Promise.all([loadJobRoles(), loadPages()]);
+  await Promise.all([loadJobRoles(), loadPages(), loadInbox()]);
   await refreshTables();
   screen.value = 'app';
 }
@@ -562,7 +580,7 @@ async function createWorkspace() {
 async function onCreated(table) {
   // 範本附了頁面（例如進銷存）：建好後照進入規則打開頁面，看得到分工。
   const pagesBefore = store.pages.length;
-  await loadPages().catch(() => {});
+  await Promise.all([loadPages().catch(() => {}), loadInbox()]);
   if (store.pages.length > pagesBefore) {
     dialog.value = null;
     store.tableCache[table.id] = table;
@@ -903,6 +921,7 @@ function onHash() {
   if (page) { openPage(page); return; }
   if (location.hash === '#dashboard') { openPage(store.pages[0]?.id); return; }
   if (location.hash === '#relations') { if (!showRelations.value) openRelations(); return; }
+  if (location.hash === '#inbox' || location.hash.startsWith('#inbox-')) { detailTarget.value = null; openInbox(inboxIdFromHash()); return; }
   const id = tableIdFromHash();
   if (id && id !== selectedTable.value?.id) selectTable(id, false).catch(error => showToast(error.message, 'error'));
   if (!id) goHome();
@@ -985,6 +1004,10 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         </div>
         <DashboardPage v-if="showDashboard" ref="dashboardRef" :page-id="pageId" :preview-role-id="store.previewRoleId"
           @saved="onPageSaved" @deleted="onPageDeleted" @open-record="openLinkedRecord" @preview="startPreview" @open-members="openMembers" />
+      </template>
+      <template v-else-if="area === 'inbox'">
+        <h1 class="area-title">收件匣</h1>
+        <InboxArea :settings="inboxSettings" :item-id="inboxItemId" @select="openInbox($event)" @open-record="openLinkedRecord" />
       </template>
       <template v-else-if="area === 'members'">
         <h1 class="area-title">成員與職務</h1>

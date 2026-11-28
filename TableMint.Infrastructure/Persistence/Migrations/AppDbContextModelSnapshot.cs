@@ -545,7 +545,47 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                 b.Property<string>("ActorName").HasMaxLength(200).HasColumnType("character varying(200)");
                 b.Property<DateTimeOffset>("At").HasColumnType("timestamp with time zone"); b.Property<int>("Version").HasColumnType("integer");
                 b.Property<System.Text.Json.JsonElement>("Changes").HasColumnType("jsonb");
+                b.Property<string>("SourceRef").HasMaxLength(100).HasColumnType("character varying(100)");
                 b.HasKey("Id"); b.HasIndex("TenantId", "TableId", "RecordId", "At"); b.ToTable("record_changes");
+            });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.InboxSettingsRow", b =>
+            {
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<System.Text.Json.JsonElement>("Definition").HasColumnType("jsonb");
+                b.HasKey("TenantId"); b.ToTable("inbox_settings");
+                b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null).WithMany().HasForeignKey("TenantId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+            });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.InboxItemRow", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<string>("Source").IsRequired().HasMaxLength(100).HasColumnType("character varying(100)");
+                b.Property<string>("Text").IsRequired().HasMaxLength(4000).HasColumnType("character varying(4000)");
+                b.Property<string>("Status").IsRequired().HasMaxLength(20).HasColumnType("character varying(20)");
+                b.Property<System.Text.Json.JsonElement?>("Proposal").HasColumnType("jsonb");
+                b.Property<System.Text.Json.JsonElement?>("Written").HasColumnType("jsonb");
+                b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                b.Property<string>("CreatedBy").HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<DateTimeOffset?>("ResolvedAt").HasColumnType("timestamp with time zone");
+                b.Property<string>("ResolvedBy").HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<int>("Version").IsConcurrencyToken().HasColumnType("integer");
+                b.HasKey("Id"); b.HasIndex("TenantId", "CreatedAt"); b.ToTable("inbox_items");
+                b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null).WithMany().HasForeignKey("TenantId").OnDelete(DeleteBehavior.Cascade).IsRequired();
+            });
+            modelBuilder.Entity("TableMint.Infrastructure.Persistence.InboxAliasRuleRow", b =>
+            {
+                b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("uuid");
+                b.Property<Guid>("TenantId").HasColumnType("uuid");
+                b.Property<string>("Term").IsRequired().HasMaxLength(50).HasColumnType("character varying(50)");
+                b.Property<Guid>("TargetTableId").HasColumnType("uuid");
+                b.Property<Guid>("TargetRecordId").HasColumnType("uuid");
+                b.Property<Guid?>("ScopeTableId").HasColumnType("uuid");
+                b.Property<Guid?>("ScopeRecordId").HasColumnType("uuid");
+                b.Property<DateTimeOffset>("CreatedAt").HasColumnType("timestamp with time zone");
+                b.Property<string>("CreatedBy").HasMaxLength(200).HasColumnType("character varying(200)");
+                b.Property<Guid?>("SourceItemId").HasColumnType("uuid");
+                b.HasKey("Id"); b.HasIndex("TenantId"); b.ToTable("inbox_alias_rules");
+                b.HasOne("TableMint.Infrastructure.Persistence.WorkspaceRow", null).WithMany().HasForeignKey("TenantId").OnDelete(DeleteBehavior.Cascade).IsRequired();
             });
 #pragma warning restore 612, 618
         }
