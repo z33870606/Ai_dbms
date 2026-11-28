@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fieldSource, sourceSteps, totalScope } from './fieldSource.js';
+import { explainField, fieldSource, sourceSteps, totalScope } from './fieldSource.js';
 
 const event = {
   id: 'e', name: '活動', fields: [
@@ -49,4 +49,55 @@ test('一般欄位沒有來源；合計說明分全部與篩選後', () => {
   assert.equal(fieldSource(null, event, tables), null);
   assert.equal(totalScope(4, false), '全部 4 筆');
   assert.equal(totalScope(2, true), '符合條件的 2 筆');
+});
+
+const products = {
+  id: 'p', name: '商品', fields: [
+    { id: 'p-qty90', fieldKey: 'qty90', label: '近90天出貨量', type: 'formula', rollupLinkFieldId: 'l-product', rollupSourceFieldId: 'l-qty', isActive: true,
+      rollup: { function: 'sum', filters: [{ fieldId: 'l-status', operator: 'eq', value: 'shipped' }], periodFieldId: 'l-date', periodDays: 90 } },
+    { id: 'p-cnt', fieldKey: 'cnt', label: '筆數', type: 'formula', rollupLinkFieldId: 'l-product', rollupSourceFieldId: 'l-product', isActive: true,
+      rollup: { function: 'sum', filters: [{ fieldId: 'l-status', operator: 'ne', value: 'pending' }] } },
+    { id: 'p-avg', fieldKey: 'avg', label: '平均數量', type: 'formula', rollupLinkFieldId: 'l-product', rollupSourceFieldId: 'l-qty', isActive: true,
+      rollup: { function: 'avg', filters: [] } },
+    { id: 'p-daily', fieldKey: 'daily', label: '日均用量', type: 'formula', expression: 'ROUND({qty90} / 90, 2)', isActive: true },
+  ],
+};
+const shipLines = {
+  id: 'l', name: '出貨明細', fields: [
+    { id: 'l-product', fieldKey: 'product', label: '商品', type: 'link', linkedTableId: 'p', isActive: true },
+    { id: 'l-ship', fieldKey: 'ship', label: '所屬出貨單', type: 'link', linkedTableId: 's', isDetail: true, isActive: true },
+    { id: 'l-qty', fieldKey: 'qty', label: '數量', type: 'number', isActive: true },
+    { id: 'l-status', fieldKey: 'status', label: '出貨狀態', type: 'lookup', lookupSourceFieldId: 'l-ship', lookupTargetFieldId: 's-status', isActive: true },
+    { id: 'l-date', fieldKey: 'date', label: '出貨日期', type: 'lookup', lookupSourceFieldId: 'l-ship', lookupTargetFieldId: 's-date', isActive: true },
+  ],
+};
+const shipments = {
+  id: 's', name: '出貨單', fields: [
+    { id: 's-status', fieldKey: 'status', label: '狀態', type: 'singleSelect', options: [{ value: 'pending', label: '待出貨' }, { value: 'shipped', label: '已出貨' }], isActive: true },
+    { id: 's-date', fieldKey: 'date', label: '出貨日期', type: 'date', isActive: true },
+  ],
+};
+const stockTables = [products, shipLines, shipments];
+
+test('有條件與期間的統計寫出條件；帶入欄的單選值用來源的選項名稱', () => {
+  const source = fieldSource(products.fields[0], products, stockTables);
+  assert.equal(source.kind, 'sum');
+  assert.equal(source.scope, '出貨狀態＝已出貨、出貨日期在近 90 天內');
+  assert.equal(fieldSource(products.fields[1], products, stockTables).scope, '出貨狀態≠待出貨');
+  assert.equal(fieldSource(products.fields[2], products, stockTables).kind, 'avg');
+  assert.equal(fieldSource(products.fields[2], products, stockTables).scope, '');
+});
+
+test('明細表單的計算說明：統計寫出對象與條件，算式代入這一筆的值', () => {
+  assert.deepEqual(explainField(products.fields[0], products, stockTables, {}),
+    { text: '出貨明細的數量合計，只算出貨狀態＝已出貨、出貨日期在近 90 天內', steps: '' });
+  assert.deepEqual(explainField(products.fields[1], products, stockTables, {}),
+    { text: '出貨明細的筆數，只算出貨狀態≠待出貨', steps: '' });
+  assert.deepEqual(explainField(products.fields[2], products, stockTables, {}), { text: '出貨明細的數量平均', steps: '' });
+  assert.deepEqual(explainField(products.fields[3], products, stockTables, { qty90: '135', daily: '1.5' }),
+    { text: 'ROUND([近90天出貨量] ÷ 90, 2)', steps: 'ROUND(135 ÷ 90, 2) = 1.5' });
+  assert.deepEqual(explainField(products.fields[3], products, stockTables, { qty90: null, daily: null }),
+    { text: 'ROUND([近90天出貨量] ÷ 90, 2)', steps: 'ROUND(空白 ÷ 90, 2) = 空白' });
+  assert.equal(explainField(shipLines.fields[3], shipLines, stockTables, {}), null);
+  assert.equal(explainField(shipLines.fields[2], shipLines, stockTables, {}), null);
 });

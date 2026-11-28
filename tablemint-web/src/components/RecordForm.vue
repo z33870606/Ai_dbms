@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { canManageSchema, getTable, lookupDisplay, showToast, store } from '../store';
 import { fixedNumber } from '../fieldTypes';
+import { explainField } from '../fieldSource';
 import { listWorkspaceTables, subtableTitle, subtablesOf } from '../subtables';
 import LinkPicker from './LinkPicker.vue';
 import SubtablePanel from './SubtablePanel.vue';
@@ -46,6 +47,18 @@ for (const field of fields.value) {
   const current = props.record ? props.record.data?.[field.fieldKey] : defaults[field.fieldKey];
   values[field.fieldKey] = current == null ? '' : String(current);
 }
+
+// 計算欄下方寫出怎麼算（算式與這一筆代入的數字，或統計的對象與條件），看得懂數字從哪來。
+const workspaceTables = computed(() => listWorkspaceTables(store.tables, store.tableCache));
+const explanations = computed(() => {
+  const inputs = {};
+  for (const [key, value] of Object.entries({ ...values, ...lookupText })) inputs[key] = value === '' ? null : value;
+  const result = {};
+  for (const field of fields.value) {
+    if (field.type === 'formula') result[field.id] = explainField(field, props.table, workspaceTables.value, inputs);
+  }
+  return result;
+});
 
 // 條件顯示：隱藏的欄位不顯示、不檢查必填，但值保留（與後端規則相同）。
 const hidden = computed(() => hiddenFieldIds(props.table, layout.value, values));
@@ -329,6 +342,7 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
           readonly
           tabindex="-1"
           aria-readonly="true">
+        <small v-if="explanations[field.id]" class="form-source">＝ {{ explanations[field.id].text }}<template v-if="explanations[field.id].steps"><br>{{ explanations[field.id].steps }}</template></small>
       </template>
       <input
         v-else
@@ -373,4 +387,5 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
 .section-toggle::before { content: '▾'; font-size: .8em; color: var(--muted); }
 .section-toggle.closed::before { content: '▸'; }
 .section-toggle:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: 2px; border-radius: 4px; }
+.form-source { display: block; margin-top: 2px; color: var(--muted); font-size: .8rem; line-height: 1.35; overflow-wrap: anywhere; }
 </style>

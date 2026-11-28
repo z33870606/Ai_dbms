@@ -34,7 +34,7 @@ const plain = label => String(label || '').replace(/\s*\([^)]*\)\s*$/, '');
         <template v-else-if="source.kind === 'lookup'">「{{ source.linkLabel }}」的{{ source.targetLabel }}</template>
         <template v-else-if="!source.child">{{ checking ? '…' : '統計的資料表已不存在' }}</template>
         <template v-else>
-          {{ source.kind === 'sum' ? 'Σ ' : '' }}<button v-if="record" class="gsb-link" type="button" :title="`查看這筆的「${source.child.name}」`" @click="$emit('open-record', record)">{{ source.child.name }}</button><template v-else>{{ source.child.name }}</template>的{{ source.kind === 'sum' ? source.sourceLabel : '筆數' }}
+          {{ source.kind === 'sum' ? 'Σ ' : '' }}<button v-if="record" class="gsb-link" type="button" :title="`查看這筆的「${source.child.name}」`" @click="$emit('open-record', record)">{{ source.child.name }}</button><template v-else>{{ source.child.name }}</template>的{{ source.kind === 'count' ? '筆數' : source.sourceLabel }}{{ source.kind === 'avg' ? '平均' : '' }}<template v-if="source.scope">，只算{{ source.scope }}</template>
         </template>
       </span>
       <span v-if="steps" class="gsb-steps">{{ steps }}</span>

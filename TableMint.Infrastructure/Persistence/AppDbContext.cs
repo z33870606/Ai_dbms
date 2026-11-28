@@ -175,6 +175,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.Property(field => field.Label).HasMaxLength(200);
             builder.Property(field => field.Expression).HasMaxLength(FormulaExpression.MaxLength);
             builder.Property(field => field.SelectOptions).HasColumnType("jsonb");
+            builder.Property(field => field.RollupOptions).HasColumnType("jsonb");
             builder.HasIndex(field => new { field.TableId, field.FieldKey })
                 .IsUnique();
             builder.HasOne<TableRow>()

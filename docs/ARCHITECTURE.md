@@ -80,7 +80,7 @@ flowchart TB
 |---|---|---|
 | `workspaces` / `workspace_members` / `workspace_invitations` | 工作區、成員角色、邀請；`workspaces.DeletedAt`／`DeletedByUserId` 有值＝已刪除（可還原） | 成員主鍵 `(WorkspaceId, UserId)` |
 | `tables` | 資料表中繼資料、`DisplayFieldId`、`FormLayout` jsonb、`ApprovalEnabled`（需要簽核，預設 false）、`HiddenTotalFieldIds` uuid[]（底部不顯示合計的欄） | `TenantId` → workspaces；`Version` 樂觀鎖 |
-| `fields` | 欄位定義 | 同表 `FieldKey` 唯一；Link／Lookup／Rollup 以欄位 Id 互相指向 |
+| `fields` | 欄位定義；`RollupOptions` jsonb（統計方式、條件、期間，見 4.4） | 同表 `FieldKey` 唯一；Link／Lookup／Rollup 以欄位 Id 互相指向（條件欄位在 jsonb 裡，由應用層保護） |
 | `records` | 動態內容、獨立 Approval jsonb | `Data` jsonb + GIN 索引；`Version` 樂觀鎖；軟刪除 |
 | `field_presets` | 常用欄位範本 | 屬於工作區 |
 | `dashboards` | 頁面（原儀表板）：`Name`、`Widgets` jsonb（區塊）、`RoleIds` uuid[]（給哪些職務看，空＝全部）、`Position`（工作區共用的順序，新頁面排最後） | `Version` 樂觀鎖 |
@@ -139,6 +139,8 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 
 母表的「統計明細表」是一種 Formula：`RollupLinkFieldId` 指向明細表上的 Link，`RollupSourceFieldId` 指要加總的數字或公式欄；**來源就是 Link 本身時代表 COUNT（筆數）**。這樣不需要新增資料欄位就能區分 SUM 與 COUNT。
 
+**統計方式、條件與期間**（2026-11-28，migration `20261128090000_AddRollupOptions`）：`fields.RollupOptions` jsonb（Domain `RollupOptions`：`function` sum／avg、`filters`、`periodFieldId`、`periodDays`），null＝加總全部（舊欄位不變）。條件形狀同檢視篩選（eq、ne、gt、gte、lt、lte、contains、empty、notEmpty，日期可填 `today`），欄位是明細表的欄位，可以是**帶入欄**（例如出貨明細的「出貨狀態」帶自出貨單）；比對的是來源欄位的原始值（單選比選項值）。期間＝日期欄（或帶出日期的帶入欄）在台灣時間今天往前 N 天內（含今天、不含未來）。平均忽略空白，沒有符合的明細時空白；加總與筆數是 0。存檔時 `RollupRules.Validate` 檢查（錯誤碼 `invalid_rollup`）並整理（連結值統一成小寫 Id），計算時 `RollupRules.FilterAsync` 逐批讀出帶入欄連到的資料再比對。條件或期間用到的欄位不能刪除或停用（`rollup_source_in_use`），也不能改類型（`field_in_use`，含帶入欄讀的來源欄位）。API：建立欄位時帶 `rollup`；FieldView 回傳 `rollup`。前端目前只顯示（數字來源列、明細表單的說明），還沒有設定畫面。
+
 ## 5. 計算
 
 ### 5.1 策略：寫入時計算
@@ -151,7 +153,7 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 2. 合併 PATCH → `DynamicValidator` 驗證型態與規則 → `LinkTargetValidator`。
 3. `AutomationEngine.ApplyAsync`：符合條件的同筆規則，失敗略過並記錄；接著 `FormulaApplier.ApplyAsync`：先算統計明細表（SUM／COUNT），再取 Lookup 的數字，最後依相依順序（拓撲排序）算各公式；循環引用拒絕。
 4. `PostgresRecordRepository` 檢查本筆與 Link 祖先簽核鎖，再以 Version 條件更新。正式寫入的連結檢查與計算都在工作區交易鎖內，見第 7 節。
-5. `FormulaApplier.RefreshParentsAsync`：找出引用這張表的母表統計欄，重算受影響的母表資料（新舊兩個母表都算，涵蓋「改連結」）；深度上限 8，衝突時重試 3 次。
+5. `FormulaApplier.RefreshParentsAsync`：找出引用這張表的母表統計欄，重算受影響的母表資料（新舊兩個母表都算，涵蓋「改連結」）；深度上限 8，衝突時重試 3 次。另外，統計條件用到帶入欄時，改單頭（例如出貨單改成已出貨、改出貨日期）雖然明細本身沒變，也會從連到它的明細找到母表一起重算（呼叫端傳 `recordId`）。範本建立範例資料時以 `FormulaApplier.SuspendParentRefresh` 暫停逐筆更新，建完由明細往母表依序 `TableManagement.RecomputeAsync`（同一交易）。
 
 ### 5.3 公式語言
 
@@ -163,6 +165,8 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 | 比較 `= <> != < <= > >=` | 成立為 1、不成立為 0；不能連續比較（`a < b < c`） |
 | `IF(條件, 是, 否)` | 條件非 0 為成立；只計算被選到的那一邊 |
 | `ROUND(值, 位數)` | 四捨五入（遠離零），位數 0–10 |
+| `IFBLANK(值, 替代值)` | 值空白時改用替代值（例如 `IFBLANK({期初庫存}, 0)`） |
+| `BLANK()` | 空白；讓 IF 的一邊留空（例如資料不足時不給數字） |
 
 - 空白：任一用到的欄位空白 → 結果空白（null）；IF 的條件空白 → 結果空白。
 - 除以零、溢位：拒絕寫入（`formula_divide_by_zero`、`formula_overflow`），不存錯誤值。
@@ -183,6 +187,15 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 ### 5.6 自動化的計算順序（已實作，詳見第 14 節）
 
 使用者更新 → 驗證 → 自動化規則（只能改同一筆的可寫欄位，不能碰公式、帶入與簽核狀態；可要求在另一張表新增資料）→ 公式計算 → 寫入 → 新增其他表資料 → 更新母表。規則觸發的更新與新增的資料都不再觸發規則（防迴圈），並寫執行紀錄。送審／核准／退回觸發的規則見第 13、14 節。
+
+### 5.7 隨日期變動的統計：每天重算（2026-11-28）
+
+「近 N 天」與「今天」條件會隨日期移動，但計算欄是存檔時算好的，沒人改資料就會過期。做法是**每天重算**而不是讀取時才算：篩選、排序、頁面數字卡都直接讀 jsonb，讀取時才算就不能由後端篩選「現有庫存低於建議最低庫存」。
+
+- `DailyRecomputeService`（WebApi 背景服務，Testing 環境不啟動）啟動時跑一次，之後每 10 分鐘檢查台灣日期是否換日；上次日期只記在程序內，重啟會再跑一次（值沒變就不寫）。
+- `IDateDependentTenants`（`PostgresDateDependentTenants`）列出有 `RollupOptions` 的工作區；`DailyRecompute.RunAsync` 只重算有 `DependsOnToday` 統計的資料表，每張表一個交易並取工作區寫入鎖，值沒變不寫，改了再更新母表。單筆算不出來（已核准鎖定、公式錯誤）就略過。
+- 重算在 `ChangeAmbient.Silence()` 內：`PostgresRecordRepository` 不寫修改紀錄，紀錄不會每天被灌滿；Version 仍會加 1（隔夜開著的表單存檔會遇到 409，用「載入最新版本並重新套用」）。
+- 同一次重算也會更新該表用到帶入欄的公式（例如商品的「交期天數」帶自供應商），所以改供應商交期，最晚隔天反映到商品。
 
 ## 6. 權限與隔離
 
@@ -361,6 +374,7 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
   - 前端：數字卡與長條圖一次以 `POST /{id}/data` 計算，序號排除舊回應。沒有編輯模式與草稿：管理者的加區塊、修改、往前／往後、⇔ 寬度、移除、改名、誰看得到都經 `dashboardSave.updateDashboard`——讀最新版本、以區塊 Id 套用這個動作、帶版本 PUT（roleIds 沒改就沿用最新的）；409 時再讀一次重做（不會蓋掉別人的修改），仍失敗才提示並重新載入。新增頁面從側欄「頁面」旁的＋直接 POST；刪除先讀最新版本再 DELETE；被其他區塊跟著的清單不能移除。區塊面板即時預覽：數字卡與長條圖用 `POST /api/dashboards/data`，清單用資料表的 records/query（不含「跟著」條件）。上次看的頁面存 localStorage（依工作區），決定分組統計「加到頁面」加到哪個。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併），連結欄分組顯示名稱。
   - 範本的表單版面：`TemplateTable.Layout` 依序列欄位代號，「# 標題」是群組、「#- 標題」是預設收合的群組；TemplateCenter 建好欄位後經 `TableManagement.UpdateFormLayoutAsync`（與「調整版面」同一條驗證）寫入。
 - 範本附職務與頁面（進銷存）：AppTemplate.Roles（職務名稱）與 Pages（`TemplatePage(Name, Roles, Widgets)`，TemplateWidget 以 Key／Follow／FollowField 描述「跟著」，Sorts／Columns 描述清單）。TemplateCenter.BuildAsync 在同一交易內：`JobRoleManagement.EnsureAsync`（同名職務沿用）→ 每頁經 DashboardManagement.SaveAsync 建立（名稱已有時加最小可用編號，排在既有頁面之後）。範例資料的日期可用 `TemplateDays(n)`，套用時換成台灣時間今天加 n 天。範本預覽（`GET /api/templates`）另回 `roles` 與 `pages`；前端套用後若多了頁面，就照進入規則打開頁面。
+- 進銷存範本（2026-11-28，`TemplateCatalog.Inventory.cs`）：供應商、商品、客戶、出貨單／明細、進貨單／明細。商品的庫存全是一般欄位組出來的：已入庫合計、已出貨合計是有條件的統計（明細的帶入欄「進貨狀態＝已入庫」「出貨狀態＝已出貨」），現有庫存＝`IFBLANK({期初庫存}, 0) + {已入庫合計} - {已出貨合計}`；示範用的近 90 天出貨量／筆數（期間）、日均用量（近 90 天少於 10 筆時 `BLANK()`）、安全量、建議最低庫存、缺口、還能撐幾天、平均進價（avg）也都是計算欄，程式裡沒有寫死補貨規則。範例資料由 `InventoryHistory` 以固定種子模擬 180 天（出貨不超過庫存、低於叫貨點向主要供應商下單），日期以 `TemplateDays` 依套用當天推算，每次內容相同。TemplateRollup 描述範本統計欄的條件與期間（欄位是子表代號）。
 - 範本附頁面（舊）：AppTemplate.Dashboard（TemplateWidget 以範本欄位代號描述）在 TemplateCenter.BuildAsync 的同一交易內經 DashboardManagement.SaveAsync 建立「○○總覽」（與表名相同的編號後綴），驗證與手動建立相同；卡片無效時整組範本回復，同一 operationId 重送不重複建立。
 
 - **歷程與復原**：

@@ -37,6 +37,17 @@ public static class ChangeAmbient
 {
     private static readonly AsyncLocal<string?> source = new();
     private static readonly AsyncLocal<ChangeActor?> actor = new();
+    private static readonly AsyncLocal<bool> quiet = new();
+
+    /// <summary>不寫修改紀錄（只用於每天重算「近 N 天」這類隨日期變動的統計，避免紀錄每天被灌滿）。</summary>
+    public static bool Quiet => quiet.Value;
+
+    public static IDisposable Silence()
+    {
+        var previous = quiet.Value;
+        quiet.Value = true;
+        return new Reset(() => quiet.Value = previous);
+    }
 
     public static string Source => source.Value ?? ChangeSources.Manual;
 

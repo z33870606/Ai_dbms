@@ -73,7 +73,7 @@ Compose 會啟動 PostgreSQL、等它健康、啟動 API 並自動套用 migrati
 
 ```bash
 cd tablemint-web && npm test                              # 前端邏輯（node:test），約 1 秒
-docker compose -f compose.verify.yaml run --rm tests      # 後端單元、資料庫與 API 測試，約 45 秒
+docker compose -f compose.verify.yaml run --rm tests      # 後端單元、資料庫與 API 測試，約 2 分鐘
 ```
 
 - 後端測試連到 compose 裡獨立的 `tests-postgres`（資料放記憶體，資料庫名稱必須是 `tablemint_test`，連到別的資料庫會在連線前被拒絕），不碰 8080 與 5090 的資料。每個測試用新的工作區 Id，可以重複執行。

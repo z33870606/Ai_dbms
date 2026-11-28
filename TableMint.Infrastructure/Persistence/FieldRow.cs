@@ -52,4 +52,7 @@ internal sealed class FieldRow
 
     /// <summary>計算欄結果的小數位數（見 FieldDefinition.Decimals）。</summary>
     public int? Decimals { get; set; }
+
+    /// <summary>統計明細表的統計方式、條件與期間（見 FieldDefinition.Rollup）；null＝加總全部。</summary>
+    public JsonElement? RollupOptions { get; set; }
 }

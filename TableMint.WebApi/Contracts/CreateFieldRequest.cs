@@ -24,7 +24,8 @@ public sealed record CreateFieldRequest(
     string? Expression = null,
     Guid? RollupLinkFieldId = null,
     Guid? RollupSourceFieldId = null,
-    bool IsDetail = false);
+    bool IsDetail = false,
+    RollupOptions? Rollup = null);
 
 public sealed record CreateFieldsRequest(
     int ExpectedVersion,

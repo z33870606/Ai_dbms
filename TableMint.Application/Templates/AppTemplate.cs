@@ -42,7 +42,8 @@ public sealed record TemplateField(
     string? SourceField = null,
     string? Expression = null,
     string? ChildTable = null,
-    bool IsDetail = false)
+    bool IsDetail = false,
+    TemplateRollup? RollupOptions = null)
 {
     public static TemplateField Of(AddFieldRequest request) =>
         new(request.FieldKey, request.Label, TemplateFieldKind.Plain, request, request.Required);
@@ -58,10 +59,17 @@ public sealed record TemplateField(
     public static TemplateField Formula(string key, string label, string expression) =>
         new(key, label, TemplateFieldKind.Formula, Expression: expression);
 
-    /// <summary>加總子表 <paramref name="childTable"/> 的欄位；<paramref name="sourceField"/> 等於連結欄位時代表計數。</summary>
-    public static TemplateField Rollup(string key, string label, string childTable, string viaLink, string sourceField) =>
-        new(key, label, TemplateFieldKind.Rollup, ViaLink: viaLink, SourceField: sourceField, ChildTable: childTable);
+    /// <summary>加總子表 <paramref name="childTable"/> 的欄位；<paramref name="sourceField"/> 等於連結欄位時代表計數。<paramref name="options"/> 是統計方式、條件與期間（欄位為子表的代號）。</summary>
+    public static TemplateField Rollup(string key, string label, string childTable, string viaLink, string sourceField, TemplateRollup? options = null) =>
+        new(key, label, TemplateFieldKind.Rollup, ViaLink: viaLink, SourceField: sourceField, ChildTable: childTable, RollupOptions: options);
 }
+
+/// <summary>範本統計欄的進階設定：<paramref name="Function"/> sum／avg；條件與期間的欄位是子表的欄位代號。</summary>
+public sealed record TemplateRollup(
+    string Function = "sum",
+    IReadOnlyList<TemplateFilter>? Filters = null,
+    string? PeriodField = null,
+    int? PeriodDays = null);
 
 public sealed record TemplateFilter(string Field, string Operator, object? Value = null);
 public sealed record TemplateSort(string Field, string Direction = "asc");

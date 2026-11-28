@@ -378,7 +378,8 @@ public sealed class RecordManagement(
             before,
             computed,
             clock.UtcNow,
-            cancellationToken);
+            cancellationToken,
+            recordId: record.Id);
         return await CommitCreatesAsync(table, record, creates, cancellationToken);
     }
 
@@ -772,7 +773,8 @@ public sealed class RecordManagement(
                         before,
                         after: null,
                         deletedAt,
-                        token);
+                        token,
+                        recordId: id);
                 }
 
                 return true;

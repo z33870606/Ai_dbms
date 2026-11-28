@@ -56,8 +56,9 @@ public sealed class TableManagement
             request.Name,
             clock.UtcNow);
 
-        foreach (var fieldRequest in request.Fields ?? [])
+        foreach (var requested in request.Fields ?? [])
         {
+            var fieldRequest = requested;
             if (fieldRequest.Type is FieldType.Lookup)
             {
                 throw new RequestValidationException(
@@ -67,7 +68,7 @@ public sealed class TableManagement
 
             ValidateAddFieldRequest(fieldRequest);
             await EnsureLinkTargetExistsAsync(fieldRequest, owningTableId: null, cancellationToken);
-            await EnsureFormulaAsync(table, fieldRequest, cancellationToken);
+            fieldRequest = await EnsureFormulaAsync(table, fieldRequest, cancellationToken);
 
             if (table.Fields.Any(field => field.FieldKey == fieldRequest.FieldKey))
             {
@@ -336,7 +337,7 @@ public sealed class TableManagement
         }
 
         await EnsureLookupSourceAsync(table, request, cancellationToken);
-        await EnsureFormulaAsync(table, request, cancellationToken);
+        request = await EnsureFormulaAsync(table, request, cancellationToken);
         var field = CreateFieldDefinition(request, table.Fields.Count);
         await EnsureLinkTargetExistsAsync(request, owningTableId: tableId, cancellationToken);
 
@@ -556,6 +557,23 @@ public sealed class TableManagement
         }, cancellationToken);
     }
 
+    /// <summary>
+    /// 重算整張表的計算欄（含統計明細表）；在既有交易內執行。範本建完範例資料後依序呼叫（見 FormulaApplier.SuspendParentRefresh）。
+    /// </summary>
+    public Task<int> RecomputeAsync(Guid tableId, CancellationToken cancellationToken = default)
+    {
+        if (records is null)
+        {
+            throw new InvalidOperationException("Recomputing requires record access.");
+        }
+
+        return transaction.ExecuteAsync(async token =>
+        {
+            using var source = ChangeAmbient.Use(ChangeSources.Formula);
+            return await RecomputeAllAsync(await GetTableOrThrowAsync(tableId, token), token);
+        }, cancellationToken);
+    }
+
     /// <summary>逐頁重算整張表的計算欄並連帶更新母表；任一筆失敗丟出 formula_recompute_failed。</summary>
     private async Task<int> RecomputeAllAsync(Table table, CancellationToken token)
     {
@@ -592,7 +610,7 @@ public sealed class TableManagement
                 record.Update(computed, table.SchemaVersion, clock.UtcNow);
                 await recordRepository.UpdateAsync(record, token);
                 await FormulaApplier.RefreshParentsAsync(
-                    tables, recordRepository, tenantContext.TenantId, table, before, computed, clock.UtcNow, token);
+                    tables, recordRepository, tenantContext.TenantId, table, before, computed, clock.UtcNow, token, recordId: record.Id);
                 recomputed++;
             }
 
@@ -805,7 +823,8 @@ public sealed class TableManagement
                 request.Expression,
                 request.RollupLinkFieldId,
                 request.RollupSourceFieldId,
-                position),
+                position,
+                rollup: request.Rollup),
             _ => throw new RequestValidationException(
                 "unsupported_field_type",
                 "The field type is not supported."),
@@ -1271,7 +1290,9 @@ public sealed class TableManagement
                 field.RollupLinkFieldId,
                 field.RollupSourceFieldId,
                 field.Position,
-                request.IsActive ?? field.IsActive),
+                request.IsActive ?? field.IsActive,
+                field.Decimals,
+                field.Rollup),
             _ => field,
         };
 
@@ -1421,21 +1442,23 @@ public sealed class TableManagement
                     field.RollupLinkFieldId,
                     field.RollupSourceFieldId,
                     field.IsDetail,
-                    field.Decimals))
+                    field.Decimals,
+                    field.Rollup))
                 .ToArray(),
             table.DisplayFieldId,
             table.FormLayout,
             table.ApprovalEnabled,
             table.HiddenTotalFieldIds);
 
-    private async Task EnsureFormulaAsync(
+    /// <returns>驗證過的請求；統計明細表的設定換成整理過的版本。</returns>
+    private async Task<AddFieldRequest> EnsureFormulaAsync(
         Table table,
         AddFieldRequest request,
         CancellationToken cancellationToken)
     {
         if (request.Type is not FieldType.Formula)
         {
-            return;
+            return request;
         }
 
         if (!string.IsNullOrWhiteSpace(request.Expression))
@@ -1482,7 +1505,7 @@ public sealed class TableManagement
                     "Formula fields cannot reference each other in a cycle.");
             }
 
-            return;
+            return request;
         }
 
         if (request.RollupLinkFieldId is null || request.RollupSourceFieldId is null)
@@ -1523,6 +1546,8 @@ public sealed class TableManagement
                 "invalid_rollup",
                 "A rollup field must sum a number or formula, or count rows, on a child table that links here.");
         }
+
+        return request.WithRollup(RollupRules.Validate(request.Rollup, childTable, tenantTables, link, source));
     }
 
     private async Task EnsureLookupReadsNumberAsync(
@@ -1622,7 +1647,8 @@ public sealed class TableManagement
             .SelectMany(candidate => candidate.Fields)
             .Where(candidate =>
                 candidate.Type is FieldType.Formula &&
-                (candidate.RollupLinkFieldId == field.Id || candidate.RollupSourceFieldId == field.Id))
+                (candidate.RollupLinkFieldId == field.Id || candidate.RollupSourceFieldId == field.Id ||
+                 candidate.Rollup?.FieldIds.Contains(field.Id) == true))
             .Select(candidate => candidate.Label)
             .ToArray();
         if (rollupLabels.Length > 0)

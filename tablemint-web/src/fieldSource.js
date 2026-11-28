@@ -17,9 +17,12 @@ export function fieldSource(field, table, tables) {
   if (field.type === 'formula' && field.rollupLinkFieldId) {
     const child = (tables || []).find(item => item.fields?.some(f => f.id === field.rollupLinkFieldId));
     const count = field.rollupSourceFieldId === field.rollupLinkFieldId;
-    if (!child) return { kind: count ? 'count' : 'sum', child: null, sourceLabel: '', refs: [] };
+    const kind = count ? 'count' : field.rollup?.function === 'avg' ? 'avg' : 'sum';
+    if (!child) return { kind, child: null, sourceLabel: '', refs: [] };
     const source = child.fields.find(f => f.id === field.rollupSourceFieldId);
-    return { kind: count ? 'count' : 'sum', child: { id: child.id, name: child.name }, sourceLabel: count ? '' : plain(source?.label || '已刪除的欄位'), refs: [] };
+    const result = { kind, child: { id: child.id, name: child.name }, sourceLabel: count ? '' : plain(source?.label || '已刪除的欄位'), refs: [] };
+    if (field.rollup) result.scope = rollupScope(field.rollup, child, tables);
+    return result;
   }
   if (field.type === 'formula') {
     const expression = field.expression || '';
@@ -35,6 +38,57 @@ export function fieldSource(field, table, tables) {
     return { kind: 'lookup', linkLabel: link?.label || '已刪除的欄位', targetLabel: plain(target?.label || field.label), targetMissing: !target, refs: link ? [link.id] : [] };
   }
   return null;
+}
+
+const opWords = { eq: '＝', ne: '≠', gt: '＞', gte: '≥', lt: '＜', lte: '≤' };
+
+/**
+ * 統計明細表的條件與期間寫成一句話，例如「出貨狀態＝已出貨、出貨日期在近 90 天內」。
+ * 條件欄是帶入欄時，單選值用帶入來源欄位的選項名稱。
+ */
+export function rollupScope(rollup, child, tables) {
+  const fields = child?.fields || [];
+  const target = field => {
+    if (field?.type !== 'lookup') return field;
+    const link = fields.find(f => f.id === field.lookupSourceFieldId);
+    return (tables || []).find(t => t.id === link?.linkedTableId)?.fields?.find(f => f.id === field.lookupTargetFieldId) || field;
+  };
+  const parts = (rollup?.filters || []).map(filter => {
+    const field = fields.find(f => f.id === filter.fieldId);
+    const label = plain(field?.label || '已刪除的欄位');
+    if (filter.operator === 'empty') return `${label}空白`;
+    if (filter.operator === 'notEmpty') return `${label}有填`;
+    const shown = target(field);
+    let value = filter.value;
+    if (value === 'today') value = '今天';
+    else if (shown?.type === 'singleSelect') value = shown.options?.find(o => o.value === value)?.label ?? value;
+    if (filter.operator === 'contains') return `${label}包含「${value}」`;
+    return `${label}${opWords[filter.operator] || filter.operator}${value}`;
+  });
+  if (rollup?.periodDays) {
+    const period = fields.find(f => f.id === rollup.periodFieldId);
+    parts.push(`${plain(period?.label || '已刪除的欄位')}在近 ${rollup.periodDays} 天內`);
+  }
+  return parts.join('、');
+}
+
+/**
+ * 明細表單裡計算欄下方的一行說明：算式與這一筆的代入過程，或統計的對象與條件。
+ * inputs 以 fieldKey 為鍵（含帶入欄）；回傳 { text, steps }，一般欄位與帶入欄回傳 null。
+ */
+export function explainField(field, table, tables, inputs) {
+  const source = fieldSource(field, table, tables);
+  if (!source || source.kind === 'lookup') return null;
+  if (source.kind === 'formula') {
+    const value = inputs?.[field.fieldKey];
+    const result = value == null || value === '' ? '空白' : numberText(value);
+    const steps = substituted(source.text, table?.fields || [], inputs);
+    return { text: source.text, steps: steps && steps !== result ? `${steps} = ${result}` : '' };
+  }
+  if (!source.child) return { text: '統計的資料表已不存在', steps: '' };
+  const what = source.kind === 'count' ? `${source.child.name}的筆數`
+    : `${source.child.name}的${source.sourceLabel}${source.kind === 'avg' ? '平均' : '合計'}`;
+  return { text: source.scope ? `${what}，只算${source.scope}` : what, steps: '' };
 }
 
 const numberText = value => Number(value).toLocaleString('en-US', { maximumFractionDigits: 6 }).replace(/,/g, '');

@@ -25,7 +25,8 @@ public sealed class AddFieldRequest
         string? expression = null,
         Guid? rollupLinkFieldId = null,
         Guid? rollupSourceFieldId = null,
-        bool isDetail = false)
+        bool isDetail = false,
+        RollupOptions? rollup = null)
     {
         FieldKey = fieldKey;
         Label = label;
@@ -47,7 +48,11 @@ public sealed class AddFieldRequest
         RollupLinkFieldId = rollupLinkFieldId;
         RollupSourceFieldId = rollupSourceFieldId;
         IsDetail = isDetail;
+        Rollup = rollup;
     }
+
+    /// <summary>統計明細表的統計方式、條件與期間；null＝加總全部。</summary>
+    public RollupOptions? Rollup { get; }
 
     public string FieldKey { get; }
 
@@ -111,7 +116,8 @@ public sealed class AddFieldRequest
             Expression,
             RollupLinkFieldId,
             RollupSourceFieldId,
-            isDetail);
+            isDetail,
+            Rollup);
 
     public AddFieldRequest AtVersion(int expectedVersion) =>
         new(
@@ -134,7 +140,33 @@ public sealed class AddFieldRequest
             Expression,
             RollupLinkFieldId,
             RollupSourceFieldId,
-            IsDetail);
+            IsDetail,
+            Rollup);
+
+    /// <summary>換成驗證整理過的統計設定（預設統計方式、連結值統一格式；沒有進階設定時為 null）。</summary>
+    public AddFieldRequest WithRollup(RollupOptions? rollup) =>
+        new(
+            FieldKey,
+            Label,
+            Type,
+            Required,
+            ExpectedVersion,
+            MinLength,
+            MaxLength,
+            TextFormat,
+            NumberMode,
+            NumberMin,
+            NumberMax,
+            SelectOptions,
+            DefaultValue,
+            LinkedTableId,
+            LookupSourceFieldId,
+            LookupTargetFieldId,
+            Expression,
+            RollupLinkFieldId,
+            RollupSourceFieldId,
+            IsDetail,
+            rollup);
 
     public AddFieldRequest WithLookupSource(Guid lookupSourceFieldId) =>
         new(
@@ -157,7 +189,8 @@ public sealed class AddFieldRequest
             Expression,
             RollupLinkFieldId,
             RollupSourceFieldId,
-            IsDetail);
+            IsDetail,
+            Rollup);
 
     public static AddFieldRequest Text(
         string fieldKey,
@@ -307,7 +340,8 @@ public sealed class AddFieldRequest
         int expectedVersion,
         string? expression = null,
         Guid? rollupLinkFieldId = null,
-        Guid? rollupSourceFieldId = null) =>
+        Guid? rollupSourceFieldId = null,
+        RollupOptions? rollup = null) =>
         new(
             fieldKey,
             label,
@@ -327,5 +361,6 @@ public sealed class AddFieldRequest
             lookupTargetFieldId: null,
             expression,
             rollupLinkFieldId,
-            rollupSourceFieldId);
+            rollupSourceFieldId,
+            rollup: rollup);
 }

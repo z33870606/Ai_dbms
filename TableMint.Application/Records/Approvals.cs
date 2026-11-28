@@ -77,7 +77,7 @@ public sealed class ApprovalManagement(
                 var computed = await FormulaApplier.ApplyAsync(tables, records, tenant.TenantId, table, recordId, data, token);
                 record.Update(computed, table.SchemaVersion, clock.UtcNow);
                 await records.UpdateAsync(record, token);
-                await FormulaApplier.RefreshParentsAsync(tables, records, tenant.TenantId, table, before, computed, clock.UtcNow, token);
+                await FormulaApplier.RefreshParentsAsync(tables, records, tenant.TenantId, table, before, computed, clock.UtcNow, token, recordId: recordId);
             }
             await automations.CommitAsync(creates, token);
             return approval;

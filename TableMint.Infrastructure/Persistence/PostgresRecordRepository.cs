@@ -77,6 +77,7 @@ public sealed class PostgresRecordRepository(AppDbContext dbContext)
     /// <summary>與資料寫入同一交易記錄這次修改；來源與操作者取自目前請求（見 ChangeAmbient）。</summary>
     private void Track(DomainRecord record, string kind, IReadOnlyList<FieldChange> changes)
     {
+        if (ChangeAmbient.Quiet) return;
         var actor = ChangeAmbient.Actor;
         dbContext.RecordChanges.Add(new RecordChangeRow
         {

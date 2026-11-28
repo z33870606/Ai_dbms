@@ -175,6 +175,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             storedField.RollupLinkFieldId = field.RollupLinkFieldId;
             storedField.RollupSourceFieldId = field.RollupSourceFieldId;
             storedField.IsDetail = field.IsDetail;
+            storedField.RollupOptions = RollupJson(field);
         }
 
         var liveFieldIds = table.Fields.Select(field => field.Id).ToHashSet();
@@ -249,7 +250,11 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             RollupSourceFieldId = field.RollupSourceFieldId,
             IsDetail = field.IsDetail,
             Decimals = field.Decimals,
+            RollupOptions = RollupJson(field),
         };
+
+    private static JsonElement? RollupJson(FieldDefinition field) => field.Rollup is null
+        ? null : JsonSerializer.SerializeToElement(field.Rollup);
 
     private static FieldDefinition ToDomain(FieldRow field) =>
         field.Type switch
@@ -318,7 +323,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                 field.RollupSourceFieldId,
                 field.Position,
                 field.IsActive,
-                field.Decimals),
+                field.Decimals,
+                field.RollupOptions is { ValueKind: JsonValueKind.Object } rollup ? rollup.Deserialize<RollupOptions>() : null),
             _ => throw new InvalidOperationException(
                 $"Unsupported field type {field.Type}."),
         };

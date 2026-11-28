@@ -9,6 +9,7 @@ export function describeField(field) {
   if (kind === 'lookup') return `自動帶入 ${detail}`;
   if (kind === 'formula') return `計算：${detail}`;
   if (kind === 'sum') return `加總 ${detail}`;
+  if (kind === 'avg') return `平均 ${detail}`;
   if (kind === 'count') return `計數 ${detail} 筆數`;
   return kind;
 }

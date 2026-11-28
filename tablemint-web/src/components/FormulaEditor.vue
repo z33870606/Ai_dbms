@@ -29,6 +29,8 @@ const operators = [['+', '加'], ['-', '減'], ['×', '乘'], ['÷', '除'], ['(
 const moreItems = [
   { snippet: 'IF(', label: '如果…否則', hint: 'IF(條件, 成立時, 不成立時)　例：IF([數量] > 10, 0.9, 1)' },
   { snippet: 'ROUND(', label: '四捨五入', hint: 'ROUND(數值, 小數位數)　例：ROUND([小計] × 1.05, 0)' },
+  { snippet: 'IFBLANK(', label: '空白時改用', hint: 'IFBLANK(值, 空白時改用)　例：IFBLANK([期初庫存], 0)' },
+  { snippet: 'BLANK()', label: '留空', hint: 'BLANK() 讓結果空白　例：IF([筆數] < 10, BLANK(), [合計] ÷ 90)' },
   { snippet: '>', label: '大於' },
   { snippet: '<', label: '小於' },
   { snippet: '=', label: '等於' },

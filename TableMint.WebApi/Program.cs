@@ -155,6 +155,13 @@ else
             serviceProvider.GetRequiredService<IConfiguration>()));
 }
 builder.Services.AddScoped<DemoDataSeeder>();
+builder.Services.AddScoped<TableMint.Application.Formulas.IDateDependentTenants, TableMint.Infrastructure.Persistence.PostgresDateDependentTenants>();
+builder.Services.AddScoped<TableMint.Application.Formulas.DailyRecompute>();
+// 「近 N 天」的統計每天重算；自動化測試（Testing）不跑背景工作，由測試直接呼叫 DailyRecompute。
+if (!builder.Environment.IsEnvironment("Testing"))
+{
+    builder.Services.AddHostedService<DailyRecomputeService>();
+}
 
 var app = builder.Build();
 

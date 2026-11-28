@@ -209,7 +209,8 @@ public sealed class FieldsController(TableManagement tables, FieldConversion con
                 expectedVersion ?? request.ExpectedVersion,
                 request.Expression,
                 request.RollupLinkFieldId,
-                request.RollupSourceFieldId),
+                request.RollupSourceFieldId,
+                request.Rollup),
             _ => throw new RequestValidationException(
                 "unsupported_field_type",
                 "This field type is not available through the endpoint yet."),

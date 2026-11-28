@@ -153,7 +153,11 @@ public sealed class FieldConversion(
     private async Task EnsureNotUsedAsync(Table table, FieldDefinition field, CancellationToken token)
     {
         var usages = new List<Dictionary<string, object?>>();
-        void Add(string kind, string name) => usages.Add(new() { ["kind"] = kind, ["name"] = name });
+        void Add(string kind, string name)
+        {
+            if (!usages.Any(usage => Equals(usage["kind"], kind) && Equals(usage["name"], name)))
+                usages.Add(new() { ["kind"] = kind, ["name"] = name });
+        }
 
         var tenantTables = await tables.ListAsync(tenant.TenantId, token);
         foreach (var formula in table.Fields.Where(f => f.Type is FieldType.Formula && f.Expression is not null))
@@ -174,6 +178,18 @@ public sealed class FieldConversion(
                         FormulaExpression.Parse(f.Expression).References.Contains(candidate.FieldKey, StringComparer.Ordinal)))
                     Add("formula", $"{other.Name}．{candidate.Label}");
             }
+        }
+
+        // 統計明細表的條件或期間用到這欄，或用到帶入這欄的帶入欄（例如出貨明細的「出貨狀態」帶自出貨單的狀態）：
+        // 改類型後條件的值對不上，統計會默默變成 0。
+        var conditionFields = tenantTables.SelectMany(other => other.Fields)
+            .Where(candidate => candidate.Type is FieldType.Formula && candidate.Rollup is not null)
+            .SelectMany(candidate => candidate.Rollup!.FieldIds.Select(id => (Rollup: candidate, FieldId: id)));
+        foreach (var (rollup, fieldId) in conditionFields)
+        {
+            var used = tenantTables.SelectMany(other => other.Fields).FirstOrDefault(candidate => candidate.Id == fieldId);
+            if (used is not null && (used.Id == field.Id || (used.Type is FieldType.Lookup && used.LookupTargetFieldId == field.Id)))
+                Add("formula", $"{tenantTables.First(other => other.Fields.Contains(rollup)).Name}．{rollup.Label}");
         }
 
         if (table.FormLayout?.Any(item =>

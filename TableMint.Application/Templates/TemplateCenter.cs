@@ -2,6 +2,7 @@ using System.Text.Json;
 using TableMint.Application.Abstractions;
 using TableMint.Application.Dashboards;
 using TableMint.Application.Errors;
+using TableMint.Application.Formulas;
 using TableMint.Application.History;
 using TableMint.Application.Imports;
 using TableMint.Application.JobRoles;
@@ -165,6 +166,8 @@ public sealed class TemplateCenter(
         if (includeSampleData)
         {
             var ids = new Dictionary<(string, string), Guid>();
+            // 範例資料建立時不逐筆更新母表的加總（進銷存有數百筆明細），建完再由明細往上依序重算一次；同一交易，結果相同。
+            using var suspended = FormulaApplier.SuspendParentRefresh();
             foreach (var row in template.SampleRows)
             {
                 var data = row.Data.ToDictionary(
@@ -179,6 +182,13 @@ public sealed class TemplateCenter(
                 var record = await records.CreateAsync(created[row.Table].Id,
                     new CreateRecordRequest(JsonSerializer.SerializeToElement(data)), token);
                 if (row.Ref is not null) ids[(row.Table, row.Ref)] = record.Id;
+            }
+
+            // 範本的明細表排在母表後面，倒過來重算就是先明細、後母表（多層加總也成立）。
+            foreach (var table in template.Tables.Reverse())
+            {
+                if (table.Fields.Any(field => field.Kind == TemplateFieldKind.Rollup))
+                    await tables.RecomputeAsync(created[table.Key].Id, token);
             }
         }
 
@@ -251,9 +261,17 @@ public sealed class TemplateCenter(
         TemplateFieldKind.Formula => AddFieldRequest.Formula(field.Key, field.Label, version, field.Expression),
         TemplateFieldKind.Rollup => AddFieldRequest.Formula(field.Key, field.Label, version,
             rollupLinkFieldId: Field(created[field.ChildTable!], field.ViaLink!).Id,
-            rollupSourceFieldId: Field(created[field.ChildTable!], field.SourceField!).Id),
+            rollupSourceFieldId: Field(created[field.ChildTable!], field.SourceField!).Id,
+            rollup: RollupOptionsOf(field.RollupOptions, created[field.ChildTable!])),
         _ => throw new InvalidOperationException($"Unknown template field kind {field.Kind}."),
     };
+
+    private static RollupOptions? RollupOptionsOf(TemplateRollup? options, TableView child) => options is null ? null : new(
+        options.Function,
+        (options.Filters ?? []).Select(filter => new RollupCondition(Field(child, filter.Field).Id, filter.Operator,
+            filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
+        options.PeriodField is null ? null : Field(child, options.PeriodField).Id,
+        options.PeriodDays);
 
     private static AddFieldRequest LookupRequest(TemplateField field, TableView owner,
         IReadOnlyDictionary<string, TableView> created, int version)
@@ -284,8 +302,10 @@ public sealed class TemplateCenter(
                     return new(field.Label, "formula", text.Replace("*", "×"));
                 case TemplateFieldKind.Rollup:
                     var counts = field.SourceField == field.ViaLink;
-                    return new(field.Label, counts ? "count" : "sum",
-                        counts ? NameOf(field.ChildTable!) : $"{NameOf(field.ChildTable!)}．{FieldOf(field.ChildTable!, field.SourceField!).Label}");
+                    var average = field.RollupOptions?.Function == RollupOptions.Average;
+                    return new(field.Label, counts ? "count" : average ? "avg" : "sum",
+                        (counts ? NameOf(field.ChildTable!) : $"{NameOf(field.ChildTable!)}．{FieldOf(field.ChildTable!, field.SourceField!).Label}") +
+                        RollupScope(field.ChildTable!, field.RollupOptions));
                 default:
                     return new(field.Label, field.Plain!.Type switch
                     {
@@ -297,6 +317,24 @@ public sealed class TemplateCenter(
                         ? string.Join("、", field.Plain.SelectOptions.Select(option => option.Label))
                         : null);
             }
+        }
+
+        // 「（出貨狀態＝已出貨、出貨日期近 90 天）」：條件寫成文字，單選值換成選項名稱。
+        string RollupScope(string child, TemplateRollup? options)
+        {
+            if (options is null) return "";
+            var parts = new List<string>();
+            foreach (var filter in options.Filters ?? [])
+            {
+                var own = FieldOf(child, filter.Field);
+                var shown = own.Kind == TemplateFieldKind.Lookup
+                    ? FieldOf(FieldOf(child, own.ViaLink!).TargetTable!, own.SourceField!)
+                    : own;
+                var value = shown.Plain?.SelectOptions.FirstOrDefault(option => option.Value == filter.Value as string)?.Label ?? filter.Value?.ToString();
+                parts.Add(filter.Operator == "eq" ? $"{own.Label}＝{value}" : $"{own.Label} {filter.Operator} {value}");
+            }
+            if (options.PeriodField is not null) parts.Add($"{FieldOf(child, options.PeriodField).Label}近 {options.PeriodDays} 天");
+            return parts.Count == 0 ? "" : $"（{string.Join("、", parts)}）";
         }
 
         return new(

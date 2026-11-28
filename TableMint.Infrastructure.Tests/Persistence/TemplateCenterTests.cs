@@ -60,7 +60,7 @@ public sealed class TemplateCenterTests
                 .Where(field => field.Type is Domain.Tables.FieldType.Link && field.IsDetail)
                 .Select(field => $"{table.Name}.{field.FieldKey}"))
             .ToHashSet();
-        Assert.Equal(new HashSet<string> { "出貨明細.shipment_id", "報名紀錄.event_id", "維修項目.ticket_id", "訂單明細.order_id" }, details);
+        Assert.Equal(new HashSet<string> { "出貨明細.shipment_id", "報名紀錄.event_id", "維修項目.ticket_id", "訂單明細.order_id", "進貨明細.purchase_id" }, details);
         Assert.All(tables.SelectMany(table => table.Fields).Where(field => field.Type is not Domain.Tables.FieldType.Link),
             field => Assert.False(field.IsDetail));
 

@@ -25,6 +25,23 @@ public sealed class FormulaExpressionTests
     }
 
     [Fact]
+    public void Ifblank_uses_the_fallback_and_blank_leaves_a_branch_empty()
+    {
+        Func<string, decimal?> resolve = key => key switch { "stock" => null, "count" => 6, "qty" => 135, _ => null };
+        Assert.Equal(5m, Run("IFBLANK({stock}, 0) + 5", resolve, out var failure));
+        Assert.Equal(FormulaFailure.None, failure);
+        Assert.Equal(6m, Run("ifblank({count}, 0)", resolve, out _));
+        Assert.Null(Run("IF({count} < 10, BLANK(), {qty} / 90)", resolve, out failure));
+        Assert.Equal(FormulaFailure.None, failure);
+        Assert.Equal(1.5m, Run("IF({count} < 5, BLANK(), {qty} / 90)", resolve, out _));
+        Assert.Null(Run("BLANK( ) + 1", resolve, out _));
+        Assert.Equal(["stock"], FormulaExpression.Parse("IFBLANK({stock}, BLANK())").References);
+        Assert.Throws<FormulaSyntaxException>(() => FormulaExpression.Parse("IFBLANK({stock})"));
+        Assert.Throws<FormulaSyntaxException>(() => FormulaExpression.Parse("BLANK(1)"));
+        Assert.Throws<FormulaSyntaxException>(() => FormulaExpression.Parse("MEDIAN({stock})"));
+    }
+
+    [Fact]
     public void Missing_input_yields_null_and_division_by_zero_is_reported()
     {
         Assert.Null(Run("{quantity} * {unit_price}", _ => null, out var failure));

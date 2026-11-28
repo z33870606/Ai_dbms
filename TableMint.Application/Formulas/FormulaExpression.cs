@@ -4,11 +4,13 @@ namespace TableMint.Application.Formulas;
 
 /// <summary>
 /// 同一筆 Record 上的計算。欄位以 <c>{field_key}</c> 引用，支援括號、小數、比較、
-/// <c>IF(條件, 成立時, 不成立時)</c> 與 <c>ROUND(數值, 小數位數)</c>。
+/// <c>IF(條件, 成立時, 不成立時)</c>、<c>ROUND(數值, 小數位數)</c>、
+/// <c>IFBLANK(值, 空白時改用)</c> 與 <c>BLANK()</c>（空白）。
 /// 自己解析成語法樹再計算，不使用任何 eval，所以使用者輸入不能執行程式。
 /// </summary>
 /// <remarks>
 /// 規則：引用欄位空白時結果為空白（null）；比較成立為 1、不成立為 0；
+/// IFBLANK 讓空白的引用改用替代值，BLANK() 讓 IF 的一邊留空（例如資料不足時不給數字）；
 /// IF 只計算被選到的那一邊，所以 <c>IF({b}=0, 0, {a}/{b})</c> 不會除以零；
 /// 數值用 decimal（約 28 位有效數字），不自動四捨五入，ROUND 採「四捨五入」（遠離零）。
 /// </remarks>
@@ -95,6 +97,10 @@ public sealed class FormulaExpression
 
                     return Evaluate(condition.Value != 0 ? conditional.WhenTrue : conditional.WhenFalse);
                 }
+                case BlankNode:
+                    return null;
+                case IfBlankNode ifBlank:
+                    return Evaluate(ifBlank.Value) ?? Evaluate(ifBlank.Fallback);
                 case RoundNode round:
                 {
                     var value = Evaluate(round.Value);
@@ -173,6 +179,10 @@ public sealed class FormulaExpression
     private sealed record IfNode(Node Condition, Node WhenTrue, Node WhenFalse) : Node;
 
     private sealed record RoundNode(Node Value, Node Digits) : Node;
+
+    private sealed record BlankNode : Node;
+
+    private sealed record IfBlankNode(Node Value, Node Fallback) : Node;
 
     private sealed class Parser(string text)
     {
@@ -318,8 +328,19 @@ public sealed class FormulaExpression
                     Expect(')', "ROUND is missing a closing parenthesis.");
                     return new RoundNode(value, digits);
                 }
+                case "IFBLANK":
+                {
+                    var value = ParseExpression();
+                    Expect(',', "IFBLANK needs two parts: IFBLANK(value, fallback).");
+                    var fallback = ParseExpression();
+                    Expect(')', "IFBLANK is missing a closing parenthesis.");
+                    return new IfBlankNode(value, fallback);
+                }
+                case "BLANK":
+                    Expect(')', "BLANK takes nothing: BLANK().");
+                    return new BlankNode();
                 default:
-                    throw new FormulaSyntaxException($"Formula function {name} is not supported. Use IF or ROUND.");
+                    throw new FormulaSyntaxException($"Formula function {name} is not supported. Use IF, ROUND, IFBLANK or BLANK.");
             }
         }
 

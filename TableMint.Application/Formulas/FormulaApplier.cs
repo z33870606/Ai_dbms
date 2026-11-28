@@ -4,6 +4,7 @@ using TableMint.Application.Abstractions;
 using TableMint.Application.Errors;
 using TableMint.Application.History;
 using TableMint.Application.Records;
+using TableMint.Application.Tables;
 using TableMint.Application.Validation;
 using TableMint.Domain.Tables;
 
@@ -17,6 +18,24 @@ public static class FormulaApplier
     public const int SumPageSize = 500;
 
     public const int MaxRefreshDepth = 8;
+
+    private static readonly AsyncLocal<bool> refreshSuspended = new();
+
+    /// <summary>
+    /// 暫停「更新母表」：範本一次建立大量範例資料時，每建一筆明細就重算一次母表太慢，
+    /// 改由呼叫端在同一交易內建完後依序重算母表（<see cref="TableManagement.RecomputeAsync"/>）。
+    /// </summary>
+    public static IDisposable SuspendParentRefresh()
+    {
+        var previous = refreshSuspended.Value;
+        refreshSuspended.Value = true;
+        return new Resume(() => refreshSuspended.Value = previous);
+    }
+
+    private sealed class Resume(Action resume) : IDisposable
+    {
+        public void Dispose() => resume();
+    }
 
     public static void RejectClientValues(Table table, JsonElement data)
     {
@@ -70,7 +89,7 @@ public static class FormulaApplier
         var tenantTables = await tables.ListAsync(tenantId, cancellationToken);
         foreach (var formula in formulas.Where(field => field.RollupLinkFieldId is not null))
         {
-            var sum = await SumChildrenAsync(
+            var total = await RollupAsync(
                 records,
                 tenantId,
                 tenantTables,
@@ -78,7 +97,9 @@ public static class FormulaApplier
                 recordId,
                 formula,
                 cancellationToken);
-            values[formula.FieldKey] = NumberElement(RoundTo(formula, sum));
+            values[formula.FieldKey] = total is decimal value
+                ? NumberElement(RoundTo(formula, value))
+                : JsonSerializer.SerializeToElement<decimal?>(null);
         }
 
         var lookupNumbers = await LookupNumbersAsync(
@@ -149,10 +170,11 @@ public static class FormulaApplier
         JsonElement? after,
         DateTimeOffset updatedAt,
         CancellationToken cancellationToken,
-        int depth = 0)
+        int depth = 0,
+        Guid? recordId = null)
     {
         using var source = ChangeAmbient.Use(ChangeSources.Formula);
-        if (depth >= MaxRefreshDepth)
+        if (depth >= MaxRefreshDepth || refreshSuspended.Value)
         {
             return;
         }
@@ -173,9 +195,9 @@ public static class FormulaApplier
                     continue;
                 }
 
-                foreach (var recordId in new[] { ReadLink(before, link.FieldKey), ReadLink(after, link.FieldKey) })
+                foreach (var linkedId in new[] { ReadLink(before, link.FieldKey), ReadLink(after, link.FieldKey) })
                 {
-                    if (recordId is Guid id &&
+                    if (linkedId is Guid id &&
                         targets.All(target => target.TableId != parent.Id || target.RecordId != id))
                     {
                         targets.Add((parent.Id, id));
@@ -184,17 +206,77 @@ public static class FormulaApplier
             }
         }
 
-        foreach (var (tableId, recordId) in targets)
+        // 統計條件用到帶入欄時（例如出貨明細的「出貨狀態」帶自出貨單），改出貨單會改變統計結果，
+        // 但連到它的明細本身沒有變，所以要從那些明細找到它們的母表一起重算。新增的資料還沒有明細連到它。
+        if (recordId is Guid changedId && before is not null)
+        {
+            await AddLookupRollupTargetsAsync(records, tenantId, tenantTables, childTable, changedId, targets, cancellationToken);
+        }
+
+        foreach (var (tableId, targetId) in targets)
         {
             await RewriteParentAsync(
                 tables,
                 records,
                 tenantId,
                 tableId,
-                recordId,
+                targetId,
                 updatedAt,
                 cancellationToken,
                 depth);
+        }
+    }
+
+    private static async Task AddLookupRollupTargetsAsync(
+        IRecordRepository records,
+        Guid tenantId,
+        IReadOnlyList<Table> tenantTables,
+        Table changedTable,
+        Guid changedId,
+        List<(Guid TableId, Guid RecordId)> targets,
+        CancellationToken cancellationToken)
+    {
+        foreach (var parent in tenantTables)
+        {
+            foreach (var formula in parent.Fields.Where(field =>
+                         field.IsActive &&
+                         field.Type is FieldType.Formula &&
+                         field.RollupLinkFieldId is not null &&
+                         field.Rollup is not null))
+            {
+                var child = tenantTables.FirstOrDefault(table => table.Fields.Any(field => field.Id == formula.RollupLinkFieldId));
+                var rollupLink = child?.Fields.Single(field => field.Id == formula.RollupLinkFieldId);
+                if (child is null || rollupLink is null)
+                {
+                    continue;
+                }
+
+                foreach (var via in RollupRules.LookupLinks(child, formula.Rollup!).Where(link => link.LinkedTableId == changedTable.Id))
+                {
+                    var filter = JsonSerializer.SerializeToElement(changedId.ToString("D"));
+                    for (var page = 1; ; page++)
+                    {
+                        var batch = await records.QueryAsync(
+                            tenantId,
+                            child.Id,
+                            new RecordQuery(page, SumPageSize, RecordSortBy.CreatedAt, SortDirection.Ascending, via.FieldKey, filter),
+                            cancellationToken);
+                        foreach (var item in batch.Items)
+                        {
+                            if (ReadLink(item.Data, rollupLink.FieldKey) is Guid id &&
+                                targets.All(target => target.TableId != parent.Id || target.RecordId != id))
+                            {
+                                targets.Add((parent.Id, id));
+                            }
+                        }
+
+                        if (batch.Items.Count < SumPageSize)
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -246,7 +328,8 @@ public static class FormulaApplier
                     computed,
                     updatedAt,
                     cancellationToken,
-                    depth + 1);
+                    depth + 1,
+                    parent.Id);
                 return;
             }
             catch (ConflictException) when (attempt < 2)
@@ -255,7 +338,11 @@ public static class FormulaApplier
         }
     }
 
-    private static async Task<decimal> SumChildrenAsync(
+    /// <summary>
+    /// 統計明細表：加總（來源是連結本身時為筆數）或平均；有條件或期間時只算符合的明細。
+    /// 平均沒有符合的明細時是空白，加總與筆數是 0。
+    /// </summary>
+    private static async Task<decimal?> RollupAsync(
         IRecordRepository records,
         Guid tenantId,
         IReadOnlyList<Table> tenantTables,
@@ -288,11 +375,13 @@ public static class FormulaApplier
             source is null ||
             !source.IsActive)
         {
-            return 0;
+            return formula.Rollup?.Function == RollupOptions.Average ? null : 0;
         }
 
+        var today = FormRules.Today(DateTimeOffset.UtcNow);
         var filter = JsonSerializer.SerializeToElement(parentRecordId.ToString("D"));
         decimal total = 0;
+        var counted = 0;
         for (var page = 1; ; page++)
         {
             var batch = await records.QueryAsync(
@@ -306,7 +395,10 @@ public static class FormulaApplier
                     link.FieldKey,
                     filter),
                 cancellationToken);
-            foreach (var child in batch.Items)
+            var items = formula.Rollup is { } options
+                ? await RollupRules.FilterAsync(records, tenantId, tenantTables, childTable, options, batch.Items, today, cancellationToken)
+                : batch.Items;
+            foreach (var child in items)
             {
                 if (source.Id == link.Id)
                 {
@@ -315,12 +407,15 @@ public static class FormulaApplier
                 else if (TryReadDecimal(child.Data, source.FieldKey, out var number))
                 {
                     total += number;
+                    counted++;
                 }
             }
 
             if (batch.Items.Count < SumPageSize)
             {
-                return total;
+                return formula.Rollup?.Function == RollupOptions.Average
+                    ? counted == 0 ? null : total / counted
+                    : total;
             }
         }
     }

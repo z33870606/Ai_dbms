@@ -24,7 +24,8 @@ public sealed class FieldDefinition
         Guid? rollupLinkFieldId = null,
         Guid? rollupSourceFieldId = null,
         bool isDetail = false,
-        int? decimals = null)
+        int? decimals = null,
+        RollupOptions? rollup = null)
     {
         Id = id;
         FieldKey = fieldKey;
@@ -48,7 +49,11 @@ public sealed class FieldDefinition
         RollupSourceFieldId = rollupSourceFieldId;
         IsDetail = type is FieldType.Link && isDetail;
         Decimals = type is FieldType.Formula ? decimals : null;
+        Rollup = type is FieldType.Formula && rollupLinkFieldId is not null && rollup is { IsPlain: false } ? rollup : null;
     }
+
+    /// <summary>統計明細表的統計方式、條件與期間；null＝加總全部（來源是連結時為筆數）。</summary>
+    public RollupOptions? Rollup { get; }
 
     /// <summary>計算結果四捨五入到幾位小數（0–10）；null 表示不限。只對計算欄（含加總）有意義。</summary>
     public int? Decimals { get; private set; }
@@ -318,7 +323,8 @@ public sealed class FieldDefinition
         Guid? rollupSourceFieldId = null,
         int position = 0,
         bool isActive = true,
-        int? decimals = null) =>
+        int? decimals = null,
+        RollupOptions? rollup = null) =>
         new(
             id,
             fieldKey,
@@ -340,7 +346,8 @@ public sealed class FieldDefinition
             expression,
             rollupLinkFieldId,
             rollupSourceFieldId,
-            decimals: decimals);
+            decimals: decimals,
+            rollup: rollup);
 
     public void Rename(string label) => Label = label;
 

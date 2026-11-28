@@ -168,6 +168,9 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("RollupLinkFieldId")
                         .HasColumnType("uuid");
 
+                    b.Property<JsonElement?>("RollupOptions")
+                        .HasColumnType("jsonb");
+
                     b.Property<Guid?>("RollupSourceFieldId")
                         .HasColumnType("uuid");
 
