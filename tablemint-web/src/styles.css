@@ -809,7 +809,19 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .rg-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .rg-chip { padding: 4px 12px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); font-size: 13px; cursor: pointer; }
 .rg-chip.selected, .rg-chip.match { border-color: var(--mint-dark); background: var(--mint-soft); }
+.rg-frame { display: grid; min-width: 0; }
+.rg-resize {
+  display: flex; justify-content: center; align-items: center; height: 14px; margin-top: -2px;
+  cursor: ns-resize; touch-action: none; border-radius: 6px; outline: none;
+}
+.rg-resize span { width: 48px; height: 4px; border-radius: 2px; background: var(--line); }
+.rg-resize:hover span, .rg-resize:focus-visible span { background: var(--mint); }
+.rg-zoom { display: inline-flex; align-items: center; gap: 2px; }
+.rg-zoom-value { min-width: 52px; color: var(--muted); text-decoration: none; }
 .rg-detail { position: sticky; top: 16px; padding: 16px; outline: none; }
+.rg-detail-nav { display: flex; align-items: center; gap: 8px; margin: -6px -6px 6px; }
+.rg-back, .rg-close { padding: 2px 6px; text-decoration: none; }
+.rg-close { color: var(--muted); }
 .rg-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .rg-subhead { margin: 16px 0 4px; color: var(--muted); font-size: 12px; font-weight: 800; letter-spacing: .04em; }
 .rg-list { margin: 0; padding: 0; list-style: none; font-size: 14px; }
@@ -921,6 +933,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .grid-total { padding: 0; border: 0; background: none; font-weight: 700; color: var(--ink); cursor: pointer; }
 .grid-total:hover, .grid-total.active { color: var(--mint-dark); text-decoration: underline; }
 .calc-new-col { min-width: 140px; }
+.calc-new-tag { margin-left: 4px; padding: 0 6px; border: 1px dashed rgba(255, 255, 255, .8); border-radius: 999px; font-size: 11px; font-weight: 600; }
 .calc-cell { white-space: nowrap; font-weight: 700; }
 .calc-cell small { font-weight: 400; color: var(--muted); }
 .calc-cell.bad { color: #b42318; }

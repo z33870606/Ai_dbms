@@ -169,7 +169,7 @@ function addLookups() {
     </label>
 
     <fieldset v-if="isLink && !field.isDetail" class="field-lookups">
-      <legend class="form-legend">自動帶入</legend>
+      <legend class="form-legend">從「{{ linkedName }}」帶過來顯示</legend>
       <div v-if="targetError" class="alert alert-danger" role="alert">{{ targetError }} <button type="button" class="btn btn-link" @click="loadTarget">重試</button></div>
       <p v-else-if="!target" class="small text-secondary" role="status">讀取中…</p>
       <p v-else-if="!lookupChoices.length" class="small text-secondary">「{{ linkedName }}」沒有可帶入的欄位</p>

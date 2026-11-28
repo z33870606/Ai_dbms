@@ -56,19 +56,82 @@ async function reveal(id) {
   if (!box || !cards.length) return;
   const left = Math.min(...cards.map(card => card.x)), top = Math.min(...cards.map(card => card.y));
   const right = Math.max(...cards.map(card => card.x + card.w)), bottom = Math.max(...cards.map(card => card.y + card.h));
-  const visible = left >= box.scrollLeft && top >= box.scrollTop
-    && right <= box.scrollLeft + box.clientWidth && bottom <= box.scrollTop + box.clientHeight;
+  const z = zoom.value;
+  const visible = left * z >= box.scrollLeft && top * z >= box.scrollTop
+    && right * z <= box.scrollLeft + box.clientWidth && bottom * z <= box.scrollTop + box.clientHeight;
   if (visible) return;
   const focus = layout.value.cards[id];
-  const centerX = right - left <= box.clientWidth ? (left + right) / 2 : focus.x + focus.w / 2;
-  const centerY = bottom - top <= box.clientHeight ? (top + bottom) / 2 : focus.y + focus.h / 2;
+  const centerX = ((right - left) * z <= box.clientWidth ? (left + right) / 2 : focus.x + focus.w / 2) * z;
+  const centerY = ((bottom - top) * z <= box.clientHeight ? (top + bottom) / 2 : focus.y + focus.h / 2) * z;
   box.scrollTo({ left: Math.max(centerX - box.clientWidth / 2, 0), top: Math.max(centerY - box.clientHeight / 2, 0), behavior: 'smooth' });
 }
 // 選取改變、或新增連結後版面重排時，讓選取的表保持在畫面內。
 watch(() => [focusTableId.value, layout.value], ([id]) => { if (id) reveal(id); });
-function selectTable(id) { selected.value = { kind: 'table', id }; }
-function selectLink(id) { selected.value = { kind: 'link', id }; }
-function clearSelection() { selected.value = null; }
+// 「返回」：記住之前選過的表或連結，像瀏覽器的上一頁；清除選取時一起清掉。
+const history = ref([]);
+function select(next) {
+  const current = selected.value;
+  if (current && (current.kind !== next.kind || current.id !== next.id)) history.value = [...history.value.slice(-19), current];
+  selected.value = next;
+}
+function selectTable(id) { select({ kind: 'table', id }); }
+function selectLink(id) { select({ kind: 'link', id }); }
+function clearSelection() { selected.value = null; history.value = []; }
+function labelOf(item) {
+  if (item.kind === 'table') return nodeOf(item.id) ? nameOf(item.id) : '';
+  const edge = relations.value.edges.find(candidate => candidate.id === item.id);
+  return edge ? `${nameOf(edge.sourceId)}．${edge.field.label}` : '';
+}
+const backLabel = computed(() => {
+  const last = history.value.at(-1);
+  return last ? labelOf(last) || '上一個' : '';
+});
+function goBack() {
+  const items = [...history.value];
+  let previous = items.pop();
+  while (previous && !labelOf(previous)) previous = items.pop(); // 已刪除的跳過
+  history.value = items;
+  selected.value = previous || null;
+}
+
+// 縮放：Ctrl＋滾輪或工具列的 －／＋；以游標（或畫面中央）為中心，縮放後那一點留在原位。
+const zoom = ref(1);
+const zoomText = computed(() => `${Math.round(zoom.value * 100)}%`);
+function setZoom(value, anchor) {
+  const box = canvas.value;
+  const old = zoom.value;
+  const next = Math.min(1.5, Math.max(0.4, Math.round(value * 100) / 100));
+  if (next === old) return;
+  zoom.value = next;
+  if (!box) return;
+  const ax = anchor?.x ?? box.clientWidth / 2, ay = anchor?.y ?? box.clientHeight / 2;
+  const cx = (box.scrollLeft + ax) / old, cy = (box.scrollTop + ay) / old;
+  nextTick(() => { box.scrollLeft = cx * next - ax; box.scrollTop = cy * next - ay; });
+}
+function onWheel(event) {
+  if (!event.ctrlKey && !event.metaKey) return;
+  event.preventDefault();
+  const rect = canvas.value.getBoundingClientRect();
+  setZoom(zoom.value * (event.deltaY < 0 ? 1.1 : 1 / 1.1), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+}
+
+// 拖拉下緣的把手調整關聯圖高度；雙擊回到預設。
+const canvasHeight = ref(null);
+const canvasStyle = computed(() => canvasHeight.value ? { height: `${canvasHeight.value}px`, maxHeight: 'none' } : {});
+const clampHeight = value => Math.min(2400, Math.max(200, Math.round(value)));
+function startResize(event) {
+  const box = canvas.value;
+  if (!box || event.button !== 0) return;
+  event.preventDefault();
+  const handle = event.currentTarget, startY = event.clientY, startHeight = box.offsetHeight;
+  handle.setPointerCapture(event.pointerId);
+  const move = moveEvent => { canvasHeight.value = clampHeight(startHeight + moveEvent.clientY - startY); };
+  const end = () => { handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', end); handle.removeEventListener('pointercancel', end); };
+  handle.addEventListener('pointermove', move);
+  handle.addEventListener('pointerup', end);
+  handle.addEventListener('pointercancel', end);
+}
+function resizeByKey(delta) { canvasHeight.value = clampHeight((canvasHeight.value || canvas.value?.offsetHeight || 320) + delta); }
 function findTable() {
   const found = relations.value.nodes.find(matches);
   searchMiss.value = !found;
@@ -152,7 +215,12 @@ const summary = computed(() => {
         <span>只顯示選取表的相關表</span>
       </label>
       <span class="rg-summary">{{ summary }}</span>
-      <button class="btn btn-outline-secondary ms-auto" type="button" :disabled="loading" @click="refresh">{{ loading ? '讀取中…' : '重新整理' }}</button>
+      <span v-if="placed.length" class="rg-zoom ms-auto" role="group" aria-label="縮放" title="也可以按住 Ctrl 滾動滑鼠滾輪">
+        <button type="button" class="btn btn-sm btn-light" aria-label="縮小" :disabled="zoom <= 0.4" @click="setZoom(zoom / 1.1)">－</button>
+        <button type="button" class="btn btn-sm btn-link rg-zoom-value" aria-label="還原 100%" @click="setZoom(1)">{{ zoomText }}</button>
+        <button type="button" class="btn btn-sm btn-light" aria-label="放大" :disabled="zoom >= 1.5" @click="setZoom(zoom * 1.1)">＋</button>
+      </span>
+      <button class="btn btn-outline-secondary" :class="{ 'ms-auto': !placed.length }" type="button" :disabled="loading" @click="refresh">{{ loading ? '讀取中…' : '重新整理' }}</button>
     </header>
     <p v-if="searchMiss" class="small text-danger mb-0" role="status">找不到名稱含「{{ search.trim() }}」的資料表。</p>
     <div v-if="error" class="alert alert-danger" role="alert">
@@ -171,8 +239,9 @@ const summary = computed(() => {
         <div v-if="!placed.length" class="home-panel rg-empty">
           <p class="home-empty">資料表之間還沒有連結。在下方選一張表，按「新增連結」連到另一張表，例如讓「訂單」選擇「客戶」。</p>
         </div>
-        <div v-else ref="canvas" class="rg-canvas" tabindex="-1" @click.self="clearSelection">
-          <div class="rg-stage" :style="{ width: `${layout.width}px`, height: `${layout.height}px` }" @click.self="clearSelection">
+        <div v-else class="rg-frame">
+        <div ref="canvas" class="rg-canvas" :style="canvasStyle" tabindex="-1" @click.self="clearSelection" @wheel="onWheel">
+          <div class="rg-stage" :style="{ width: `${layout.width}px`, height: `${layout.height}px`, zoom }" @click.self="clearSelection">
             <svg class="rg-lines" :width="layout.width" :height="layout.height" aria-hidden="true">
               <defs>
                 <marker id="rg-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
@@ -214,6 +283,10 @@ const summary = computed(() => {
             </div>
           </div>
         </div>
+        <div class="rg-resize" role="separator" aria-orientation="horizontal" aria-label="調整關聯圖高度" tabindex="0"
+          title="拖曳調整高度，雙擊還原" @pointerdown="startResize" @dblclick="canvasHeight = null"
+          @keydown.up.prevent="resizeByKey(-40)" @keydown.down.prevent="resizeByKey(40)"><span aria-hidden="true"></span></div>
+        </div>
 
         <details v-if="isolated.length" class="home-panel rg-isolated" :open="isolated.length <= 12 || !placed.length">
           <summary>尚未連結的資料表（{{ isolated.length }}）</summary>
@@ -231,6 +304,10 @@ const summary = computed(() => {
       <div v-if="dragHint" class="rg-drag-hint" :style="{ left: `${drag.x + 14}px`, top: `${drag.y + 14}px` }" role="status">{{ dragHint }}</div>
 
       <aside ref="detail" class="home-panel rg-detail" tabindex="-1" aria-live="polite" aria-label="關聯詳情">
+        <div v-if="selected" class="rg-detail-nav">
+          <button v-if="backLabel" type="button" class="btn btn-link btn-sm rg-back" @click="goBack">← 返回「{{ backLabel }}」</button>
+          <button type="button" class="btn btn-link btn-sm rg-close ms-auto" aria-label="關閉詳情" title="關閉（Esc）" @click="clearSelection">✕</button>
+        </div>
         <template v-if="selectedNode">
           <h2 class="h5">{{ selectedNode.name }}</h2>
           <p class="small text-secondary">{{ selectedNode.fieldCount }} 個欄位</p>
@@ -259,11 +336,15 @@ const summary = computed(() => {
           <h2 class="h5">{{ nameOf(selectedEdge.sourceId) }}．{{ selectedEdge.field.label }}</h2>
           <p class="small">{{ describeRelation(selectedEdge, nameOf) }}</p>
           <p v-if="selectedEdge.missingTarget" class="alert alert-warning small py-2" role="alert">連結的資料表已不存在，這個欄位無法再選擇資料。可以在欄位設定刪除它。</p>
-          <h3 class="rg-subhead">自動帶入的欄位</h3>
-          <ul class="rg-list">
-            <li v-for="field in selectedEdge.lookups" :key="field.id">{{ field.label }}</li>
-            <li v-if="!selectedEdge.lookups.length" class="text-secondary">沒有。</li>
-          </ul>
+          <template v-if="selectedEdge.lookups.length || (!selectedEdge.field.isDetail && !selectedEdge.missingTarget)">
+            <h3 class="rg-subhead">從「{{ nameOf(selectedEdge.targetId) }}」帶過來顯示</h3>
+            <ul class="rg-list">
+              <li v-for="field in selectedEdge.lookups" :key="field.id">{{ field.label }}</li>
+              <li v-if="!selectedEdge.lookups.length" class="text-secondary">沒有。</li>
+            </ul>
+            <button v-if="canManage && !selectedEdge.field.isDetail && !selectedEdge.missingTarget" type="button" class="btn btn-link btn-sm px-0"
+              @click="emit('field-settings', { tableId: selectedEdge.sourceId, fieldId: selectedEdge.field.id })">＋ 帶入「{{ nameOf(selectedEdge.targetId) }}」的欄位</button>
+          </template>
           <h3 class="rg-subhead">「{{ nameOf(selectedEdge.targetId) }}」上的統計</h3>
           <ul class="rg-list">
             <li v-for="field in selectedEdge.rollups" :key="field.id">{{ field.label }}</li>

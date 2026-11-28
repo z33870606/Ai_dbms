@@ -676,7 +676,7 @@ function cellClass(row, col) {
                 :title="`在這張表加「${child.table.name}」的加總或筆數`" @click="openDetailMenu(child, $event)"><AppIcon name="subtable" :size="14" /> {{ child.table.name }} <AppIcon name="chevron-down" :size="12" /></button>
               <span v-else class="grid-th-label"><AppIcon name="subtable" :size="14" /> {{ child.table.name }}</span>
             </th>
-            <th v-if="calc && !calc.fieldId" class="calc-new-col is-computed" scope="col">{{ calc.name || '新計算欄' }}</th>
+            <th v-if="calc && !calc.fieldId" class="calc-new-col is-computed" scope="col">{{ calc.name || '新計算欄' }} <small class="calc-new-tag">未建立</small></th>
             <th v-if="canAddField" class="grid-addcol" scope="col">
               <button ref="addButton" type="button" title="新增欄位" aria-label="新增欄位" aria-haspopup="menu" :aria-expanded="String(addMenu)" :disabled="!!calc" @click="toggleAddMenu"><AppIcon name="plus" /></button>
               <div v-if="addMenu" class="grid-add-menu" :style="addMenuStyle" role="menu" @keydown.esc="addMenu = false">

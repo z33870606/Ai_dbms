@@ -192,7 +192,7 @@ function onKeydown(event) {
         @keyup="remember"
         @click="remember">
       <button class="btn btn-mint btn-sm" type="button" :disabled="!canApply" @click="apply">{{ field ? '套用' : '建立' }}</button>
-      <button class="btn btn-link btn-sm" type="button" @click="$emit('cancel')">取消</button>
+      <button class="btn btn-outline-secondary btn-sm" type="button" title="不建立，關閉（Esc）" @click="$emit('cancel')">取消</button>
     </div>
     <div class="gfb-row gfb-tools">
       <button v-for="[symbol, label] in operators" :key="symbol" class="btn btn-sm btn-light calc-op" type="button" :aria-label="label" :title="label" @mousedown.prevent @click="insert(symbol)">{{ symbol }}</button>
