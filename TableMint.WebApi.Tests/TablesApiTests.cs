@@ -1096,24 +1096,27 @@ public sealed class TablesApiTests
         var workspaceId = await FirstWorkspaceIdAsync(alice);
         alice.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
         Assert.True((await alice.GetFromJsonAsync<JsonElement>("/api/auth/config")).GetProperty("demoIdentities").GetBoolean());
-        Assert.Equal(HttpStatusCode.OK, (await alice.PostAsJsonAsync("/api/job-roles", new { name = "出貨" })).StatusCode);
+        foreach (var name in new[] { "業務", "老闆" })
+            Assert.Equal(HttpStatusCode.OK, (await alice.PostAsJsonAsync("/api/job-roles", new { name })).StatusCode);
 
         var ensured = await alice.PostAsync("/api/demo/identities", null);
         Assert.Equal(HttpStatusCode.OK, ensured.StatusCode);
         Assert.All((await ensured.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray(), identity => Assert.True(identity.GetProperty("ready").GetBoolean()));
 
-        // 切成業務：是這個工作區的可編輯成員，職務是「出貨」（依名稱對到）；不能再加示範身分（只限管理者）。
+        // 老闆＝管理者自己，補上「老闆」職務（看得到老闆頁）。
+        Assert.Equal("老闆", (await alice.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("jobRoles")[0].GetProperty("name").GetString());
+        // 切成業務：是這個工作區的可編輯成員，職務是「業務」（依名稱對到）；不能再加示範身分（只限管理者）。
         using var sales = factory.CreateClient();
         sales.DefaultRequestHeaders.Add("X-Test-User", "demo-sales");
         sales.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
         var me = await sales.GetFromJsonAsync<JsonElement>("/api/auth/me");
         Assert.Equal("editor", me.GetProperty("roles")[0].GetString());
-        Assert.Equal("出貨", me.GetProperty("jobRoles")[0].GetProperty("name").GetString());
+        Assert.Equal("業務", me.GetProperty("jobRoles")[0].GetProperty("name").GetString());
         Assert.Equal(HttpStatusCode.Forbidden, (await sales.PostAsync("/api/demo/identities", null)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await sales.GetAsync("/api/demo/identities")).StatusCode);
         // 再按一次不會重複加人。
         Assert.Equal(HttpStatusCode.OK, (await alice.PostAsync("/api/demo/identities", null)).StatusCode);
-        Assert.Equal(3, (await alice.GetFromJsonAsync<JsonElement>($"/api/workspaces/{workspaceId}/members")).GetArrayLength());
+        Assert.Equal(4, (await alice.GetFromJsonAsync<JsonElement>($"/api/workspaces/{workspaceId}/members")).GetArrayLength());
     }
 
     [Fact]

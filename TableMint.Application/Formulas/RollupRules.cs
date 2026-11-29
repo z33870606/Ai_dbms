@@ -330,7 +330,7 @@ public static class RollupRules
         var target = table?.Fields.SingleOrDefault(candidate =>
             candidate.Id == field.LookupTargetFieldId &&
             candidate.IsActive &&
-            candidate.Type is FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect);
+            candidate.Type is FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect or FieldType.Formula);
         return target is null ? null : new Target(target, via, table!.Id);
     }
 

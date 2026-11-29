@@ -732,11 +732,12 @@ public sealed class TableManagement
             targetField is null ||
             !targetField.IsActive ||
             targetField.Type is not (
-                FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect))
+                FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect or FieldType.Formula))
         {
+            // 計算欄的值算好存在資料裡，帶入時直接讀（例如明細帶入商品的「可出貨」）；帶入欄本身不能再被帶入。
             throw new RequestValidationException(
                 "invalid_lookup_field",
-                "Lookup fields must read an active text, number, date, or single-select field.");
+                "Lookup fields must read an active text, number, date, single-select or formula field.");
         }
     }
 

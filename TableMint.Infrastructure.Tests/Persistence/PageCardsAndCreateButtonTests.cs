@@ -169,4 +169,63 @@ public sealed class PageCardsAndCreateButtonTests
         await Rejected(inbox with { Type = "bar" });
         await Rejected(inbox with { Source = "orders" });
     }
+
+    [Fact]
+    public async Task Lists_can_have_row_buttons_newest_first_an_empty_message_and_cards_a_unit()
+    {
+        await using var db = Db();
+        var f = await SeedAsync(db);
+        var roles = new JobRoleManagement(new PostgresJobRoleRepository(db), new Tenant(f.Tenant));
+        var buyer = await roles.SaveAsync(null, new("採購"), default);
+        var other = await roles.SaveAsync(null, new("出貨"), default);
+        var records = Records(db, f.Tenant);
+        var product = await records.CreateAsync(f.Products.Id, new(J(new { name = "A4", on_hand = 1 })));
+        var thisMonth = FormRules.Today(DateTimeOffset.UtcNow) is var today ? new DateOnly(today.Year, today.Month, 1) : default;
+        var old = await records.CreateAsync(f.Requests.Id, new(J(new { qty = 1, status = "open", product = product.Id, asked_on = thisMonth.AddDays(-1).ToString("yyyy-MM-dd") })));
+        var recent = await records.CreateAsync(f.Requests.Id, new(J(new { qty = 2, status = "open", product = product.Id, asked_on = thisMonth.ToString("yyyy-MM-dd") })));
+
+        var done = new BlockAction(Guid.NewGuid(), "已下單", F(f.Requests, "status"), "done");
+        var list = new DashboardWidget(Guid.NewGuid(), "list", "請購", f.Requests.Id, [new(F(f.Requests, "status"), "eq", J("open"))], "count",
+            Actions: [done], NewestFirst: true, EmptyText: "  沒有待處理的請購  ");
+        var month = new DashboardWidget(Guid.NewGuid(), "kpi", "本月請購", f.Requests.Id, [new(F(f.Requests, "asked_on"), "gte", J("monthStart"))], "count",
+            Size: "quarter", Unit: " 張請購單 ");
+        var pages = Pages(db, f.Tenant);
+        var page = await pages.SaveAsync(null, new("採購頁", [list, month], RoleIds: [buyer.Id]), default);
+        Assert.Equal(("沒有待處理的請購", true, "張請購單", "quarter"), (page.Widgets[0].EmptyText, page.Widgets[0].NewestFirst, page.Widgets[1].Unit, page.Widgets[1].Size));
+
+        // 新的排前面；本月 1 日起的只有一張。
+        var rows = await pages.QueryListAsync(page.Id, list.Id, new(), default);
+        Assert.Equal([recent.Id, old.Id], rows.Items.Select(r => r.Id));
+        Assert.Equal(1m, (await pages.ComputePageAsync(page.Id, default)).Single(r => r.WidgetId == month.Id).Value);
+
+        // 每一列的按鈕：看得到這頁的職務按了改這一列；看不到的職務被拒絕。
+        Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() =>
+            Pages(db, f.Tenant, FixedViewer.Member(other.Id)).RunActionAsync(page.Id, list.Id, done.Id, new(old.Id, old.Version), default))).Code);
+        var changed = await Pages(db, f.Tenant, FixedViewer.Member(buyer.Id)).RunActionAsync(page.Id, list.Id, done.Id, new(old.Id, old.Version), default);
+        Assert.Equal("done", changed.Data.GetProperty("status").GetString());
+        Assert.Single((await pages.QueryListAsync(page.Id, list.Id, new(), default)).Items);
+
+        // 單位只給數字卡、最多 20 字；空清單的文字只給清單；四分之一寬也是合法寬度。
+        async Task Rejected(DashboardWidget widget) => Assert.Equal("invalid_dashboard_widget",
+            (await Assert.ThrowsAsync<RequestValidationException>(() => pages.SaveAsync(null, new("頁", [widget]), default))).Code);
+        await Rejected(month with { Unit = new string('字', 21) });
+        await Rejected(list with { Unit = "張" });
+        await Rejected(list with { EmptyText = new string('字', 41) });
+        await Rejected(month with { Size = "tiny" });
+        Assert.Null((await pages.SaveAsync(null, new("頁", [month with { EmptyText = "x" }]), default)).Widgets[0].EmptyText);
+    }
+
+    [Fact]
+    public async Task A_lookup_can_read_a_stored_formula_value()
+    {
+        await using var db = Db();
+        var f = await SeedAsync(db);
+        var tables = Tables(db, f.Tenant);
+        var products = await tables.AddFieldAsync(f.Products.Id, AddFieldRequest.Formula("left", "剩下", f.Products.Version, "{on_hand} - {shortage}"));
+        var requests = await tables.AddFieldAsync(f.Requests.Id, AddFieldRequest.Lookup("product_left", "商品剩下", false, f.Requests.Version, F(f.Requests, "product"), F(products, "left")));
+        var records = Records(db, f.Tenant);
+        var paper = await records.CreateAsync(f.Products.Id, new(J(new { name = "A4", on_hand = 3, shortage = 5 })));
+        var request = await records.CreateAsync(f.Requests.Id, new(J(new { qty = 1, status = "open", product = paper.Id })));
+        Assert.Equal("-2", (await records.GetAsync(f.Requests.Id, request.Id))!.Lookups["product_left"]);
+    }
 }

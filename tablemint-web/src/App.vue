@@ -590,12 +590,13 @@ async function logout() {
   }
 }
 
-// 驗證環境（5090，免登入）的示範身分：老闆＝預設身分（管理者），業務、倉管是這個工作區的可編輯成員（職務出貨、倉管）。
+// 驗證環境（5090，免登入）的示範身分：老闆＝預設身分（管理者，職務老闆），業務、倉管、出貨是這個工作區的可編輯成員（同名職務）。
 // 切換＝設定 X-Test-User Cookie 後重新整理，後端照那個人的真實權限回應。正式環境（登入模式）沒有這個選單，後端也不接受。
 const demoIdentities = [
   { key: 'boss', label: '老闆（管理者）', userId: '' },
-  { key: 'sales', label: '業務（可編輯、出貨）', userId: 'demo-sales' },
-  { key: 'warehouse', label: '倉管（可編輯、倉管）', userId: 'demo-warehouse' },
+  { key: 'sales', label: '業務（可編輯）', userId: 'demo-sales' },
+  { key: 'warehouse', label: '倉管（可編輯）', userId: 'demo-warehouse' },
+  { key: 'shipping', label: '出貨（可編輯）', userId: 'demo-shipping' },
 ];
 const currentDemo = computed(() => demoIdentities.find(item => item.userId && item.userId === store.user?.id)?.key || 'boss');
 async function switchDemo(event) {

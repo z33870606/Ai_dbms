@@ -9,15 +9,16 @@ public sealed record ViewFilter(Guid FieldId, string Operator, JsonElement? Valu
 public sealed record ViewSort(Guid FieldId, string Direction = "asc");
 public sealed record ViewFormat(Guid FieldId, string Operator, decimal Threshold);
 /// <param name="ApprovalStates">只看這些簽核狀態（draft／pending／approved／rejected）；沒填就不限。</param>
+/// <param name="NewestFirst">排序條件之後（或沒有排序時）依建立時間新到舊；預設舊到新。例如頁面上的「最近出貨」。</param>
 public sealed record ViewDefinition(IReadOnlyList<ViewFilter>? Filters = null,
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
     IReadOnlyList<ViewFormat>? Formats = null, IReadOnlyList<string>? ApprovalStates = null,
-    string? Search = null);
+    string? Search = null, bool? NewestFirst = null);
 public sealed record ViewQueryRequest(ViewDefinition? Definition, int Page = 1, int PageSize = 50);
 public sealed record QueryFilter(string Key, FieldType Type, string Operator, object? Value);
 public sealed record QuerySort(string Key, FieldType Type, string Direction);
 public sealed record ValidatedQuery(IReadOnlyList<QueryFilter> Filters, IReadOnlyList<QuerySort> Sorts, IReadOnlyList<string>? ApprovalStates = null,
-    QuerySearch? Search = null);
+    QuerySearch? Search = null, bool NewestFirst = false);
 /// <summary>工具列搜尋：文字、數字、日期、計算欄以文字包含比對；單選比對選項名稱（換成選項值）。任一欄符合即可。</summary>
 public sealed record QuerySearch(string Text, IReadOnlyList<string> TextKeys, IReadOnlyList<QuerySelectMatch> Selects);
 public sealed record QuerySelectMatch(string Key, IReadOnlyList<string> Values);
@@ -26,6 +27,8 @@ public static class ViewQueryRules
 {
     /// <summary>日期篩選值「今天」（台灣時間），查詢時才換成日期。</summary>
     public const string TodayValue = "today";
+    /// <summary>日期篩選值「本月 1 日」（台灣時間），查詢時才換成日期；例如「出貨日期 ≥ 本月 1 日」＝本月。</summary>
+    public const string MonthStartValue = "monthStart";
 
     public static ValidatedQuery Validate(Table table, ViewDefinition? definition)
     {
@@ -71,6 +74,11 @@ public static class ViewQueryRules
                 var text = value.Value.GetString()!;
                 // 日期條件可存「today」：每次查詢時換成台灣時間的今天，頁面上的「今天的出貨單」才會每天自動換。
                 if (field.Type == FieldType.Date && text == TodayValue) text = FormRules.Today(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                if (field.Type == FieldType.Date && text == MonthStartValue)
+                {
+                    var today = FormRules.Today(DateTimeOffset.UtcNow);
+                    text = new DateOnly(today.Year, today.Month, 1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                }
                 if (field.Type == FieldType.Date && !DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) throw Invalid("Expected an ISO date.");
                 if (field.Type == FieldType.Link)
                 {
@@ -93,7 +101,7 @@ public static class ViewQueryRules
         var states = definition.ApprovalStates;
         if (states is { Count: > 0 } && (states.Count > 4 || states.Distinct().Count() != states.Count || states.Any(s => s is not ("draft" or "pending" or "approved" or "rejected"))))
             throw Invalid("Approval states must be distinct values of draft, pending, approved or rejected.");
-        return new(parsed, ordered, states is { Count: > 0 } ? states.ToArray() : null, ParseSearch(table, definition.Search));
+        return new(parsed, ordered, states is { Count: > 0 } ? states.ToArray() : null, ParseSearch(table, definition.Search), definition.NewestFirst == true);
     }
 
     public const int MaxSearchLength = 200;

@@ -14,9 +14,12 @@ const props = defineProps({
   pageId: { type: String, default: '' }, widget: { type: Object, required: true }, table: { type: Object, default: null },
   following: Boolean, followRecordId: { type: String, default: '' }, selectedId: { type: String, default: '' },
   revision: { type: Number, default: 0 }, preview: Boolean,
+  // 每一列的按鈕（例如「入庫」）；按了交給頁面執行（busyId＝正在處理的那一列）。
+  busyId: { type: String, default: '' },
 });
 // flagged：全部資料有幾筆標紅（後端算，例如數量比庫存多），頁面上的按鈕按下前用來提醒。
-const emit = defineEmits(['select', 'open', 'loaded', 'flagged']);
+const emit = defineEmits(['select', 'open', 'loaded', 'flagged', 'action']);
+const rowActions = computed(() => props.preview ? [] : props.widget.actions || []);
 const rows = ref([]), total = ref(0), page = ref(1), loading = ref(false), error = ref(''), names = ref({});
 // 後端回傳的標紅：rows＝這一頁哪幾列哪幾欄標紅；count＝全部資料的標紅筆數；error＝too_many（資料太多，無法計算）。
 const serverFlags = ref(null);
@@ -35,7 +38,7 @@ async function load() {
   try {
     const result = props.preview
       ? await api(`/api/tables/${props.widget.tableId}/records/query`, { method: 'POST', body: {
-        definition: { filters: props.widget.filters || [], sorts: props.widget.sorts || [], visibleFieldIds: props.widget.visibleFieldIds?.length ? props.widget.visibleFieldIds : null },
+        definition: { filters: props.widget.filters || [], sorts: props.widget.sorts || [], visibleFieldIds: props.widget.visibleFieldIds?.length ? props.widget.visibleFieldIds : null, newestFirst: !!props.widget.newestFirst },
         page: page.value, pageSize: 5 } })
       : await api(`/api/dashboards/${props.pageId}/widgets/${props.widget.id}/records`, { method: 'POST', body: {
         followRecordId: props.followRecordId || null, page: page.value, pageSize: LIST_PAGE_SIZE } });
@@ -117,14 +120,18 @@ function keySelect(event, record) {
     <p v-if="waiting" class="dash-state">選一筆，這裡就會列出相關資料。</p>
     <div v-else-if="error" class="dash-state dash-error" role="alert"><span>{{ error }}</span>
       <button type="button" class="btn btn-link btn-sm" @click="load">重試</button></div>
-    <p v-else-if="!loading && !rows.length" class="dash-state">沒有符合條件的資料</p>
+    <p v-else-if="!loading && !rows.length" class="dash-state">{{ preview ? '沒有符合條件的資料' : widget.emptyText || '沒有符合條件的資料' }}</p>
     <div v-else class="list-block-scroll">
       <table class="list-block-table">
-        <thead><tr><th v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-linked': entry.linked && !hasLabel(entry) }" :title="hasLabel(entry) ? (entry.linked ? entry.linked.label : entry.field.label) : undefined" scope="col">{{ columnLabel(widget, entry) }}</th><th class="list-open-col"><span class="visually-hidden">開啟</span></th></tr></thead>
+        <thead><tr><th v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-linked': entry.linked && !hasLabel(entry) }" :title="hasLabel(entry) ? (entry.linked ? entry.linked.label : entry.field.label) : undefined" scope="col">{{ columnLabel(widget, entry) }}</th><th v-if="rowActions.length" class="list-action-col"><span class="visually-hidden">動作</span></th><th class="list-open-col"><span class="visually-hidden">開啟</span></th></tr></thead>
         <tbody>
           <tr v-for="record in rows" :key="record.id" :class="{ selected: record.id === selectedId, flagged: flags[record.id] }" tabindex="0" :aria-selected="record.id === selectedId"
             @click="emit('select', record.id)" @dblclick="emit('open', record.id)" @keydown="keySelect($event, record)">
             <td v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-flag': flags[record.id]?.has(columnKey(entry)) }">{{ entry.linked ? linkedCell(record, entry.linked) : cell(record, entry.field) }}</td>
+            <td v-if="rowActions.length" class="list-action-col">
+              <button v-for="action in rowActions" :key="action.id" type="button" class="btn btn-sm btn-outline-secondary" :disabled="!!busyId"
+                @click.stop="emit('action', { record, action })">{{ busyId === record.id ? '處理中…' : action.label }}</button>
+            </td>
             <td class="list-open-col"><button type="button" class="btn btn-sm btn-link" :aria-label="'開啟這筆'" title="開啟" @click.stop="emit('open', record.id)"><AppIcon name="open" :size="14" /></button></td>
           </tr>
         </tbody>

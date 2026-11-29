@@ -116,7 +116,7 @@ public static class LookupReader
             field.Id == lookup.LookupTargetFieldId);
         if (targetField is null ||
             !targetField.IsActive ||
-            targetField.Type is not (FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect) ||
+            targetField.Type is not (FieldType.Text or FieldType.Number or FieldType.Date or FieldType.SingleSelect or FieldType.Formula) ||
             !targetRecord.Data.TryGetProperty(targetField.FieldKey, out var value) ||
             value.ValueKind is JsonValueKind.Null)
         {
@@ -126,7 +126,7 @@ public static class LookupReader
         return targetField.Type switch
         {
             FieldType.Text => Text(value),
-            FieldType.Number => Number(value),
+            FieldType.Number or FieldType.Formula => Number(value),
             FieldType.Date => Date(value),
             FieldType.SingleSelect => OptionLabel(targetField, value),
             _ => null,

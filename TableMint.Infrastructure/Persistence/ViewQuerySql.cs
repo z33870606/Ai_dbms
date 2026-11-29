@@ -50,8 +50,9 @@ internal sealed class ViewQuerySql
             parts.Add($"COALESCE(\"Approval\" ->> 'State', 'draft') = ANY({Parameter(states.ToArray())})");
         Where = string.Join(" AND ", parts.Select(p => $"({p})"));
         var orders = query.Sorts.Select(s => $"{Expression(s.Key, s.Type)} {(s.Direction == "desc" ? "DESC" : "ASC")} NULLS LAST").ToList();
-        if (orders.Count == 0) orders.Add("\"CreatedAt\" ASC");
-        orders.Add("\"Id\" ASC");
+        var direction = query.NewestFirst ? "DESC" : "ASC";
+        orders.Add($"\"CreatedAt\" {direction}");
+        orders.Add($"\"Id\" {direction}");
         Order = string.Join(", ", orders);
     }
 }

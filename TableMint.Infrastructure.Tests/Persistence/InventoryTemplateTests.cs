@@ -10,7 +10,7 @@ using static TableMint.Infrastructure.Tests.Persistence.ApprovalTests;
 
 namespace TableMint.Infrastructure.Tests.Persistence;
 
-/// <summary>進銷存範本：一次建好表、計算欄、職務與三個頁面；每個職務看到自己的頁面，數字由後端依今天計算。</summary>
+/// <summary>進銷存範本：一次建好表、計算欄、職務與頁面；每個職務看到自己的頁面，數字由後端依今天計算。</summary>
 public sealed class InventoryTemplateTests
 {
     [Fact]
@@ -22,17 +22,17 @@ public sealed class InventoryTemplateTests
         Assert.Equal("商品", main.Name);
 
         var tables = await Tables(db, tenant).ListAsync();
-        Assert.Equal(["供應商", "出貨單", "出貨明細", "商品", "客戶", "進貨單", "進貨明細"], tables.Select(t => t.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["供應商", "出貨單", "出貨明細", "商品", "客戶", "庫存調整", "請購單", "進貨單", "進貨明細"], tables.Select(t => t.Name).Order(StringComparer.Ordinal));
         var products = tables.Single(t => t.Name == "商品");
         Assert.Equal(["product_name", "aliases", "unit_price", "main_supplier", "lead_days", "opening_stock", "safety_days",
-                "received_total", "shipped_total", "pending_total", "ship_qty_90", "ship_count_90", "avg_cost",
+                "received_total", "shipped_total", "pending_total", "ship_qty_90", "ship_count_90", "avg_cost", "on_order", "adjust_total",
                 "on_hand", "available", "daily_usage", "safety_stock", "reorder_point", "shortage", "days_left"],
             products.Fields.Select(f => f.FieldKey));
         Assert.Equal(90, products.Fields.Single(f => f.FieldKey == "ship_qty_90").Rollup!.PeriodDays);
         Assert.Equal("avg", products.Fields.Single(f => f.FieldKey == "avg_cost").Rollup!.Function);
 
         var roles = await new JobRoleManagement(new PostgresJobRoleRepository(db), new Tenant(tenant)).ListAsync(default);
-        Assert.Equal(["倉管", "出貨"], roles.Select(r => r.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["倉管", "出貨", "業務", "老闆"], roles.Select(r => r.Name).Order(StringComparer.Ordinal));
         var warehouse = roles.Single(r => r.Name == "倉管");
         var shipping = roles.Single(r => r.Name == "出貨");
 
@@ -40,6 +40,8 @@ public sealed class InventoryTemplateTests
         Assert.Empty(pages.Single(p => p.Name == "總覽").RoleIds);
         Assert.Equal([warehouse.Id], pages.Single(p => p.Name == "倉管頁").RoleIds);
         Assert.Equal([shipping.Id], pages.Single(p => p.Name == "出貨頁").RoleIds);
+        Assert.Equal([roles.Single(r => r.Name == "業務").Id], pages.Single(p => p.Name == "業務頁").RoleIds);
+        Assert.Equal([roles.Single(r => r.Name == "老闆").Id], pages.Single(p => p.Name == "老闆頁").RoleIds);
 
         // 模擬歷史以套用當天推算：今天待出貨 2、今天要補 3（A4 影印紙、碳粉匣、便利貼）、逾期未出貨 1。
         var overview = pages.Single(p => p.Name == "總覽");
@@ -49,24 +51,21 @@ public sealed class InventoryTemplateTests
         Assert.Equal(3, byTitle["今天要補"]);
         Assert.Equal(1, byTitle["逾期未出貨"]);
 
-        // 倉管看得到總覽與倉管頁，看不到出貨頁；「今天要補」最快撐不住的排前面，「資料不足」是出貨少於 10 筆的三樣（B4 沒有模擬歷史）。
+        // 倉管看得到總覽與倉管頁，看不到出貨頁；「快沒了」最快撐不住的排前面。
         var asWarehouse = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(warehouse.Id));
         Assert.Equal(["倉管頁", "總覽"], (await asWarehouse.ListAsync(null, default)).Select(p => p.Name).Order(StringComparer.Ordinal));
         var shippingPage = pages.Single(p => p.Name == "出貨頁");
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asWarehouse.ComputePageAsync(shippingPage.Id, default))).Code);
         var warehousePage = pages.Single(p => p.Name == "倉管頁");
-        var restock = warehousePage.Widgets.Single(w => w.Title == "今天要補" && w.Type == "list");
+        var restock = warehousePage.Widgets.Single(w => w.Title == "快沒了" && w.Type == "list");
         var restockRows = await asWarehouse.QueryListAsync(warehousePage.Id, restock.Id, new(), default);
         Assert.Equal(["便利貼", "A4 影印紙（箱）", "碳粉匣"], restockRows.Items.Select(r => r.Data.GetProperty("product_name").GetString()));
-        var lacking = warehousePage.Widgets.Single(w => w.Type == "list" && w.Title.StartsWith("資料不足", StringComparison.Ordinal));
-        Assert.Equal(["B4 影印紙（箱）", "標籤貼紙", "釘書機"], (await asWarehouse.QueryListAsync(warehousePage.Id, lacking.Id, new(), default)).Items
-            .Select(r => r.Data.GetProperty("product_name").GetString()).Order(StringComparer.Ordinal));
 
         // A4 影印紙：期初＋已入庫－已出貨；建議最低庫存＝日均用量 × 交期＋安全量，附依據（近 90 天 27 筆）。
         var records = Records(db, tenant);
         var all = (await records.ListAsync(products.Id, new(PageSize: 100))).Items;
         var paper = all.Single(r => r.Data.GetProperty("product_name").GetString() == "A4 影印紙（箱）");
-        Assert.Equal(N(paper, "opening_stock") + N(paper, "received_total") - N(paper, "shipped_total"), N(paper, "on_hand"));
+        Assert.Equal(N(paper, "opening_stock") + N(paper, "received_total") - N(paper, "shipped_total") + N(paper, "adjust_total"), N(paper, "on_hand"));
         Assert.Equal(9, N(paper, "on_hand"));
         Assert.Equal(27, N(paper, "ship_count_90"));
         Assert.Equal(1.49m, N(paper, "daily_usage"));
@@ -159,7 +158,91 @@ public sealed class InventoryTemplateTests
 
         Assert.Equal("商品 2", second.Name);
         var roles = await new JobRoleManagement(new PostgresJobRoleRepository(db), new Tenant(tenant)).ListAsync(default);
-        Assert.Equal(2, roles.Count);
-        Assert.Equal(14, (await Tables(db, tenant).ListAsync()).Count);
+        Assert.Equal(4, roles.Count);
+        Assert.Equal(18, (await Tables(db, tenant).ListAsync()).Count);
+    }
+
+    private static async Task<IReadOnlyDictionary<string, long?>> CardsAsync(DashboardManagement pages, Dashboard page)
+    {
+        var numbers = await pages.ComputePageAsync(page.Id, default);
+        return page.Widgets.Where(w => w.Type == "kpi").ToDictionary(w => w.Title, w => numbers.Single(n => n.WidgetId == w.Id).Count);
+    }
+
+    [Fact]
+    public async Task Each_role_page_answers_its_first_questions_and_the_buttons_go_through_the_normal_writes()
+    {
+        await using var db = Db();
+        var tenant = await Seed(db);
+        await TemplateCenterTests.Center(db, tenant).ApplyAsync("inventory", new(Guid.NewGuid()), default);
+        var roles = (await new JobRoleManagement(new PostgresJobRoleRepository(db), new Tenant(tenant)).ListAsync(default)).ToDictionary(r => r.Name, r => r.Id);
+        var admin = TemplateCenterTests.Pages(db, tenant);
+        var pages = (await admin.ListAsync(null, default)).ToDictionary(p => p.Name);
+        var tables = (await Tables(db, tenant).ListAsync()).ToDictionary(t => t.Name);
+        var records = Records(db, tenant);
+        async Task<RecordView> Product(string name) => (await records.ListAsync(tables["商品"].Id, new(PageSize: 100))).Items.Single(r => r.Data.GetProperty("product_name").GetString() == name);
+
+        // 業務：收件匣有什麼要確認、哪些單缺貨或延遲。缺貨＝單裡有商品的可出貨是負的（便利貼、碳粉匣），延遲＝過了出貨日還沒出。
+        var asSales = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["業務"]));
+        var sales = pages["業務頁"];
+        var salesCards = await CardsAsync(asSales, sales);
+        Assert.Equal((0L, 7L, 2L, 1L), (salesCards["收件匣待確認"]!.Value, salesCards["未出貨訂單"]!.Value, salesCards["缺貨要跟客戶說"]!.Value, salesCards["延遲"]!.Value));
+        Assert.Equal(DashboardManagement.InboxSource, sales.Widgets[0].Source);
+        var progress = await asSales.QueryListAsync(sales.Id, sales.Widgets.Single(w => w.Title == "訂單進度").Id, new(), default);
+        Assert.Equal([2m, 1m, 0m], progress.Items.Take(3).Select(r => r.Data.GetProperty("short_items").GetDecimal()));
+        Assert.Equal(2, progress.Flags!.Count);
+        Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asSales.ComputePageAsync(pages["老闆頁"].Id, default))).Code);
+
+        // 老闆：本月出貨金額（已出貨、出貨日期 ≥ 本月 1 日的金額合計）、延遲、缺貨品項、今天的異常。
+        var asBoss = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["老闆"]));
+        var boss = pages["老闆頁"];
+        var monthStart = FormRules.Today(DateTimeOffset.UtcNow) is var today ? new DateOnly(today.Year, today.Month, 1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "";
+        var shipped = (await records.ListAsync(tables["出貨單"].Id, new(PageSize: 100, FilterField: "status", FilterValue: "shipped"))).TotalCount;
+        var allShipments = new List<RecordView>();
+        for (var page = 1; allShipments.Count < shipped || page == 1; page++)
+        {
+            var batch = (await records.ListAsync(tables["出貨單"].Id, new(Page: page, PageSize: 100, FilterField: "status", FilterValue: "shipped"))).Items;
+            if (batch.Count == 0) break;
+            allShipments.AddRange(batch);
+        }
+        var expected = allShipments.Where(r => string.CompareOrdinal(r.Data.GetProperty("ship_date").GetString(), monthStart) >= 0).Sum(r => N(r, "amount"));
+        var bossNumbers = await asBoss.ComputePageAsync(boss.Id, default);
+        Assert.Equal(expected, bossNumbers.Single(n => n.WidgetId == boss.Widgets[0].Id).Value);
+        Assert.True(expected > 0);
+        var bossCards = await CardsAsync(asBoss, boss);
+        Assert.Equal((1L, 2L), (bossCards["延遲出貨"]!.Value, bossCards["缺貨品項"]!.Value));
+        Assert.Equal(2, (await asBoss.QueryListAsync(boss.Id, boss.Widgets.Single(w => w.Type == "list").Id, new(), default)).TotalCount);
+
+        // 倉管：今天要進 1、今天要出 3（含逾期）、快沒了 3、逾期未到 1。
+        var asWarehouse = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["倉管"]));
+        var warehouse = pages["倉管頁"];
+        var cards = await CardsAsync(asWarehouse, warehouse);
+        Assert.Equal((1L, 3L, 3L, 1L), (cards["今天要進"]!.Value, cards["今天要出"]!.Value, cards["快沒了"]!.Value, cards["逾期未到"]!.Value));
+        Assert.Equal(["quarter", "quarter", "quarter", "quarter"], warehouse.Widgets.Take(4).Select(w => w.Size));
+        Assert.Equal("項低於最低庫存", warehouse.Widgets[2].Unit);
+        var overdue = await asWarehouse.QueryListAsync(warehouse.Id, warehouse.Widgets.Single(w => w.Title == "逾期未到" && w.Type == "list").Id, new(), default);
+        Assert.Equal("0722110003", Assert.Single(overdue.Items).Lookups!["supplier_phone"]);
+
+        // 選便利貼：最近出貨新的排前面（還沒出的單在最前面）；請購建一筆請購單（數量＝缺口），調整庫存建一筆調整再填數量，現有庫存跟著變。
+        var sticky = await Product("便利貼");
+        var recent = await asWarehouse.QueryListAsync(warehouse.Id, warehouse.Widgets.Single(w => w.Title.StartsWith("最近出貨", StringComparison.Ordinal)).Id, new(sticky.Id), default);
+        Assert.Equal("待出貨", recent.Items[0].Lookups!["ship_status"]);
+        var context = warehouse.Widgets.Single(w => w.Title == "來龍去脈");
+        Assert.Equal(["請購", "調整庫存"], context.Actions!.Select(a => a.Label));
+        var request = await asWarehouse.RunActionAsync(warehouse.Id, context.Id, context.Actions![0].Id, new(sticky.Id, sticky.Version), default);
+        Assert.Equal((tables["請購單"].Id, N(sticky, "shortage"), "open"), (request.TableId, N(request, "quantity"), request.Data.GetProperty("status").GetString()));
+        var adjustment = await asWarehouse.RunActionAsync(warehouse.Id, context.Id, context.Actions![1].Id, new(sticky.Id, sticky.Version), default);
+        await records.UpdateAsync(tables["庫存調整"].Id, adjustment.Id, new(J(new { quantity = -2 }), adjustment.Version));
+        Assert.Equal(N(sticky, "on_hand") - 2, N(await Product("便利貼"), "on_hand"));
+        Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() =>
+            asSales.RunActionAsync(warehouse.Id, context.Id, context.Actions![0].Id, new(sticky.Id, sticky.Version), default))).Code);
+
+        // 今天要進的進貨單按「入庫」：便利貼現有庫存 +30，今天要進變 0；便利貼不再缺，業務頁的缺貨單只剩碳粉匣那張。
+        var incoming = warehouse.Widgets.Single(w => w.Title == "今天要進" && w.Type == "list");
+        var po = Assert.Single((await asWarehouse.QueryListAsync(warehouse.Id, incoming.Id, new(), default)).Items);
+        var before = N(await Product("便利貼"), "on_hand");
+        await asWarehouse.RunActionAsync(warehouse.Id, incoming.Id, Assert.Single(incoming.Actions!).Id, new(po.Id, po.Version), default);
+        Assert.Equal(before + 30, N(await Product("便利貼"), "on_hand"));
+        Assert.Equal(0L, (await CardsAsync(asWarehouse, warehouse))["今天要進"]!.Value);
+        Assert.Equal(1L, (await CardsAsync(asSales, sales))["缺貨要跟客戶說"]!.Value);
     }
 }

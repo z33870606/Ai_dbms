@@ -30,7 +30,7 @@ public sealed class TemplateCenterTests
     internal static DashboardManagement Pages(AppDbContext db, Guid tenant, Application.JobRoles.IPageViewerContext? viewer = null) =>
         new(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant),
             Records(db, tenant), new PostgresJobRoleRepository(db), viewer ?? FixedViewer.Admin,
-            new ListHighlighting(new PostgresTableRepository(db), new PostgresRecordRepository(db), new Tenant(tenant)));
+            new ListHighlighting(new PostgresTableRepository(db), new PostgresRecordRepository(db), new Tenant(tenant)), new PostgresInboxRepository(db));
 
     private static Task<int> Count(AppDbContext db, string table, Guid tenant) => (table switch
     {
@@ -110,7 +110,7 @@ public sealed class TemplateCenterTests
         // 每個範本附一個「○○總覽」頁面（進銷存另有總覽、倉管頁、出貨頁），卡片指向剛建立的表與欄位，且能照常計算。
         var management = Pages(db, tenant);
         var boards = await management.ListAsync(null, default);
-        Assert.Equal(["倉管頁", "出貨頁", "活動報名總覽", "維修工單總覽", "總覽", "訂單總覽"], boards.Select(board => board.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(["倉管頁", "出貨頁", "業務頁", "活動報名總覽", "維修工單總覽", "總覽", "老闆頁", "訂單總覽"], boards.Select(board => board.Name).Order(StringComparer.Ordinal));
         var repairs = boards.Single(board => board.Name == "維修工單總覽");
         Assert.All(repairs.Widgets, widget => Assert.Equal(tickets.Id, widget.TableId));
         var results = await management.ComputeAsync(new(repairs.Widgets), default);

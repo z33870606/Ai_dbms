@@ -17,7 +17,7 @@ const alertState = computed(() => !props.widget.alert || props.result?.value == 
 const emit = defineEmits(['retry', 'open']);
 const field = id => props.table?.fields.find(f => f.id === id);
 const plain = label => String(label || '').replace(/\s*[（(][^（）()]*[)）]\s*$/, '');
-const valueLabel = computed(() => props.widget.metric === 'count' ? '筆數' : `${plain(field(props.widget.valueFieldId)?.label) || '數值'}${metricNames[props.widget.metric]}`);
+const valueLabel = computed(() => props.widget.unit || (props.widget.metric === 'count' ? '筆數' : `${plain(field(props.widget.valueFieldId)?.label) || '數值'}${metricNames[props.widget.metric]}`));
 const groupField = computed(() => field(props.widget.groupFieldId));
 // 依連結欄分組：把資料 Id 換成名稱。
 const names = ref({});
@@ -55,11 +55,11 @@ const errorText = computed(() => {
     <template v-else-if="result">
       <button v-if="widget.type === 'kpi' && clickable" type="button" class="dash-kpi dash-kpi-link" :title="widget.source === 'inbox' ? '打開收件匣' : '看這些資料'" @click="emit('open')">
         <strong>{{ formatValue(result.value, widget.metric) }}</strong>
-        <span>{{ widget.source === 'inbox' ? '則待確認' : valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template> <span class="dash-kpi-more" aria-hidden="true">›</span></span>
+        <span>{{ widget.source === 'inbox' && !widget.unit ? '則待確認' : valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template> <span class="dash-kpi-more" aria-hidden="true">›</span></span>
       </button>
       <div v-else-if="widget.type === 'kpi'" class="dash-kpi">
         <strong>{{ formatValue(result.value, widget.metric) }}</strong>
-        <span>{{ widget.source === 'inbox' ? '則待確認' : valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template></span>
+        <span>{{ widget.source === 'inbox' && !widget.unit ? '則待確認' : valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template></span>
       </div>
       <template v-else>
         <p v-if="!result.groups?.length" class="dash-state">沒有符合條件的資料</p>

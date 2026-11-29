@@ -6,12 +6,15 @@ import { createPayload } from './flowDiagram.js';
 
 export const MAX_WIDGETS = 24;
 export const metricNames = { count: '筆數', sum: '合計', avg: '平均' };
-export const sizeNames = { small: '三分之一', medium: '一半', wide: '三分之二', large: '整列' };
-export const nextSize = { small: 'medium', medium: 'wide', wide: 'large', large: 'small' };
+export const sizeNames = { quarter: '四分之一', small: '三分之一', medium: '一半', wide: '三分之二', large: '整列' };
+export const nextSize = { quarter: 'small', small: 'medium', medium: 'wide', wide: 'large', large: 'quarter' };
 export const typeNames = { kpi: '數字卡', bar: '長條圖', list: '清單', detail: '明細' };
 export const chartTypes = ['kpi', 'bar'];
 /** 日期篩選值「今天」：存成 today，後端每次查詢時換成台灣時間的今天。 */
 export const TODAY = 'today';
+/** 日期篩選值「本月 1 日」：存成 monthStart，後端每次查詢時換成台灣時間本月 1 日。 */
+export const MONTH_START = 'monthStart';
+export const MAX_UNIT = 20;
 export const LIST_PAGE_SIZE = 20;
 export const MAX_LIST_COLUMNS = 8;
 const numericTypes = ['number', 'formula'];
@@ -146,7 +149,7 @@ export function widgetPayload(widget, table, tables = []) {
     const title = (widget.title || '').trim() || '收件匣待確認';
     if (title.length > 100) throw new Error('標題最多 100 字');
     return { id: widget.id, type: 'kpi', source: INBOX_SOURCE, title, tableId: EMPTY_ID, filters: [], metric: 'count', valueFieldId: null, groupFieldId: null,
-      size: widget.size, alert: widget.alert ? true : null };
+      size: widget.size, alert: widget.alert ? true : null, unit: unitPayload(widget.unit) };
   }
   if (!table) throw new Error('請選擇資料表');
   const title = (widget.title || '').trim() || suggestTitle(widget, table);
@@ -192,7 +195,8 @@ export function widgetPayload(widget, table, tables = []) {
     const entries = listEntries({ ...widget, visibleFieldIds, linkedColumns }, table, tables);
     return { id: widget.id, type: 'list', title, tableId: table.id, filters, metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts, visibleFieldIds, ...follow,
       linkedColumns: linkedColumns.length ? linkedColumns : null,
-      labels: labelsPayload(widget.labels, entries), highlights: highlightsPayload(widget.highlights, entries) };
+      labels: labelsPayload(widget.labels, entries), highlights: highlightsPayload(widget.highlights, entries), actions: actionsPayload(widget.actions, table),
+      newestFirst: widget.newestFirst ? true : null, emptyText: String(widget.emptyText || '').trim().slice(0, MAX_LABEL) || null };
   }
   let valueFieldId = null, groupFieldId = null;
   if (widget.metric !== 'count') {
@@ -204,7 +208,12 @@ export function widgetPayload(widget, table, tables = []) {
     groupFieldId = widget.groupFieldId;
   }
   return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size,
-    alert: widget.type === 'kpi' && widget.alert ? true : null };
+    alert: widget.type === 'kpi' && widget.alert ? true : null, unit: widget.type === 'kpi' ? unitPayload(widget.unit) : null };
+}
+function unitPayload(unit) {
+  const text = String(unit || '').trim();
+  if (text.length > MAX_UNIT) throw new Error(`單位最多 ${MAX_UNIT} 字`);
+  return text || null;
 }
 
 // 欄名：只留還在區塊上的欄，空白＝用原名。
@@ -286,6 +295,7 @@ export function filterText(filters, table, names = {}) {
     if (filter.operator === 'notEmpty') return `${field.label}有填`;
     let value = filter.value;
     if (field.type === 'date' && value === TODAY) value = '今天';
+    if (field.type === 'date' && value === MONTH_START) value = '本月 1 日';
     else if (field.type === 'singleSelect') value = field.options?.find(option => option.value === value)?.label ?? value;
     else if (field.type === 'link') value = names[value] || '指定的資料';
     else if (['number', 'formula'].includes(field.type)) value = fixedNumber(field, value);

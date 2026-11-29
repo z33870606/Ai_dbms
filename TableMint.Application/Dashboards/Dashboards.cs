@@ -27,7 +27,7 @@ public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid Ta
     Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null,
     IReadOnlyList<LinkedColumn>? LinkedColumns = null, string? DetailMode = null,
     IReadOnlyList<ColumnLabel>? Labels = null, IReadOnlyList<ListHighlight>? Highlights = null,
-    IReadOnlyList<BlockAction>? Actions = null, string? Source = null);
+    IReadOnlyList<BlockAction>? Actions = null, string? Source = null, string? Unit = null, bool? NewestFirst = null, string? EmptyText = null);
 public sealed record ColumnLabel(string Key, string Label);
 /// <param name="Operator">gt（大於）或 lt（小於）。</param>
 /// <param name="Threshold">和固定數字比；與 <paramref name="CompareKey"/> 二選一。</param>
@@ -43,7 +43,9 @@ public sealed record RunBlockActionRequest(Guid RecordId, int ExpectedVersion);
 /// <param name="LinkFieldId">清單這張表的連結欄。</param>
 /// <param name="FieldId">連結對方表要顯示的欄位。</param>
 public sealed record LinkedColumn(Guid LinkFieldId, Guid FieldId);
-// Size：small／medium／wide／large＝三分之一／一半／三分之二／整列。Alert：數字卡「大於 0 時標示為提醒」。
+// Size：quarter／small／medium／wide／large＝四分之一／三分之一／一半／三分之二／整列。Unit：數字卡數字後面的單位（例如「項低於最低庫存」），沒填＝「筆數」。
+// 清單也可以放按鈕（每一列一個，例如「入庫」），規則同摘要上的按鈕。NewestFirst：清單在排序條件之後依建立時間新到舊（例如「最近出貨」）。
+// EmptyText：清單沒有資料時顯示的一句話（例如「今天沒有要進的貨」），沒填用預設。Alert：數字卡「大於 0 時標示為提醒」。
 /// <param name="RoleIds">給哪些職務看；空的代表全部成員。</param>
 /// <param name="Position">工作區共用的頁面順序（管理者排）；也決定成員先進哪一頁。新頁面排最後。</param>
 public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version, IReadOnlyList<Guid> RoleIds, int Position = 0);
@@ -72,6 +74,8 @@ public sealed class DashboardManagement(
     TableMint.Application.Inbox.IInboxRepository? inbox = null)
 {
     public const string InboxSource = "inbox";
+    private static readonly string[] Sizes = ["quarter", "small", "medium", "wide", "large"];
+    private const int MaxUnit = 20;
     public const int MaxWidgets = 24;
     public const int MaxLinkedColumns = 8;
     public const int MaxHighlights = 5;
@@ -228,7 +232,7 @@ public sealed class DashboardManagement(
                 return new ListBlockPage([], request.Page, request.PageSize, 0, widget.Highlights is { Count: > 0 } ? new ListFlags(new Dictionary<Guid, IReadOnlyList<string>>(), 0) : null);
             filters.Add(new ViewFilter(followField, "eq", JsonSerializer.SerializeToElement(selected.ToString("D"))));
         }
-        var definition = new ViewDefinition(filters, widget.Sorts, widget.VisibleFieldIds);
+        var definition = new ViewDefinition(filters, widget.Sorts, widget.VisibleFieldIds, NewestFirst: widget.Type == "list" && widget.NewestFirst == true);
         var page = await records.QueryViewAsync(widget.TableId, new ViewQueryRequest(definition, request.Page, request.PageSize), token);
         ListFlags? flags = null;
         if (widget.Highlights is { Count: > 0 })
@@ -247,8 +251,8 @@ public sealed class DashboardManagement(
     public async Task<RecordView> RunActionAsync(Guid id, Guid widgetId, Guid actionId, RunBlockActionRequest request, CancellationToken token)
     {
         var dashboard = await GetAsync(id, token);
-        var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && w.Type == "detail")
-            ?? throw new NotFoundException("widget_not_found", "Detail block was not found.");
+        var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && w.Type is "detail" or "list")
+            ?? throw new NotFoundException("widget_not_found", "Block was not found.");
         var action = widget.Actions?.SingleOrDefault(a => a.Id == actionId)
             ?? throw new NotFoundException("block_action_not_found", "Button was not found.");
         var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
@@ -292,6 +296,15 @@ public sealed class DashboardManagement(
         return await records.CreateAsync(target.Id, new CreateRecordRequest(JsonSerializer.SerializeToElement(values)), token);
     }
 
+    private static string? Unit(DashboardWidget widget) => Short(widget.Unit, MaxUnit, "A unit");
+
+    private static string? Short(string? value, int max, string what)
+    {
+        var text = value?.Trim();
+        if (text?.Length > max) throw Invalid($"{what} can have at most {max} characters.");
+        return string.IsNullOrEmpty(text) ? null : text;
+    }
+
     // 收件匣來源的數字卡：只有數字卡、只算筆數，沒有資料表的設定。
     private static DashboardWidget NormalizeSourced(DashboardWidget widget)
     {
@@ -299,12 +312,12 @@ public sealed class DashboardManagement(
         if (widget.Type != "kpi") throw Invalid("Only number cards can count the inbox.");
         var title = widget.Title?.Trim();
         if (string.IsNullOrEmpty(title) || title.Length > MaxText) throw Invalid("Widget title must contain 1 to 100 characters.");
-        if (widget.Size is not ("small" or "medium" or "wide" or "large")) throw Invalid("Widget size must be small, medium, wide or large.");
+        if (!Sizes.Contains(widget.Size)) throw Invalid("Widget size must be quarter, small, medium, wide or large.");
         if (widget.Filters is { Count: > 0 } || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.ValueFieldId is not null || widget.GroupFieldId is not null
             || widget.FollowWidgetId is not null || widget.FollowFieldId is not null || widget.LinkedColumns is { Count: > 0 } || widget.DetailMode is not null
             || widget.Labels is { Count: > 0 } || widget.Highlights is { Count: > 0 } || widget.Actions is { Count: > 0 } || widget.Metric is not (null or "count"))
             throw Invalid("The inbox card only counts messages waiting to be confirmed.");
-        return widget with { Title = title, TableId = Guid.Empty, Metric = "count", Filters = null, Alert = widget.Alert == true ? true : null };
+        return widget with { Title = title, TableId = Guid.Empty, Metric = "count", Filters = null, Alert = widget.Alert == true ? true : null, Unit = Unit(widget), EmptyText = null };
     }
 
     private async Task<IReadOnlyList<Guid>> ValidateRolesAsync(IReadOnlyList<Guid> ids, CancellationToken token)
@@ -366,7 +379,7 @@ public sealed class DashboardManagement(
         if (widget.Type is not ("kpi" or "bar" or "list" or "detail")) throw Invalid("Widget type must be kpi, bar, list or detail.");
         var title = widget.Title?.Trim();
         if (string.IsNullOrEmpty(title) || title.Length > MaxText) throw Invalid("Widget title must contain 1 to 100 characters.");
-        if (widget.Size is not ("small" or "medium" or "wide" or "large")) throw Invalid("Widget size must be small, medium, wide or large.");
+        if (!Sizes.Contains(widget.Size)) throw Invalid("Widget size must be quarter, small, medium, wide or large.");
         if (widget.Alert == true && widget.Type != "kpi") throw Invalid("Only number cards can be marked as alerts.");
         var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
             ?? throw new NotFoundException("table_not_found", "The widget's table was not found.");
@@ -381,7 +394,8 @@ public sealed class DashboardManagement(
             if (widget.Type == "detail" && (filters.Count > 0 || widget.Sorts is { Count: > 0 } || (widget.VisibleFieldIds is { Count: > 0 } && !summary)
                 || widget.LinkedColumns is { Count: > 0 } || widget.Highlights is { Count: > 0 }))
                 throw Invalid("A detail block only follows a list.");
-            if (widget.Actions is { Count: > 0 } && !summary) throw Invalid("Buttons are only on a summary detail block.");
+            if (widget.Actions is { Count: > 0 } && !summary && widget.Type != "list") throw Invalid("Buttons are only on a summary detail block or a list.");
+            if (!string.IsNullOrWhiteSpace(widget.Unit)) throw Invalid("Only number cards have a unit.");
             var sorts = widget.Type == "list" && widget.Sorts is { Count: > 0 } s ? s : null;
             // 顯示的欄位之後被刪除（找不到或停用）時略過，同連結帶來的欄位，不讓整個頁面存不了；重複仍由 ViewQueryRules 拒絕。
             var visible = widget.VisibleFieldIds is { Count: > 0 } v
@@ -399,7 +413,10 @@ public sealed class DashboardManagement(
                 DetailMode = widget.Type == "detail" ? (summary ? "summary" : "form") : null,
                 Labels = ValidateLabels(widget.Labels, columns),
                 Highlights = widget.Type == "list" ? ValidateHighlights(widget.Highlights, columns) : null,
-                Actions = summary ? await ValidateActionsAsync(widget.Actions, table, token) : null,
+                Actions = summary || widget.Type == "list" ? await ValidateActionsAsync(widget.Actions, table, token) : null,
+                Unit = null,
+                NewestFirst = widget.Type == "list" && widget.NewestFirst == true ? true : null,
+                EmptyText = widget.Type == "list" ? Short(widget.EmptyText, MaxLabel, "An empty list message") : null,
             }, table, listQuery, null, null);
         }
 
@@ -435,7 +452,9 @@ public sealed class DashboardManagement(
                 ?? throw Invalid("Bar charts need an active text, select, link or date field of this table to group by.");
             groupKey = field.FieldKey;
         }
-        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, LinkedColumns = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null }, table, query, valueKey, groupKey);
+        if (widget.Type != "kpi" && !string.IsNullOrWhiteSpace(widget.Unit)) throw Invalid("Only number cards have a unit.");
+        return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, LinkedColumns = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null,
+            Unit = Unit(widget), NewestFirst = null, EmptyText = null }, table, query, valueKey, groupKey);
     }
 
     // 區塊顯示的欄（Key → 是不是數字）：選定的欄位（沒選＝這張表全部啟用的欄位），加上連結帶來的欄位。

@@ -122,6 +122,22 @@ function cardColumns(widget, table) {
   for (const field of active) { if (ids.size >= 3) break; ids.add(field.id); }
   return [...ids].slice(0, 8);
 }
+// 清單每一列的按鈕（例如「入庫」）：同摘要上的按鈕，後端照保存的設定改這一列或新增一筆。
+const rowBusy = ref('');
+async function runRowAction(widget, { record, action }) {
+  if (rowBusy.value) return;
+  rowBusy.value = record.id;
+  try {
+    const result = await api(`/api/dashboards/${page.value.id}/widgets/${widget.id}/actions/${action.id}`,
+      { method: 'POST', body: { recordId: record.id, expectedVersion: record.version } });
+    showToast(action.kind === 'create' ? `已新增一筆「${store.tables.find(t => t.id === result.tableId)?.name || '資料'}」` : `已${action.label}`);
+    revision.value++;
+    if (action.kind === 'create') emit('open-record', { tableId: result.tableId, recordId: result.id });
+  } catch (caught) {
+    showToast(caught.body?.code === 'record_version_conflict' ? '這筆剛被別人改過，已重新讀取，請再確認一次' : caught.message, 'error');
+    if (caught.body?.code === 'record_version_conflict') revision.value++;
+  } finally { rowBusy.value = ''; }
+}
 // 點數字卡：收件匣來源打開收件匣；資料表來源在旁邊列出同條件的資料（後端 widgets/{id}/records，篩選、分頁、筆數都在後端）。
 const cardList = ref(null);
 function openCard(widget) {
@@ -302,7 +318,8 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
             <p v-if="widgetProblem(widget, store.tables)" class="dash-state dash-error" role="alert">{{ widgetProblem(widget, store.tables) }}</p>
             <ListBlock v-else-if="widget.type === 'list'" :page-id="page.id" :widget="widget" :table="tableOf(widget.tableId)"
               :following="!!widget.followWidgetId" :follow-record-id="followRecord(widget)" :selected-id="selection[widget.id] || ''" :revision="revision"
-              @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" @flagged="flagged = { ...flagged, [widget.id]: $event }" />
+              :busy-id="rowBusy" @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" @flagged="flagged = { ...flagged, [widget.id]: $event }"
+              @action="runRowAction(widget, $event)" />
             <DetailBlock v-else :ref="el => el ? detailRefs.set(widget.id, el) : detailRefs.delete(widget.id)" :page-id="page.id" :widget="widget" :editing="canManage"
               :table-id="widget.tableId" :record-id="detailRecord(widget)" :empty-text="detailEmpty(widget)" :warning="detailWarning(widget)" :revision="revision"
               @changed="revision++" @open-source="emit('open-record', $event)" @open-record="emit('open-record', $event)" />

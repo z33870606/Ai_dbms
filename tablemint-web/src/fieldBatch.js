@@ -2,7 +2,7 @@ import { defaultValueForPayload } from './fieldDraft.js';
 import { allocateFieldKey } from './fieldKey.js';
 
 export const batchFieldTypes = ['text', 'number', 'date', 'singleSelect'];
-export const lookupReadableTypes = ['text', 'number', 'date', 'singleSelect'];
+export const lookupReadableTypes = ['text', 'number', 'date', 'singleSelect', 'formula'];
 export const displayFieldTypes = ['text', 'number', 'date', 'singleSelect', 'formula'];
 export const MAX_BATCH_FIELDS = 50;
 

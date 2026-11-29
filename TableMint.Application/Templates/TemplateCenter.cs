@@ -96,6 +96,24 @@ public sealed class TemplateCenter(
         var suffix = NameSuffix(template, await ExistingNamesAsync(token)) ?? "";
         var created = new Dictionary<string, TableView>(StringComparer.Ordinal);
         var deferred = new List<(TemplateTable Table, IReadOnlyList<TemplateField> Fields)>();
+        // 帶入另一張表「延後才加的欄位」（例如明細帶入商品的可出貨）：等那個欄位建好再加，排在這張表最後。
+        var late = new List<(string Table, TemplateField Field)>();
+        bool Ready(TemplateTable owner, TemplateField lookup)
+        {
+            var link = owner.Fields.Single(field => field.Key == lookup.ViaLink);
+            return created.TryGetValue(link.TargetTable!, out var target) && target.Fields.Any(field => field.FieldKey == lookup.SourceField);
+        }
+        async Task AddLateAsync()
+        {
+            foreach (var item in late.ToArray())
+            {
+                var owner = template.Tables.Single(table => table.Key == item.Table);
+                if (!Ready(owner, item.Field)) continue;
+                var view = (await tables.GetAsync(created[item.Table].Id, token))!;
+                created[item.Table] = await tables.AddFieldAsync(view.Id, Request(item.Field, view, created, view.Version), token);
+                late.Remove(item);
+            }
+        }
 
         foreach (var table in template.Tables)
         {
@@ -109,9 +127,13 @@ public sealed class TemplateCenter(
             var view = await tables.CreateAsync(
                 new CreateTableRequest(table.Name + suffix, initial.Select(field => Request(field, null, created, 1)).ToArray()),
                 token);
-            foreach (var field in now.Skip(initial.Length))
-                view = await tables.AddFieldAsync(view.Id, Request(field, view, created, view.Version), token);
             created[table.Key] = view;
+            foreach (var field in now.Skip(initial.Length))
+            {
+                if (field.Kind == TemplateFieldKind.Lookup && !Ready(table, field)) { late.Add((table.Key, field)); continue; }
+                view = await tables.AddFieldAsync(view.Id, Request(field, view, created, view.Version), token);
+                created[table.Key] = view;
+            }
         }
 
         foreach (var (table, fields) in deferred)
@@ -120,7 +142,10 @@ public sealed class TemplateCenter(
             foreach (var field in fields)
                 view = await tables.AddFieldAsync(view.Id, Request(field, view, created, view.Version), token);
             created[table.Key] = view;
+            await AddLateAsync();
         }
+        await AddLateAsync();
+        if (late.Count > 0) throw new InvalidOperationException($"Template lookup {late[0].Table}.{late[0].Field.Key} points to a field that is never created.");
 
         foreach (var key in created.Keys.ToArray())
             created[key] = (await tables.GetAsync(created[key].Id, token))!;
@@ -194,6 +219,10 @@ public sealed class TemplateCenter(
                 if (table.Fields.Any(field => field.Kind == TemplateFieldKind.Rollup))
                     await tables.RecomputeAsync(created[table.Key].Id, token);
             }
+            // 統計條件用到「帶入另一張母表的計算欄」時（例如出貨單的缺貨品項＝明細帶入的商品可出貨 < 0），
+            // 那張母表要等商品算完才準，所以再重算一次。
+            foreach (var table in template.Tables.Where(table => table.Fields.Any(field => field.Kind == TemplateFieldKind.Rollup && field.RollupOptions?.Filters?.Any(filter => LooksUpComputed(template, field.ChildTable!, filter.Field)) == true)))
+                await tables.RecomputeAsync(created[table.Key].Id, token);
         }
 
         return (await tables.GetAsync(created[template.MainTable].Id, token))!;
@@ -216,6 +245,17 @@ public sealed class TemplateCenter(
             created[definition.LineTable].Id, definition.LineOrderField, definition.LineItemField, definition.LineQtyField, definition.LineNoteField,
             created[definition.ItemTable].Id, definition.ItemNameField, definition.ItemAliasField, definition.ItemStockField,
             definition.Samples), token);
+    }
+
+    // 明細表的這個欄位是不是帶入另一張表的計算或統計欄。
+    private static bool LooksUpComputed(AppTemplate template, string childTable, string fieldKey)
+    {
+        var child = template.Tables.Single(table => table.Key == childTable);
+        var lookup = child.Fields.SingleOrDefault(field => field.Key == fieldKey && field.Kind == TemplateFieldKind.Lookup);
+        if (lookup is null) return false;
+        var link = child.Fields.Single(field => field.Key == lookup.ViaLink);
+        var target = template.Tables.Single(table => table.Key == link.TargetTable);
+        return target.Fields.Any(field => field.Key == lookup.SourceField && field.Kind is TemplateFieldKind.Formula or TemplateFieldKind.Rollup);
     }
 
     private static FieldView Field(TableView table, string key) =>
@@ -262,9 +302,21 @@ public sealed class TemplateCenter(
             var linked = Linked(table, new TemplateLinkedColumn(parts[0], parts[1]));
             return $"{linked.LinkFieldId:D}/{linked.FieldId:D}";
         }
+        BlockAction Action(TableView table, TemplateAction action)
+        {
+            if (action.Create is not { } create) return new BlockAction(Guid.NewGuid(), action.Label, Field(table, action.Field).Id, action.Value);
+            var target = created[create.Table];
+            return new BlockAction(Guid.NewGuid(), action.Label, Guid.Empty, "", "create", new AutomationCreate(target.Id, create.Values.Select(mapping =>
+                new AutomationMapping(Field(target, mapping.Field).Id, mapping.Source,
+                    mapping.Value is null ? null : JsonSerializer.SerializeToElement(mapping.Value),
+                    mapping.From is null ? null : Field(table, mapping.From).Id)).ToArray()));
+        }
         return ids.Select(pair =>
         {
             var (widget, id) = pair;
+            if (widget.Source is not null)
+                return new DashboardWidget(id, "kpi", widget.Title, Guid.Empty, null, "count", Size: widget.Size, Alert: widget.Alert ? true : null,
+                    Source: widget.Source, Unit: widget.Unit);
             var table = created[widget.Table];
             var followFieldTable = widget.Type == "detail" && widget.Follow is not null ? FollowTable(widget) : table;
             return new DashboardWidget(id, widget.Type, widget.Title, table.Id,
@@ -284,7 +336,8 @@ public sealed class TemplateCenter(
                 widget.Labels?.Select(label => new ColumnLabel(ColumnKey(table, label.Key), label.Value)).ToArray(),
                 widget.Highlights?.Select(rule => new ListHighlight(ColumnKey(table, rule.Column), rule.Operator, rule.Threshold,
                     rule.Compare is null ? null : ColumnKey(table, rule.Compare))).ToArray(),
-                widget.Actions?.Select(action => new BlockAction(Guid.NewGuid(), action.Label, Field(table, action.Field).Id, action.Value)).ToArray());
+                widget.Actions?.Select(action => Action(table, action)).ToArray(),
+                Unit: widget.Unit, NewestFirst: widget.Newest ? true : null, EmptyText: widget.Empty);
         }).ToArray();
 
     }

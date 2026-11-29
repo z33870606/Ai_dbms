@@ -99,7 +99,9 @@ public sealed record TemplateView(
 /// 範本頁面上的區塊；欄位以範本欄位代號表示，套用時換成實際 Id，經頁面相同驗證。
 /// <paramref name="Key"/> 供同頁其他區塊以 <paramref name="Follow"/> 跟著；<paramref name="FollowField"/> 是清單本表指向對方表的連結欄；明細不填＝顯示選的那筆，填了＝對方清單那張表的連結欄指到的資料。<paramref name="Linked"/> 是清單顯示連結對方表的欄位。
 /// <paramref name="Summary"/>：明細是唯讀摘要，顯示 <paramref name="Columns"/>。<paramref name="Labels"/>：欄名改短，鍵是欄位代號，連結帶來的欄位寫「連結欄代號/對方欄位代號」。
-/// <paramref name="Highlights"/>：清單標色。<paramref name="Actions"/>：摘要上的按鈕。
+/// <paramref name="Highlights"/>：清單標色。<paramref name="Actions"/>：摘要或清單每一列的按鈕。
+/// <paramref name="Source"/>：數字卡算收件匣（inbox）時 <paramref name="Table"/> 不用。<paramref name="Unit"/>：數字卡的單位。
+/// <paramref name="Newest"/>：清單其餘依建立時間新到舊（「最近出貨」）。
 /// </summary>
 public sealed record TemplateWidget(
     string Table,
@@ -120,13 +122,26 @@ public sealed record TemplateWidget(
     bool Summary = false,
     IReadOnlyDictionary<string, string>? Labels = null,
     IReadOnlyList<TemplateHighlight>? Highlights = null,
-    IReadOnlyList<TemplateAction>? Actions = null);
+    IReadOnlyList<TemplateAction>? Actions = null,
+    string? Source = null,
+    string? Unit = null,
+    bool Newest = false,
+    string? Empty = null);
 
 /// <summary>清單標色：欄（代號，連結帶來的寫「連結欄/對方欄位」）大於或小於固定數字或另一欄。</summary>
 public sealed record TemplateHighlight(string Column, string Operator, decimal? Threshold = null, string? Compare = null);
 
-/// <summary>摘要上的按鈕：把本表的單選欄 <paramref name="Field"/> 改成選項 <paramref name="Value"/>。</summary>
-public sealed record TemplateAction(string Label, string Field, string Value);
+/// <summary>
+/// 按鈕：把本表的單選欄 <paramref name="Field"/> 改成選項 <paramref name="Value"/>；
+/// 或 <paramref name="Create"/>：在另一張表新增一筆並帶入欄位（Field、Value 不用）。
+/// </summary>
+public sealed record TemplateAction(string Label, string Field = "", string Value = "", TemplateCreate? Create = null);
+
+/// <summary>新增一筆的按鈕：目標表代號與欄位對應。</summary>
+public sealed record TemplateCreate(string Table, IReadOnlyList<TemplateMapping> Values);
+
+/// <summary>帶入一個欄位：Source＝value（固定值 <paramref name="Value"/>）、field（本筆的 <paramref name="From"/>）、today、record（連到本筆）。</summary>
+public sealed record TemplateMapping(string Field, string Source, object? Value = null, string? From = null);
 
 
 /// <summary>清單顯示連結對方表的欄位：本表的連結欄代號與對方表的欄位代號。</summary>
