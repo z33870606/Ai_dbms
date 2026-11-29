@@ -876,7 +876,7 @@ public sealed class TablesApiTests
     }
 
     [Fact]
-    public async Task Inbox_can_be_read_by_viewers_but_only_editors_paste_confirm_or_delete_rules()
+    public async Task Inbox_can_be_read_by_viewers_but_only_editors_paste_or_confirm()
     {
         await using var factory = new WorkspaceApiFactory();
         using var alice = factory.CreateClient();
@@ -896,10 +896,10 @@ public sealed class TablesApiTests
             client.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
         }
 
-        // 看：可檢視的人也能看收件匣與規則。
+        // 看：可檢視的人也能看收件匣；說法規則屬於建置，只有管理者能看。
         Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/inbox/settings")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/inbox/items")).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync("/api/inbox/rules")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.GetAsync("/api/inbox/rules")).StatusCode);
 
         // 寫：可檢視的人不能貼上、重新分析、試寫、確認、不處理或刪規則（後端擋，不靠前端隱藏按鈕）。
         var id = Guid.NewGuid();
@@ -916,7 +916,7 @@ public sealed class TablesApiTests
         Assert.Equal(HttpStatusCode.NotFound, paste.StatusCode);
         Assert.Equal("inbox_not_configured", await ProblemCodeAsync(paste));
         Assert.Equal(HttpStatusCode.NotFound, (await editor.PostAsJsonAsync($"/api/inbox/items/{id}/confirm", new { expectedVersion = 1 })).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await editor.DeleteAsync($"/api/inbox/rules/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await alice.DeleteAsync($"/api/inbox/rules/{id}")).StatusCode);
         // 管理者可以設定（指到不存在的表時回驗證錯誤）。
         var settings = await alice.PutAsJsonAsync("/api/inbox/settings", new
         {
@@ -926,6 +926,45 @@ public sealed class TablesApiTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, settings.StatusCode);
         Assert.Equal("inbox_settings_invalid", await ProblemCodeAsync(settings));
+    }
+
+    [Fact]
+    public async Task Alias_rules_are_managed_by_admins_but_an_editor_can_remember_one_when_confirming()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var editor = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        editor.DefaultRequestHeaders.Add("X-Test-User", "editor-ed");
+        await FirstWorkspaceIdAsync(editor);
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "editor" });
+        var inviteToken = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await editor.PostAsJsonAsync("/api/invitations/accept", new { token = inviteToken })).StatusCode);
+        editor.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        alice.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        Assert.Equal(HttpStatusCode.OK, (await alice.PostAsJsonAsync("/api/templates/inventory/apply", new { operationId = Guid.NewGuid(), includeSampleData = true })).StatusCode);
+
+        // 可編輯的人確認提案時勾「記住」：規則照樣存下（確認的人可以順手存）。
+        var settings = (await editor.GetFromJsonAsync<JsonElement>("/api/inbox/settings")).GetProperty("settings");
+        var sample = settings.GetProperty("samples")[0];
+        var submitted = await editor.PostAsJsonAsync("/api/inbox/items", new { source = sample.GetProperty("source").GetString(), text = sample.GetProperty("text").GetString() });
+        Assert.Equal(HttpStatusCode.OK, submitted.StatusCode);
+        var item = await submitted.Content.ReadFromJsonAsync<JsonElement>();
+        var ambiguous = item.GetProperty("proposal").GetProperty("actions").EnumerateArray()
+            .First(a => a.TryGetProperty("item", out var pick) && pick.ValueKind == JsonValueKind.Object && pick.GetProperty("options").GetArrayLength() > 1);
+        var choice = new Dictionary<string, object> { [ambiguous.GetProperty("id").GetString()!] = new { item = ambiguous.GetProperty("item").GetProperty("options")[0].GetProperty("id").GetGuid(), remember = true } };
+        var confirmed = await editor.PostAsJsonAsync($"/api/inbox/items/{item.GetProperty("id").GetGuid()}/confirm",
+            new { choices = new { actions = choice }, expectedVersion = item.GetProperty("version").GetInt32() });
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+
+        // 整理規則（列出、刪除）是建置：可編輯的人被拒絕，管理者可以。
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.GetAsync("/api/inbox/rules")).StatusCode);
+        var rules = await alice.GetFromJsonAsync<JsonElement>("/api/inbox/rules");
+        var rule = Assert.Single(rules.EnumerateArray()).GetProperty("id").GetGuid();
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.DeleteAsync($"/api/inbox/rules/{rule}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await alice.DeleteAsync($"/api/inbox/rules/{rule}")).StatusCode);
+        Assert.Empty((await alice.GetFromJsonAsync<JsonElement>("/api/inbox/rules")).EnumerateArray());
     }
 
     [Fact]

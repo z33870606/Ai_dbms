@@ -1060,7 +1060,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .list-block-table tbody tr:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: -2px; }
 .list-open-col { width: 1%; padding: 0 4px !important; }
 .list-block-foot { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
-.list-block-foot span:first-child { margin-right: auto; }
+.list-block-foot > span:first-child { margin-right: auto; }
+.list-flag-count { color: var(--danger); font-weight: 600; }
 .detail-block .record-path { font-size: 12px; }
 .dash-editor-columns { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .dash-editor-columns legend { width: 100%; }

@@ -345,6 +345,7 @@ defineExpose({ requestClose });
             </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!numberEntries.length || draft.highlights.length >= MAX_HIGHLIGHTS" @click="addHighlight">＋ 標色</button>
             <p v-if="!numberEntries.length" class="small text-secondary mb-0 mt-1">先顯示數字欄（例如數量、庫存）才能標色。</p>
+            <p v-else-if="draft.highlights.length" class="small text-secondary mb-0 mt-1">存好後才會標紅（預覽不顯示）。</p>
           </fieldset>
         </template>
       </template>

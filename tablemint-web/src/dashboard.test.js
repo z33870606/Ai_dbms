@@ -139,19 +139,14 @@ test('a detail can follow the record that the selected row links to', () => {
 });
 
 // ---- 頁面只放工作需要的東西：欄名改短、標色、唯讀摘要與按鈕 ----
-test('a list shows short column names and flags rows where a number is above another column', async () => {
-  const { columnLabel, flaggedColumns, listEntries, highlightText } = await import('./dashboard.js');
+test('a list shows short column names and describes its highlight rule', async () => {
+  const { columnLabel, listEntries, highlightText } = await import('./dashboard.js');
   const widget = { visibleFieldIds: ['l-product', 'l-qty'], linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-stock' }],
     labels: [{ key: 'l-product/p-stock', label: '庫存' }] };
   const entries = listEntries(widget, lines, allTables);
   assert.deepEqual(entries.map(e => columnLabel(widget, e)), ['商品', '庫存', '數量']);
   const rule = { key: 'l-qty', operator: 'gt', compareKey: 'l-product/p-stock' };
   assert.equal(highlightText(rule, entries, widget), '數量 大於 庫存');
-  assert.deepEqual([...flaggedColumns([rule], { 'l-qty': 3, 'l-product/p-stock': 2 })], ['l-qty']);
-  assert.equal(flaggedColumns([rule], { 'l-qty': 2, 'l-product/p-stock': 2 }).size, 0);
-  // 空白不當成 0（同檢視的醒目顯示）；也可以和固定數字比。
-  assert.equal(flaggedColumns([rule], { 'l-qty': 3, 'l-product/p-stock': null }).size, 0);
-  assert.equal(flaggedColumns([{ key: 'l-qty', operator: 'lt', threshold: 1 }], { 'l-qty': 0 }).size, 1);
 });
 
 test('list labels and highlights are cleaned before saving', () => {

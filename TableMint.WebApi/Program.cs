@@ -121,6 +121,7 @@ builder.Services.AddScoped<TableMint.Application.Records.SavedViewManagement>();
 builder.Services.AddScoped<TableMint.Application.Records.IReportRepository, PostgresReportRepository>();
 builder.Services.AddScoped<TableMint.Application.Records.ReportManagement>();
 builder.Services.AddScoped<TableMint.Application.Dashboards.IDashboardRepository, PostgresDashboardRepository>();
+builder.Services.AddScoped<TableMint.Application.Dashboards.ListHighlighting>();
 builder.Services.AddScoped<TableMint.Application.Dashboards.DashboardManagement>();
 builder.Services.AddScoped<TableMint.Application.JobRoles.IJobRoleRepository, PostgresJobRoleRepository>();
 builder.Services.AddScoped<TableMint.Application.JobRoles.JobRoleManagement>();

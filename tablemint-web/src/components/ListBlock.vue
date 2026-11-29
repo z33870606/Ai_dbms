@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { api } from '../api';
 import { fixedNumber } from '../fieldTypes';
 import { fetchLinkedRecords, fetchRecordNames } from '../linkNames';
-import { LIST_PAGE_SIZE, columnKey, columnLabel, flaggedColumns, linkedText, listEntries } from '../dashboard';
+import { LIST_PAGE_SIZE, columnKey, columnLabel, linkedText, listEntries } from '../dashboard';
 import { store } from '../store';
 import AppIcon from './AppIcon.vue';
 
@@ -15,9 +15,11 @@ const props = defineProps({
   following: Boolean, followRecordId: { type: String, default: '' }, selectedId: { type: String, default: '' },
   revision: { type: Number, default: 0 }, preview: Boolean,
 });
-// flagged：這一頁有幾列被標色（例如數量比庫存多），頁面上的按鈕按下前用來提醒。
+// flagged：全部資料有幾筆標紅（後端算，例如數量比庫存多），頁面上的按鈕按下前用來提醒。
 const emit = defineEmits(['select', 'open', 'loaded', 'flagged']);
 const rows = ref([]), total = ref(0), page = ref(1), loading = ref(false), error = ref(''), names = ref({});
+// 後端回傳的標紅：rows＝這一頁哪幾列哪幾欄標紅；count＝全部資料的標紅筆數；error＝too_many（資料太多，無法計算）。
+const serverFlags = ref(null);
 // 欄位：這張表的欄位，加上「連結帶來的欄位」（緊接在連結欄後面，值從連到的那筆讀）。
 const entries = computed(() => listEntries(props.widget, props.table, store.tables));
 const columns = computed(() => entries.value.filter(entry => !entry.linked).map(entry => entry.field));
@@ -28,7 +30,7 @@ const waiting = computed(() => props.following && !props.followRecordId && !prop
 let seq = 0;
 async function load() {
   const current = ++seq;
-  if (waiting.value || !props.table) { rows.value = []; total.value = 0; error.value = ''; settled.value = true; emit('loaded', []); return; }
+  if (waiting.value || !props.table) { rows.value = []; total.value = 0; error.value = ''; serverFlags.value = null; settled.value = true; emit('loaded', []); return; }
   loading.value = true; error.value = ''; settled.value = false;
   try {
     const result = props.preview
@@ -38,13 +40,13 @@ async function load() {
       : await api(`/api/dashboards/${props.pageId}/widgets/${props.widget.id}/records`, { method: 'POST', body: {
         followRecordId: props.followRecordId || null, page: page.value, pageSize: LIST_PAGE_SIZE } });
     if (current !== seq) return;
-    rows.value = result.items; total.value = result.totalCount;
+    rows.value = result.items; total.value = result.totalCount; serverFlags.value = result.flags || null;
     emit('loaded', result.items);
     const [found, linked] = await Promise.all([linkNames(result.items), loadLinked(result.items)]);
     if (current !== seq) return;
     names.value = found; linkedRecords.value = linked;
   } catch (caught) {
-    if (current === seq) { error.value = caught.message; rows.value = []; emit('loaded', []); }
+    if (current === seq) { error.value = caught.message; rows.value = []; serverFlags.value = null; emit('loaded', []); }
   } finally { if (current === seq) { loading.value = false; settled.value = true; } }
 
 }
@@ -77,29 +79,19 @@ function linkedCell(record, def) {
 
 const numeric = field => ['number', 'formula'].includes(field.type);
 const hasLabel = entry => (props.widget.labels || []).some(label => label.key === columnKey(entry));
-// 標色：每列算出每個數字欄的值（本表存好的數字或計算結果；連結帶來的取對方那筆的值），交給 flaggedColumns 判斷。
-function numberOf(record, entry) {
-  const value = entry.linked
-    ? linkedRecords.value[entry.linked.link.id]?.[record.data?.[entry.linked.link.fieldKey]]?.data?.[entry.field.fieldKey]
-    : record.data?.[entry.field.fieldKey];
-  return typeof value === 'number' ? value : null;
-}
+// 標紅由後端對符合條件的全部資料計算（含連結帶來的欄位），這裡只負責上色，不自己比較或數。
 const flags = computed(() => {
-  const rules = props.widget.highlights || [];
-  if (!rules.length) return {};
   const result = {};
-  for (const record of rows.value) {
-    const values = {};
-    for (const entry of entries.value) if (numeric(entry.field)) values[columnKey(entry)] = numberOf(record, entry);
-    const flagged = flaggedColumns(rules, values);
-    if (flagged.size) result[record.id] = flagged;
-  }
+  for (const [id, keys] of Object.entries(serverFlags.value?.rows || {})) result[id] = new Set(keys);
   return result;
 });
-// 讀取中（列或連結帶來的值還沒到）回報 null＝還不知道，頁面上的按鈕會先提醒，不會當成沒有標紅。
+const tooMany = computed(() => serverFlags.value?.error === 'too_many');
+const flaggedCount = computed(() => serverFlags.value?.count ?? 0);
+// 讀取中回報 null＝還不知道；資料太多回報 'too_many'；頁面上的按鈕會先提醒，不會當成沒有標紅。
 const settled = ref(true);
-watch(() => [Object.keys(flags.value).length, settled.value, (props.widget.highlights || []).length],
-  ([count, ready, rules]) => emit('flagged', !rules ? 0 : ready ? count : null), { immediate: true });
+// 讀取失敗回報 'error'，按鈕同樣先提醒。
+watch(() => [serverFlags.value, settled.value, (props.widget.highlights || []).length, !!error.value],
+  ([value, ready, rules, failed]) => emit('flagged', !rules ? 0 : !ready ? null : failed ? 'error' : value?.error === 'too_many' ? 'too_many' : value?.count ?? 0), { immediate: true });
 
 function cell(record, field) {
   if (field.type === 'lookup') return record.lookups?.[field.fieldKey] ?? '';
@@ -139,7 +131,7 @@ function keySelect(event, record) {
       </table>
     </div>
     <footer v-if="!waiting && !error && total" class="list-block-foot">
-      <span>共 {{ total }} 筆</span>
+      <span>共 {{ total }} 筆<template v-if="tooMany">・<span class="list-flag-count">資料太多，無法計算標紅</span></template><template v-else-if="flaggedCount">・<span class="list-flag-count">{{ flaggedCount }} 筆標紅</span></template></span>
       <template v-if="!preview && pages > 1">
         <button type="button" class="btn btn-sm btn-light" :disabled="page <= 1 || loading" aria-label="上一頁" @click="go(-1)">‹</button>
         <span>{{ page }} / {{ pages }}</span>

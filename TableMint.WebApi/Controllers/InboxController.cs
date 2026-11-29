@@ -5,8 +5,9 @@ using TableMint.WebApi.Runtime;
 
 namespace TableMint.WebApi.Controllers;
 
-// 收件匣：貼上訊息 → 提案 → 人確認後寫入帳本。看得到工作區的人都能看收件匣與規則；
-// 貼上、重新分析、試寫、確認、不處理與刪規則要「可編輯」以上（和一般寫入資料相同），設定要管理者。
+// 收件匣：貼上訊息 → 提案 → 人確認後寫入帳本。看得到工作區的人都能看收件匣；
+// 貼上、重新分析、試寫、確認、不處理要「可編輯」以上（和一般寫入資料相同），確認時勾「記住」順手存說法規則。
+// 說法規則的整理（列出、刪除）屬於建置，和設定一樣只有管理者。
 [ApiController]
 [Route("api/inbox")]
 public sealed class InboxController(InboxManagement inbox) : ControllerBase
@@ -47,10 +48,10 @@ public sealed class InboxController(InboxManagement inbox) : ControllerBase
     public async Task<IActionResult> Dismiss(Guid id, DismissInboxRequest request, CancellationToken token) =>
         Ok(await inbox.DismissAsync(id, request, token));
 
-    [HttpGet("rules"), Authorize(Policy = AuthorizationPolicies.ReadData)]
+    [HttpGet("rules"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     public async Task<IActionResult> Rules(CancellationToken token) => Ok(await inbox.ListRulesAsync(token));
 
-    [HttpDelete("rules/{id:guid}"), Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    [HttpDelete("rules/{id:guid}"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     public async Task<IActionResult> DeleteRule(Guid id, CancellationToken token)
     {
         await inbox.DeleteRuleAsync(id, token);

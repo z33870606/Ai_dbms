@@ -42,7 +42,8 @@ public sealed class DashboardTests
     private static DashboardManagement Management(AppDbContext db, Guid tenant) =>
         new(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant),
             new RecordManagement(new PostgresRecordRepository(db), new PostgresTableRepository(db), new Tenant(tenant), new Clock(), new DynamicValidator(), new EfUnitOfWork(db)),
-            new PostgresJobRoleRepository(db), FixedViewer.Admin);
+            new PostgresJobRoleRepository(db), FixedViewer.Admin,
+            new ListHighlighting(new PostgresTableRepository(db), new PostgresRecordRepository(db), new Tenant(tenant)));
 
     private static DashboardWidget Kpi(Guid tableId, string metric = "count", Guid? value = null, IReadOnlyList<ViewFilter>? filters = null) =>
         new(Guid.NewGuid(), "kpi", "  KPI  ", tableId, filters, metric, value);

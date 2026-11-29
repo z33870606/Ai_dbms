@@ -113,21 +113,7 @@ export function columnLabel(widget, entry) {
 /** 可以拿來標色的欄（數字或計算欄）。 */
 export const numericEntries = entries => entries.filter(entry => numericColumnTypes.includes(entry.field.type));
 
-/**
- * 標色：values 是這一列每欄的數字（Key → 數字；空白或不是數字就是 null）。
- * 回傳要標色的欄 Key。空白不當成 0（同檢視的醒目顯示）。
- */
-export function flaggedColumns(highlights, values) {
-  const flagged = new Set();
-  const number = key => { const value = values[key]; return typeof value === 'number' && Number.isFinite(value) ? value : null; };
-  for (const rule of highlights || []) {
-    const left = number(rule.key);
-    const right = rule.compareKey ? number(rule.compareKey) : (rule.threshold == null ? null : Number(rule.threshold));
-    if (left == null || right == null || !Number.isFinite(right)) continue;
-    if (rule.operator === 'gt' ? left > right : rule.operator === 'lt' && left < right) flagged.add(rule.key);
-  }
-  return flagged;
-}
+// 標紅由後端計算（ListHighlighting，對符合條件的全部資料），前端只依回傳的結果上色。
 
 /** 標色規則寫成一句，例如「數量 大於 庫存」。 */
 export function highlightText(rule, entries, widget) {

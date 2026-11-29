@@ -154,4 +154,71 @@ public sealed class PageBlockOptionsTests
         var line = await records.CreateAsync(f.Lines.Id, new(J(new { qty = 1, order = order.Id })));
         await Assert.ThrowsAsync<NotFoundException>(() => asShipping.RunActionAsync(page.Id, summary.Id, action.Id, new(line.Id, line.Version), default));
     }
+    [Fact]
+    public async Task Highlights_are_counted_on_the_server_over_every_matching_row_not_just_this_page()
+    {
+        await using var db = Db();
+        var f = await SeedAsync(db);
+        var records = Records(db, f.Tenant);
+        var orders = OrdersList(f);
+        var qty = F(f.Lines, "qty").ToString("D");
+        var items = Items(f, orders.Id, [new(qty, "gt", CompareKey: StockKey(f))]) with { Sorts = [new(F(f.Lines, "qty"), "asc")] };
+        var page = await TemplateCenterTests.Pages(db, f.Tenant).SaveAsync(null, new("出貨頁", [orders, items]), default);
+        var order = await records.CreateAsync(f.Orders.Id, new(J(new { no = "SH-1", status = "pending" })));
+        var other = await records.CreateAsync(f.Orders.Id, new(J(new { no = "SH-2", status = "pending" })));
+        var paper = await records.CreateAsync(f.Products.Id, new(J(new { name = "A4", on_hand = 22 })));
+        // 25 筆明細依數量 1..25 排序，庫存 22：23、24、25 三筆標紅，都在第二頁。另一張單的明細不算。
+        for (var i = 1; i <= 25; i++)
+            await records.CreateAsync(f.Lines.Id, new(J(new { qty = i, order = order.Id, product = paper.Id })));
+        await records.CreateAsync(f.Lines.Id, new(J(new { qty = 99, order = other.Id, product = paper.Id })));
+        var pages = TemplateCenterTests.Pages(db, f.Tenant);
+
+        var first = await pages.QueryListAsync(page.Id, items.Id, new(order.Id, 1, 20), default);
+        Assert.Equal(25, first.TotalCount);
+        Assert.Empty(first.Flags!.Rows);
+        Assert.Equal(3, first.Flags.Count);
+        Assert.Null(first.Flags.Error);
+        var second = await pages.QueryListAsync(page.Id, items.Id, new(order.Id, 2, 20), default);
+        var flaggedQty = second.Items.Where(r => second.Flags!.Rows.ContainsKey(r.Id)).Select(r => r.Data.GetProperty("qty").GetInt32());
+        Assert.Equal([23, 24, 25], flaggedQty);
+        Assert.Equal([qty], second.Flags!.Rows.Values.First());
+        Assert.Equal(3, second.Flags.Count);
+
+        // 每次讀取時算：庫存補到 24，只剩 25 那筆。
+        var current = (await records.GetAsync(f.Products.Id, paper.Id))!;
+        await records.UpdateAsync(f.Products.Id, paper.Id, new(J(new { on_hand = 24 }), current.Version));
+        Assert.Equal(1, (await pages.QueryListAsync(page.Id, items.Id, new(order.Id, 1, 20), default)).Flags!.Count);
+
+        // 沒選單（跟著的清單還沒選）是 0；沒有標紅條件的清單不回傳標紅。
+        Assert.Equal(0, (await pages.QueryListAsync(page.Id, items.Id, new(null), default)).Flags!.Count);
+        Assert.Null((await pages.QueryListAsync(page.Id, orders.Id, new(), default)).Flags);
+    }
+
+    [Fact]
+    public async Task Too_many_rows_to_highlight_says_so_instead_of_counting_one_page()
+    {
+        await using var db = Db();
+        var f = await SeedAsync(db);
+        var records = Records(db, f.Tenant);
+        var orders = OrdersList(f);
+        var qty = F(f.Lines, "qty").ToString("D");
+        var items = Items(f, orders.Id, [new(qty, "gt", 5m)]) with { Sorts = [new(F(f.Lines, "qty"), "desc")] };
+        var page = await TemplateCenterTests.Pages(db, f.Tenant).SaveAsync(null, new("出貨頁", [orders, items]), default);
+        var order = await records.CreateAsync(f.Orders.Id, new(J(new { no = "SH-1", status = "pending" })));
+        for (var i = 1; i <= 11; i++)
+            await records.CreateAsync(f.Lines.Id, new(J(new { qty = i, order = order.Id })));
+        // 上限調成 10 筆：11 筆超過，不給筆數（也不拿這一頁的 6 筆代替），這一頁的列照樣標色。
+        var tenant = new Tenant(f.Tenant);
+        var limited = new DashboardManagement(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), tenant,
+            records, new PostgresJobRoleRepository(db), FixedViewer.Admin, new ListHighlighting(new PostgresTableRepository(db), new PostgresRecordRepository(db), tenant, maxRows: 10));
+        var result = await limited.QueryListAsync(page.Id, items.Id, new(order.Id, 1, 20), default);
+        Assert.Equal(11, result.TotalCount);
+        Assert.Null(result.Flags!.Count);
+        Assert.Equal("too_many", result.Flags.Error);
+        Assert.Equal(6, result.Flags.Rows.Count);
+        // 剛好在上限內就算得出來。
+        var withinLimit = new DashboardManagement(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), tenant,
+            records, new PostgresJobRoleRepository(db), FixedViewer.Admin, new ListHighlighting(new PostgresTableRepository(db), new PostgresRecordRepository(db), tenant, maxRows: 11));
+        Assert.Equal(6, (await withinLimit.QueryListAsync(page.Id, items.Id, new(order.Id, 1, 5), default)).Flags!.Count);
+    }
 }

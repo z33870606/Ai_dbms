@@ -63,7 +63,7 @@ public interface IDashboardRepository
 
 public sealed class DashboardManagement(
     IDashboardRepository dashboards, ITableRepository tables, IReportRepository reports, ITenantContext tenant,
-    RecordManagement records, IJobRoleRepository jobRoles, IPageViewerContext viewers)
+    RecordManagement records, IJobRoleRepository jobRoles, IPageViewerContext viewers, ListHighlighting highlighting)
 {
     public const int MaxWidgets = 24;
     public const int MaxLinkedColumns = 8;
@@ -191,8 +191,9 @@ public sealed class DashboardManagement(
     /// <summary>
     /// 頁面上的清單：先檢查頁面權限，再把區塊的篩選、排序、顯示欄位（加上「跟著」的連結條件）交給共用檢視同一條查詢
     /// （RecordManagement.QueryViewAsync），所以篩選、排序、筆數與分頁都在後端。
+    /// 有標紅條件時，同一個查詢的全部資料也在後端套規則（ListHighlighting），回傳這一頁哪幾列標紅與全部的標紅筆數。
     /// </summary>
-    public async Task<RecordPageView> QueryListAsync(Guid id, Guid widgetId, ListBlockRequest request, CancellationToken token)
+    public async Task<ListBlockPage> QueryListAsync(Guid id, Guid widgetId, ListBlockRequest request, CancellationToken token)
     {
         var dashboard = await GetAsync(id, token);
         var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && w.Type == "list")
@@ -200,11 +201,20 @@ public sealed class DashboardManagement(
         var filters = (widget.Filters ?? []).ToList();
         if (widget.FollowWidgetId is not null && widget.FollowFieldId is { } followField)
         {
-            if (request.FollowRecordId is not { } selected) return new RecordPageView([], request.Page, request.PageSize, 0);
+            if (request.FollowRecordId is not { } selected)
+                return new ListBlockPage([], request.Page, request.PageSize, 0, widget.Highlights is { Count: > 0 } ? new ListFlags(new Dictionary<Guid, IReadOnlyList<string>>(), 0) : null);
             filters.Add(new ViewFilter(followField, "eq", JsonSerializer.SerializeToElement(selected.ToString("D"))));
         }
         var definition = new ViewDefinition(filters, widget.Sorts, widget.VisibleFieldIds);
-        return await records.QueryViewAsync(widget.TableId, new ViewQueryRequest(definition, request.Page, request.PageSize), token);
+        var page = await records.QueryViewAsync(widget.TableId, new ViewQueryRequest(definition, request.Page, request.PageSize), token);
+        ListFlags? flags = null;
+        if (widget.Highlights is { Count: > 0 })
+        {
+            var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
+                ?? throw new NotFoundException("table_not_found", "Table was not found.");
+            flags = await highlighting.FlagAsync(widget, table, ViewQueryRules.Validate(table, definition), page.TotalCount, page.Items, token);
+        }
+        return new ListBlockPage(page.Items, page.Page, page.PageSize, page.TotalCount, flags);
     }
 
     /// <summary>

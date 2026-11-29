@@ -102,10 +102,14 @@ public sealed class InventoryTemplateTests
         Assert.Equal(2, (await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todayPending.Id), default)).TotalCount);
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asWarehouse.QueryListAsync(shippingPage.Id, items.Id, new(todayPending.Id), default))).Code);
         // 第二張今天的單有碳粉匣 3 個，庫存只有 2 個（出貨頁會標紅）。
-        var tonerLine = (await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todoRows[2].Id), default)).Items
-            .Single(r => r.Lookups!["product_name"] == "碳粉匣");
+        var tonerOrder = await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todoRows[2].Id), default);
+        var tonerLine = tonerOrder.Items.Single(r => r.Lookups!["product_name"] == "碳粉匣");
         var toner = all.Single(r => r.Data.GetProperty("product_name").GetString() == "碳粉匣");
         Assert.True(N(tonerLine, "quantity") > N(toner, "on_hand"));
+        // 標紅由後端算：這張單只有碳粉匣那一列，標的是數量欄。
+        Assert.Equal(1, tonerOrder.Flags!.Count);
+        Assert.Equal([tonerLine.Id], tonerOrder.Flags.Rows.Keys);
+        Assert.Equal(0, (await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todayPending.Id), default)).Flags!.Count);
 
         // 情境一：出貨人員在撿貨單按「標為已出貨」（A4 影印紙 3 箱），現有庫存跟著減少、近 90 天出貨多一筆；倉管按不了。
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() =>

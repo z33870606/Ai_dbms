@@ -29,7 +29,8 @@ public sealed class TemplateCenterTests
 
     internal static DashboardManagement Pages(AppDbContext db, Guid tenant, Application.JobRoles.IPageViewerContext? viewer = null) =>
         new(new PostgresDashboardRepository(db), new PostgresTableRepository(db), new PostgresReportRepository(db), new Tenant(tenant),
-            Records(db, tenant), new PostgresJobRoleRepository(db), viewer ?? FixedViewer.Admin);
+            Records(db, tenant), new PostgresJobRoleRepository(db), viewer ?? FixedViewer.Admin,
+            new ListHighlighting(new PostgresTableRepository(db), new PostgresRecordRepository(db), new Tenant(tenant)));
 
     private static Task<int> Count(AppDbContext db, string table, Guid tenant) => (table switch
     {

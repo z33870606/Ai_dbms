@@ -114,12 +114,15 @@ function loaded(widget, items) {
   selection.value = { ...selection.value, [widget.id]: items[0]?.id || '' };
 }
 function openRecord(widget, recordId) { emit('open-record', { tableId: widget.tableId, recordId }); }
-// 清單標紅的列數（例如品項數量比庫存多）。明細上的按鈕按下前，提醒跟著同一個清單的其他清單有標紅。
+// 清單標紅的筆數（後端對全部資料算，例如品項數量比庫存多；null＝讀取中、too_many＝資料太多、error＝讀取失敗）。明細上的按鈕按下前提醒。
 const flagged = ref({});
 function detailWarning(widget) {
   if (!widget.followWidgetId) return '';
-  const lists = widgets.value.filter(w => w.type === 'list' && w.id !== widget.id && w.followWidgetId === widget.followWidgetId && (flagged.value[w.id] === null || flagged.value[w.id] > 0));
-  return lists.map(w => flagged.value[w.id] === null ? `「${w.title}」還在讀取` : `「${w.title}」有 ${flagged.value[w.id]} 項標紅`).join('、');
+  const state = w => flagged.value[w.id];
+  const lists = widgets.value.filter(w => w.type === 'list' && w.id !== widget.id && w.followWidgetId === widget.followWidgetId
+    && (state(w) === null || typeof state(w) === 'string' || state(w) > 0));
+  const text = { too_many: '資料太多，無法計算標紅', error: '讀取失敗' };
+  return lists.map(w => state(w) === null ? `「${w.title}」還在讀取` : text[state(w)] ? `「${w.title}」${text[state(w)]}` : `「${w.title}」有 ${state(w)} 項標紅`).join('、');
 }
 
 // ---- 直接保存 ----
