@@ -24,6 +24,9 @@ internal sealed class InMemoryInboxRepository : IInboxRepository
         Task.FromResult<IReadOnlyList<InboxItem>>(items.Values.Where(i => i.TenantId == tenantId && (!pendingOnly || i.Status == InboxStatuses.Pending))
             .OrderByDescending(i => i.CreatedAt).Take(limit).ToArray());
 
+    public Task<int> CountPendingAsync(Guid tenantId, CancellationToken token) =>
+        Task.FromResult(items.Values.Count(i => i.TenantId == tenantId && i.Status == InboxStatuses.Pending));
+
     public Task UpdateItemAsync(InboxItem item, CancellationToken token)
     {
         if (!items.TryGetValue(item.Id, out var current) || current.Version != item.Version - 1)

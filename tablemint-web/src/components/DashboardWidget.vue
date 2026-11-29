@@ -9,10 +9,12 @@ const props = defineProps({
   names: { type: Object, default: () => ({}) },
   // 區塊的條件說明只在編輯頁面時顯示（預設顯示：編輯區塊時的預覽）。
   showMeta: { type: Boolean, default: true },
+  // 數字卡可以點：打開同條件的清單（收件匣來源則打開收件匣）。編輯區塊時的預覽不能點。
+  clickable: Boolean,
 });
 // 「大於 0 時標示為提醒」：大於 0 用警示色，等於 0 時淡掉。
 const alertState = computed(() => !props.widget.alert || props.result?.value == null ? '' : Number(props.result.value) > 0 ? 'dash-alert-on' : 'dash-alert-off');
-const emit = defineEmits(['retry']);
+const emit = defineEmits(['retry', 'open']);
 const field = id => props.table?.fields.find(f => f.id === id);
 const plain = label => String(label || '').replace(/\s*[（(][^（）()]*[)）]\s*$/, '');
 const valueLabel = computed(() => props.widget.metric === 'count' ? '筆數' : `${plain(field(props.widget.valueFieldId)?.label) || '數值'}${metricNames[props.widget.metric]}`);
@@ -51,9 +53,13 @@ const errorText = computed(() => {
       <button v-if="result?.errorCode === 'request_failed'" type="button" class="btn btn-link btn-sm" @click="emit('retry')">重試</button>
     </div>
     <template v-else-if="result">
-      <div v-if="widget.type === 'kpi'" class="dash-kpi">
+      <button v-if="widget.type === 'kpi' && clickable" type="button" class="dash-kpi dash-kpi-link" :title="widget.source === 'inbox' ? '打開收件匣' : '看這些資料'" @click="emit('open')">
         <strong>{{ formatValue(result.value, widget.metric) }}</strong>
-        <span>{{ valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template></span>
+        <span>{{ widget.source === 'inbox' ? '則待確認' : valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template> <span class="dash-kpi-more" aria-hidden="true">›</span></span>
+      </button>
+      <div v-else-if="widget.type === 'kpi'" class="dash-kpi">
+        <strong>{{ formatValue(result.value, widget.metric) }}</strong>
+        <span>{{ widget.source === 'inbox' ? '則待確認' : valueLabel }}<template v-if="widget.metric !== 'count'"> · {{ result.count }} 筆資料</template></span>
       </div>
       <template v-else>
         <p v-if="!result.groups?.length" class="dash-state">沒有符合條件的資料</p>

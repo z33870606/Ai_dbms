@@ -13,6 +13,9 @@ public interface IInboxRepository
     /// <summary>新到舊。<paramref name="pendingOnly"/> 只列待處理的。</summary>
     Task<IReadOnlyList<InboxItem>> ListItemsAsync(Guid tenantId, bool pendingOnly, int limit, CancellationToken token);
 
+    /// <summary>待處理（還沒確認或不處理）的訊息數，頁面數字卡「收件匣待確認」用。</summary>
+    Task<int> CountPendingAsync(Guid tenantId, CancellationToken token);
+
     /// <summary>以版本做條件更新（<paramref name="item"/> 的 Version 已加 1）；版本不符丟 ConflictException（inbox_item_changed）。</summary>
     Task UpdateItemAsync(InboxItem item, CancellationToken token);
 

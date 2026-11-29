@@ -116,7 +116,7 @@ function restoreHash() {
   history.replaceState(null, '', showMembers.value ? '#members' : showRules.value ? '#rules' : showInbox.value ? (inboxItemId.value ? `#inbox-${inboxItemId.value}` : '#inbox') : pageId.value ? pageHash(pageId.value) : showRelations.value ? '#relations'
     : selectedTable.value ? `#${showFlow.value ? 'flow' : 'table'}-${selectedTable.value.id}` : location.pathname);
 }
-// 進入建置：「管理」先到資料；「編輯這一頁」直接編輯那一頁。
+// 進入管理（單一模式）：在頁面上按「管理」或「編輯這一頁」都直接編輯這一頁，其他地方按「管理」到頁面；回去只有「回到使用」。
 async function enterBuild(target = 'data', id = '') {
   if (!canBuild()) return;
   sidebarOpen.value = false;
@@ -1056,8 +1056,8 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
           </select>
         </label>
 
-        <button v-if="canBuild() && !store.building" class="btn btn-sm btn-outline-secondary build-toggle" type="button" title="資料表、流程與規則、成員與職務、頁面編輯" @click="enterBuild()"><AppIcon name="sliders" /> 管理</button>
-        <button v-else-if="canBuild()" class="btn btn-sm btn-mint build-toggle" type="button" @click="leaveBuild"><AppIcon name="check" /> 離開管理</button>
+        <button v-if="canBuild() && !store.building" class="btn btn-sm btn-outline-secondary build-toggle" type="button" title="頁面編輯、資料表、流程與規則、成員與職務" @click="enterBuild(pageId ? 'page' : 'pages', pageId)"><AppIcon name="sliders" /> 管理</button>
+        <button v-else-if="canBuild()" class="btn btn-sm btn-mint build-toggle" type="button" @click="leaveBuild"><AppIcon name="check" /> 回到使用</button>
         <button class="appbar-help" type="button" @click="helpOpen = true"><AppIcon name="help" /> <span>使用說明</span></button>
         <div v-if="store.user?.id" class="user-chip" :title="userRoleText">
           <span class="user-avatar">{{ userName.trim().charAt(0).toUpperCase() }}</span>
@@ -1105,7 +1105,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         </div>
         <DashboardPage v-if="showDashboard" ref="dashboardRef" :page-id="pageId" :preview-role-id="store.previewRoleId"
           @saved="onPageSaved" @deleted="onPageDeleted" @open-record="openLinkedRecord" @preview="startPreview" @open-members="openMembers"
-          @edit="enterBuild('page', pageId)" @done="leaveBuild" />
+          @edit="enterBuild('page', pageId)" @open-inbox="openInbox()" />
       </template>
       <template v-else-if="area === 'rules'">
         <h1 class="area-title">說法規則</h1>

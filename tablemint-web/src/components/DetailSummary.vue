@@ -58,7 +58,7 @@ function explanation(field) {
   return explainField(field, table.value, listWorkspaceTables(store.tables, store.tableCache), inputs);
 }
 const optionLabel = action => table.value?.fields.find(f => f.id === action.fieldId)?.options?.find(o => o.value === action.value)?.label || '';
-const already = action => record.value?.data?.[table.value?.fields.find(f => f.id === action.fieldId)?.fieldKey] === action.value;
+const already = action => action.kind !== 'create' && record.value?.data?.[table.value?.fields.find(f => f.id === action.fieldId)?.fieldKey] === action.value;
 
 async function run(action) {
   if (busy.value || !record.value) return;
@@ -66,10 +66,19 @@ async function run(action) {
   busy.value = true;
   const name = recordLabel(table.value, record.value);
   try {
-    record.value = await api(`/api/dashboards/${props.pageId}/widgets/${props.widget.id}/actions/${action.id}`,
+    const result = await api(`/api/dashboards/${props.pageId}/widgets/${props.widget.id}/actions/${action.id}`,
       { method: 'POST', body: { recordId: record.value.id, expectedVersion: record.value.version } });
-    showToast(`${name}：已${action.label}`);
-    emit('changed');
+    if (action.kind === 'create') {
+      // 新增一筆〔另一張表〕：建好後打開那筆，讓人補上其他欄位（例如請購的數量）。
+      const target = store.tables.find(t => t.id === result.tableId);
+      showToast(`${name}：已新增一筆「${target?.name || '資料'}」`);
+      emit('changed');
+      emit('open-record', { tableId: result.tableId, recordId: result.id });
+    } else {
+      record.value = result;
+      showToast(`${name}：已${action.label}`);
+      emit('changed');
+    }
   } catch (caught) {
     if (caught.body?.code === 'record_version_conflict') { showToast('這筆剛被別人改過，已重新讀取，請再確認一次', 'error'); await load(); }
     else showToast(caught.message, 'error');

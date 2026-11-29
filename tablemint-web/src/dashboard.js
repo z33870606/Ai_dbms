@@ -2,6 +2,7 @@
 // 數字一律來自後端 /api/dashboards/{id}/data，清單來自 /api/dashboards/{id}/widgets/{widgetId}/records。
 import { operators } from './viewQuery.js';
 import { fixedNumber } from './fieldTypes.js';
+import { createPayload } from './flowDiagram.js';
 
 export const MAX_WIDGETS = 24;
 export const metricNames = { count: '筆數', sum: '合計', avg: '平均' };
@@ -90,7 +91,7 @@ export function newWidget(type, table) {
     sorts: [], visibleFieldIds: ['list', 'detail'].includes(type) ? listColumns(null, table).map(f => f.id) : [],
     followWidgetId: null, followFieldId: null, alert: false, linkedColumns: [],
     // 新的明細預設是唯讀摘要（只顯示選定欄位，要改再點「修改」）。
-    detailMode: type === 'detail' ? 'summary' : null, labels: [], highlights: [], actions: [],
+    detailMode: type === 'detail' ? 'summary' : null, labels: [], highlights: [], actions: [], source: null,
   };
 }
 
@@ -137,7 +138,16 @@ export function suggestTitle(widget, table) {
 }
 
 // 編輯中的元件轉成 API 格式；有問題時丟出可直接顯示的中文訊息。後端仍會再完整驗證一次。
+/** 收件匣來源的數字卡沒有資料表；後端的 TableId 是 Guid，送空的 Guid。 */
+export const EMPTY_ID = '00000000-0000-0000-0000-000000000000';
+export const INBOX_SOURCE = 'inbox';
 export function widgetPayload(widget, table, tables = []) {
+  if (widget.type === 'kpi' && widget.source === INBOX_SOURCE) {
+    const title = (widget.title || '').trim() || '收件匣待確認';
+    if (title.length > 100) throw new Error('標題最多 100 字');
+    return { id: widget.id, type: 'kpi', source: INBOX_SOURCE, title, tableId: EMPTY_ID, filters: [], metric: 'count', valueFieldId: null, groupFieldId: null,
+      size: widget.size, alert: widget.alert ? true : null };
+  }
   if (!table) throw new Error('請選擇資料表');
   const title = (widget.title || '').trim() || suggestTitle(widget, table);
   if (title.length > 100) throw new Error('標題最多 100 字');
@@ -229,6 +239,17 @@ function actionsPayload(actions, table) {
   const kept = list.map(action => {
     const label = String(action.label || '').trim();
     if (!label || label.length > MAX_ACTION_LABEL) throw new Error(`按鈕文字要 1 到 ${MAX_ACTION_LABEL} 字`);
+    // 新增一筆〔另一張表〕並帶入欄位：對應同規則的跨表新增，後端再檢查型別相容。
+    if (action.kind === 'create') {
+      const create = action.create || {};
+      if (!create.tableId) throw new Error(`「${label}」請選要新增到哪張表`);
+      if (!create.values?.length) throw new Error(`「${label}」請至少帶入一個欄位`);
+      if (create.values.length > 20) throw new Error(`「${label}」最多帶入 20 個欄位`);
+      if (create.values.some(m => !m.fieldId)) throw new Error(`「${label}」請選每一列要帶入的欄位`);
+      if (new Set(create.values.map(m => m.fieldId)).size !== create.values.length) throw new Error(`「${label}」同一個欄位只能帶入一次`);
+      if (create.values.some(m => m.source === 'field' && !m.sourceFieldId)) throw new Error(`「${label}」請選從這筆的哪個欄位帶入`);
+      return { id: action.id || newId(), label, kind: 'create', fieldId: EMPTY_ID, value: '', create: createPayload(create) };
+    }
     const field = actionFields(table).find(f => f.id === action.fieldId);
     if (!field) throw new Error(`「${label}」請選要改的欄位`);
     if (!field.options?.some(o => o.isActive && o.value === action.value)) throw new Error(`「${label}」請選要改成什麼`);
@@ -240,6 +261,7 @@ function actionsPayload(actions, table) {
 // 已保存元件指向的表或欄位被刪掉時，畫面上先說清楚，不送出會失敗的設定。
 
 export function widgetProblem(widget, tables) {
+  if (widget.source === INBOX_SOURCE) return '';
   const table = tables.find(t => t.id === widget.tableId);
   if (!table) return '資料表已刪除或無法讀取';
   const active = id => table.fields.some(f => f.id === id && f.isActive);
@@ -273,6 +295,7 @@ export function filterText(filters, table, names = {}) {
 }
 
 export function describeWidget(widget, table, followTitle = '', names = {}, followLinkLabel = '') {
+  if (widget.source === INBOX_SOURCE) return '收件匣 · 待確認的訊息';
   if (!table) return '';
   const parts = [table.name];
   if (widget.type === 'detail') {

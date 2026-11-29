@@ -44,6 +44,9 @@ public sealed class PostgresInboxRepository(AppDbContext db) : IInboxRepository
         return rows.Select(Map).ToArray();
     }
 
+    public Task<int> CountPendingAsync(Guid tenantId, CancellationToken token) =>
+        db.Set<InboxItemRow>().AsNoTracking().CountAsync(r => r.TenantId == tenantId && r.Status == InboxStatuses.Pending, token);
+
     public async Task UpdateItemAsync(InboxItem item, CancellationToken token)
     {
         var proposal = item.Proposal is null ? (JsonElement?)null : JsonSerializer.SerializeToElement(item.Proposal, Json);

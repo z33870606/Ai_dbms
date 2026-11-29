@@ -17,22 +17,27 @@ namespace TableMint.Application.Dashboards;
 // DetailMode：明細是 form（完整表單，預設）或 summary（唯讀摘要，只顯示 VisibleFieldIds 選的欄位，要改再點「修改」）。
 // Labels：清單欄名或摘要欄名改短（例如「商品 › 現有庫存」→「庫存」）；Key 是欄位 Id，連結帶來的欄位是「連結欄 Id/對方欄位 Id」。
 // Highlights：清單依條件標色（沿用檢視醒目顯示的「大於／小於」，可和固定數字或同一列的另一欄比，例如數量大於庫存）。
-// Actions：唯讀摘要上的按鈕，按了把這筆的某個單選欄改成指定的值（例如「標為已出貨」），走一般的驗證、版本與交易。
+// Actions：唯讀摘要上的按鈕。Kind＝set（預設）把這筆的某個單選欄改成指定的值（例如「標為已出貨」）；
+//   Kind＝create 在另一張表新增一筆並帶入欄位（例如「請購」），對應沿用規則的跨表新增（AutomationCreate 與相容檢查）。都走一般的驗證與交易。
+// Source：數字卡的資料來源；null＝資料表（TableId），inbox＝收件匣待確認的訊息數（只算目前工作區）。
+// 資料表來源的數字卡點下去，用 QueryListAsync 列出同條件的資料。
 public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid TableId, IReadOnlyList<ViewFilter>? Filters,
     string Metric, Guid? ValueFieldId = null, Guid? GroupFieldId = null, string Size = "small",
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
     Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null,
     IReadOnlyList<LinkedColumn>? LinkedColumns = null, string? DetailMode = null,
     IReadOnlyList<ColumnLabel>? Labels = null, IReadOnlyList<ListHighlight>? Highlights = null,
-    IReadOnlyList<BlockAction>? Actions = null);
+    IReadOnlyList<BlockAction>? Actions = null, string? Source = null);
 public sealed record ColumnLabel(string Key, string Label);
 /// <param name="Operator">gt（大於）或 lt（小於）。</param>
 /// <param name="Threshold">和固定數字比；與 <paramref name="CompareKey"/> 二選一。</param>
 /// <param name="CompareKey">和同一列的另一欄比（欄的 Key 同 <see cref="ColumnLabel.Key"/>）。</param>
 public sealed record ListHighlight(string Key, string Operator, decimal? Threshold = null, string? CompareKey = null);
-/// <param name="FieldId">要改的單選欄。</param>
-/// <param name="Value">改成哪個選項（選項的 value）。</param>
-public sealed record BlockAction(Guid Id, string Label, Guid FieldId, string Value);
+/// <param name="FieldId">要改的單選欄（Kind＝set）。</param>
+/// <param name="Value">改成哪個選項（選項的 value；Kind＝set）。</param>
+/// <param name="Kind">set（預設，改單選欄）或 create（在另一張表新增一筆）。</param>
+/// <param name="Create">Kind＝create：目標表與欄位對應（同規則的跨表新增；record＝連到這筆、field＝這筆的欄位、today、value）。</param>
+public sealed record BlockAction(Guid Id, string Label, Guid FieldId, string Value, string? Kind = null, AutomationCreate? Create = null);
 /// <param name="ExpectedVersion">畫面上看到的那筆資料版本；別人剛改過回 409。</param>
 public sealed record RunBlockActionRequest(Guid RecordId, int ExpectedVersion);
 /// <param name="LinkFieldId">清單這張表的連結欄。</param>
@@ -63,8 +68,10 @@ public interface IDashboardRepository
 
 public sealed class DashboardManagement(
     IDashboardRepository dashboards, ITableRepository tables, IReportRepository reports, ITenantContext tenant,
-    RecordManagement records, IJobRoleRepository jobRoles, IPageViewerContext viewers, ListHighlighting highlighting)
+    RecordManagement records, IJobRoleRepository jobRoles, IPageViewerContext viewers, ListHighlighting highlighting,
+    TableMint.Application.Inbox.IInboxRepository? inbox = null)
 {
+    public const string InboxSource = "inbox";
     public const int MaxWidgets = 24;
     public const int MaxLinkedColumns = 8;
     public const int MaxHighlights = 5;
@@ -114,6 +121,7 @@ public sealed class DashboardManagement(
         var schemas = new Dictionary<Guid, Table>();
         foreach (var widget in widgets)
         {
+            if (widget.Source is not null) { normalized.Add(NormalizeSourced(widget)); continue; }
             var resolved = await ResolveAsync(widget, token);
             normalized.Add(resolved.Widget);
             schemas[resolved.Table.Id] = resolved.Table;
@@ -168,6 +176,14 @@ public sealed class DashboardManagement(
             if (widget.Type is "list" or "detail") continue;
             try
             {
+                if (widget.Source is not null)
+                {
+                    NormalizeSourced(widget);
+                    if (inbox is null) throw new NotFoundException("inbox_unavailable", "Inbox is not available.");
+                    var pending = await inbox.CountPendingAsync(tenant.TenantId, token);
+                    results.Add(new(widget.Id, pending, pending, null));
+                    continue;
+                }
                 var resolved = await ResolveAsync(widget, token);
                 var report = await reports.AggregateAsync(tenant.TenantId, widget.TableId, resolved.Query, resolved.ValueKey, resolved.GroupKey, token);
                 var metric = resolved.Widget.Metric;
@@ -196,9 +212,16 @@ public sealed class DashboardManagement(
     public async Task<ListBlockPage> QueryListAsync(Guid id, Guid widgetId, ListBlockRequest request, CancellationToken token)
     {
         var dashboard = await GetAsync(id, token);
-        var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && w.Type == "list")
+        // 清單，或資料表來源的數字卡（點數字卡看同條件的資料）。
+        var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && (w.Type == "list" || (w.Type == "kpi" && w.Source is null)))
             ?? throw new NotFoundException("widget_not_found", "List block was not found.");
         var filters = (widget.Filters ?? []).ToList();
+        if (widget.Type == "kpi")
+        {
+            // 平均只算有值的資料（同 ResolveAsync），列出的筆數才會和數字卡下方的筆數一致。
+            if (widget.Metric == "avg" && widget.ValueFieldId is { } valueField) filters.Add(new ViewFilter(valueField, "notEmpty"));
+            widget = widget with { Sorts = null, VisibleFieldIds = null, Highlights = null, FollowWidgetId = null, FollowFieldId = null };
+        }
         if (widget.FollowWidgetId is not null && widget.FollowFieldId is { } followField)
         {
             if (request.FollowRecordId is not { } selected)
@@ -230,10 +253,58 @@ public sealed class DashboardManagement(
             ?? throw new NotFoundException("block_action_not_found", "Button was not found.");
         var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
             ?? throw new NotFoundException("table_not_found", "The widget's table was not found.");
+        if (action.Kind == "create") return await RunCreateAsync(table, action.Create!, request.RecordId, token);
         var field = table.Fields.SingleOrDefault(f => f.Id == action.FieldId && f.IsActive && f.Type == FieldType.SingleSelect && f.SelectOptions.Any(o => o.IsActive && o.Value == action.Value))
             ?? throw new RequestValidationException("block_action_invalid", "The button's field or option no longer exists.");
         var data = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [field.FieldKey] = action.Value });
         return await records.UpdateAsync(widget.TableId, request.RecordId, new UpdateRecordRequest(data, request.ExpectedVersion), token);
+    }
+
+    /// <summary>
+    /// 「新增一筆〔另一張表〕並帶入欄位」：照保存的對應（沿用規則的跨表新增檢查，以目前的欄位重新檢查一次）組出資料，
+    /// 再呼叫一般的新增（RecordManagement.CreateAsync：預設值、驗證、連結、計算、規則、修改紀錄都相同）。
+    /// </summary>
+    private async Task<RecordView> RunCreateAsync(Table table, AutomationCreate create, Guid recordId, CancellationToken token)
+    {
+        var source = await records.GetAsync(table.Id, recordId, token)
+            ?? throw new NotFoundException("record_not_found", "Record was not found.");
+        IReadOnlyList<Table> targets;
+        try { targets = await AutomationRules.ValidateCreatesAsync(tables, table, new AutomationDefinition("create", null, null, null, [create]), token); }
+        catch (Exception error) when (error is RequestValidationException or RecordValidationException)
+        {
+            throw new RequestValidationException("block_action_invalid", "The button's table or fields no longer match.");
+        }
+        var target = targets[0];
+        var today = JsonSerializer.SerializeToElement(FormRules.Today(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        foreach (var mapping in create.Values!)
+        {
+            var field = target.Fields.Single(f => f.Id == mapping.FieldId);
+            JsonElement? value = mapping.Source switch
+            {
+                "value" => mapping.Value,
+                "today" => today,
+                "record" => JsonSerializer.SerializeToElement(recordId.ToString("D")),
+                _ => AutomationRules.ConvertValue(table.Fields.Single(f => f.Id == mapping.SourceFieldId), field, source.Data),
+            };
+            if (value is JsonElement element && element.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)) values[field.FieldKey] = element.Clone();
+        }
+        return await records.CreateAsync(target.Id, new CreateRecordRequest(JsonSerializer.SerializeToElement(values)), token);
+    }
+
+    // 收件匣來源的數字卡：只有數字卡、只算筆數，沒有資料表的設定。
+    private static DashboardWidget NormalizeSourced(DashboardWidget widget)
+    {
+        if (widget.Source != InboxSource) throw Invalid("A number card source must be a table or the inbox.");
+        if (widget.Type != "kpi") throw Invalid("Only number cards can count the inbox.");
+        var title = widget.Title?.Trim();
+        if (string.IsNullOrEmpty(title) || title.Length > MaxText) throw Invalid("Widget title must contain 1 to 100 characters.");
+        if (widget.Size is not ("small" or "medium" or "wide" or "large")) throw Invalid("Widget size must be small, medium, wide or large.");
+        if (widget.Filters is { Count: > 0 } || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.ValueFieldId is not null || widget.GroupFieldId is not null
+            || widget.FollowWidgetId is not null || widget.FollowFieldId is not null || widget.LinkedColumns is { Count: > 0 } || widget.DetailMode is not null
+            || widget.Labels is { Count: > 0 } || widget.Highlights is { Count: > 0 } || widget.Actions is { Count: > 0 } || widget.Metric is not (null or "count"))
+            throw Invalid("The inbox card only counts messages waiting to be confirmed.");
+        return widget with { Title = title, TableId = Guid.Empty, Metric = "count", Filters = null, Alert = widget.Alert == true ? true : null };
     }
 
     private async Task<IReadOnlyList<Guid>> ValidateRolesAsync(IReadOnlyList<Guid> ids, CancellationToken token)
@@ -328,7 +399,7 @@ public sealed class DashboardManagement(
                 DetailMode = widget.Type == "detail" ? (summary ? "summary" : "form") : null,
                 Labels = ValidateLabels(widget.Labels, columns),
                 Highlights = widget.Type == "list" ? ValidateHighlights(widget.Highlights, columns) : null,
-                Actions = summary ? ValidateActions(widget.Actions, table) : null,
+                Actions = summary ? await ValidateActionsAsync(widget.Actions, table, token) : null,
             }, table, listQuery, null, null);
         }
 
@@ -420,8 +491,8 @@ public sealed class DashboardManagement(
         return kept.Count > 0 ? kept : null;
     }
 
-    // 按鈕：改這張表的一個單選欄成某個啟用中的選項。
-    private static IReadOnlyList<BlockAction>? ValidateActions(IReadOnlyList<BlockAction>? actions, Table table)
+    // 按鈕：改這張表的一個單選欄成某個啟用中的選項，或在另一張表新增一筆並帶入欄位。
+    private async Task<IReadOnlyList<BlockAction>?> ValidateActionsAsync(IReadOnlyList<BlockAction>? actions, Table table, CancellationToken token)
     {
         if (actions is not { Count: > 0 }) return null;
         if (actions.Count > MaxActions) throw Invalid($"A block can have at most {MaxActions} buttons.");
@@ -431,15 +502,41 @@ public sealed class DashboardManagement(
         {
             var label = action.Label?.Trim() ?? "";
             if (label.Length is 0 or > MaxActionLabel) throw Invalid($"A button label must contain 1 to {MaxActionLabel} characters.");
+            if (action.Kind == "create")
+            {
+                if (await ValidateCreateActionAsync(action.Create, table, token) is { } create)
+                    kept.Add(action with { Label = label, FieldId = Guid.Empty, Value = "", Create = create });
+                continue;
+            }
+            if (action.Kind is not (null or "set") || action.Create is not null) throw Invalid("A button changes a field or creates a record.");
             var field = table.Fields.SingleOrDefault(f => f.Id == action.FieldId);
             // 欄位之後被刪除、或選項被停用：略過這個按鈕（同欄名與標色），不讓整個頁面存不了。
             if (field is null || !field.IsActive) continue;
             if (field.Type != FieldType.SingleSelect) throw Invalid("A button changes an active single select field of this table.");
             if (!field.SelectOptions.Any(o => o.Value == action.Value)) throw Invalid("A button sets an option of the field.");
             if (!field.SelectOptions.Any(o => o.IsActive && o.Value == action.Value)) continue;
-            kept.Add(action with { Label = label });
+            kept.Add(action with { Label = label, Kind = null });
         }
         return kept.Count > 0 ? kept : null;
+    }
+
+    // 新增一筆的按鈕：同規則的跨表新增檢查（目標表在同工作區、欄位可寫不重複、來源與目標型別相容）。
+    // 目標表被刪、或對應的欄位之後被刪除／停用時略過那一項（同其他舊設定），全部沒了就略過這個按鈕。
+    private async Task<AutomationCreate?> ValidateCreateActionAsync(AutomationCreate? create, Table table, CancellationToken token)
+    {
+        if (create?.Values is not { Count: > 0 and <= AutomationRules.MaxMappings } values)
+            throw Invalid($"A button that creates a record needs 1 to {AutomationRules.MaxMappings} field values.");
+        if (create.TableId == table.Id) throw Invalid("A button creates a record in another table.");
+        var target = await tables.GetAsync(tenant.TenantId, create.TableId, token);
+        if (target is null) return null;
+        static bool Alive(Table owner, Guid? id) => owner.Fields.Any(f => f.Id == id && f.IsActive);
+        var kept = values.Where(v => v is not null && Alive(target, v.FieldId) && (v.Source != "field" || Alive(table, v.SourceFieldId))).ToArray();
+        if (kept.Length == 0) return null;
+        create = create with { Values = kept };
+        try { await AutomationRules.ValidateCreatesAsync(tables, table, new AutomationDefinition("create", null, null, null, [create]), token); }
+        catch (RequestValidationException error) { throw Invalid(error.Message); }
+        catch (RecordValidationException error) { throw Invalid(string.Join("; ", error.Errors.Select(e => e.Message))); }
+        return create;
     }
 
 

@@ -213,8 +213,8 @@ public sealed class FieldConversion(
                      w.Filters?.Any(f => f.FieldId == field.Id) == true || w.Sorts?.Any(s => s.FieldId == field.Id) == true)) ||
                     w.FollowFieldId == field.Id ||
                     w.LinkedColumns?.Any(c => c.LinkFieldId == field.Id || c.FieldId == field.Id) == true ||
-                    // 摘要上的按鈕改的單選欄、清單標色比的數字欄（Key 是欄位 Id 或「連結欄 Id/對方欄位 Id」）。
-                    w.Actions?.Any(a => a.FieldId == field.Id) == true ||
+                    // 摘要上的按鈕改的單選欄或新增一筆帶入的欄位（來源與目標）、清單標色比的數字欄（Key 是欄位 Id 或「連結欄 Id/對方欄位 Id」）。
+                    w.Actions?.Any(a => a.FieldId == field.Id || a.Create?.Values?.Any(v => v.FieldId == field.Id || v.SourceFieldId == field.Id) == true) == true ||
                     w.Highlights?.Any(h => UsesField(h.Key, field.Id) || (h.CompareKey is not null && UsesField(h.CompareKey, field.Id))) == true))
                 Add("dashboard", dashboard.Name);
         }

@@ -11,12 +11,13 @@ import ListBlock from './ListBlock.vue';
 import AppIcon from './AppIcon.vue';
 import DetailBlock from './DetailBlock.vue';
 import ModalDialog from './ModalDialog.vue';
+import SidePanel from './SidePanel.vue';
 
 // 一個頁面：由區塊組成（數字卡、長條圖、清單、明細）。清單點一筆，跟著它的明細與清單就換成那筆的資料。
 // 使用時（所有人，含管理者）只有區塊本身；管理者按「編輯這一頁」進建置，才出現新增區塊、給誰看、區塊的條件說明與調整按鈕。
 // 管理者的每個動作（加區塊、修改、排序、寬度、移除、改名、誰看得到）都直接保存（dashboardSave.updateDashboard，409 以最新版本重做）。
 const props = defineProps({ pageId: { type: String, required: true }, previewRoleId: { type: String, default: '' } });
-const emit = defineEmits(['saved', 'deleted', 'open-record', 'preview', 'open-members', 'edit', 'done']);
+const emit = defineEmits(['saved', 'deleted', 'open-record', 'preview', 'open-members', 'edit', 'open-inbox']);
 const page = ref(null), loading = ref(true), loadError = ref(''), forbidden = ref(false);
 const results = ref({}), computing = ref(false), revision = ref(0);
 const saving = ref(false), editorTarget = ref(null), menuOpen = ref(false), rolesOpen = ref(false), roleDraft = ref([]);
@@ -114,6 +115,19 @@ function loaded(widget, items) {
   selection.value = { ...selection.value, [widget.id]: items[0]?.id || '' };
 }
 function openRecord(widget, recordId) { emit('open-record', { tableId: widget.tableId, recordId }); }
+// 數字卡的清單欄位：名稱欄（第一欄）、條件用到的欄、計算的欄；不到 3 欄再補前面的欄位。
+function cardColumns(widget, table) {
+  const active = (table?.fields || []).filter(f => f.isActive);
+  const ids = new Set([active[0]?.id, ...(widget.filters || []).map(f => f.fieldId), widget.valueFieldId].filter(id => id && active.some(f => f.id === id)));
+  for (const field of active) { if (ids.size >= 3) break; ids.add(field.id); }
+  return [...ids].slice(0, 8);
+}
+// 點數字卡：收件匣來源打開收件匣；資料表來源在旁邊列出同條件的資料（後端 widgets/{id}/records，篩選、分頁、筆數都在後端）。
+const cardList = ref(null);
+function openCard(widget) {
+  if (widget.source === 'inbox') { emit('open-inbox'); return; }
+  cardList.value = { ...widget, type: 'list', visibleFieldIds: cardColumns(widget, tableOf(widget.tableId)), linkedColumns: [], labels: [], highlights: [], followWidgetId: null, followFieldId: null };
+}
 // 清單標紅的筆數（後端對全部資料算，例如品項數量比庫存多；null＝讀取中、too_many＝資料太多、error＝讀取失敗）。明細上的按鈕按下前提醒。
 const flagged = ref({});
 function detailWarning(widget) {
@@ -251,7 +265,6 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
                 <button type="button" role="menuitem" class="text-danger" @click="removePage">刪除這個頁面</button>
               </div>
             </div>
-            <button type="button" class="btn btn-mint" :disabled="saving" @click="emit('done')"><AppIcon name="check" /> 完成編輯</button>
           </template>
         </div>
       </header>
@@ -263,7 +276,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
       <div v-else class="dash-grid">
         <template v-for="(widget, i) in widgets" :key="widget.id">
           <DashboardWidget v-if="widget.type === 'kpi' || widget.type === 'bar'" :widget="widget" :table="tableOf(widget.tableId)"
-            :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" :names="filterNames" :show-meta="canManage" @retry="compute">
+            :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" :names="filterNames" :show-meta="canManage" :clickable="widget.type === 'kpi'" @retry="compute" @open="openCard(widget)">
             <template v-if="canManage" #actions>
               <div class="dash-card-actions">
                 <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }"><AppIcon name="pencil" :size="14" /></button>
@@ -301,6 +314,11 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
 
     <DashboardWidgetEditor v-if="editorTarget" :widget="editorTarget.widget" :widgets="widgets" :saving="saving"
       :default-table-id="widgets.at(-1)?.tableId || ''" @apply="saveWidget" @close="editorTarget = null" />
+
+    <SidePanel v-if="cardList" :title="cardList.title" wide @close="cardList = null">
+      <ListBlock :page-id="page.id" :widget="cardList" :table="tableOf(cardList.tableId)" :revision="revision"
+        @select="openRecord(cardList, $event)" @open="openRecord(cardList, $event)" />
+    </SidePanel>
 
     <ModalDialog v-if="rolesOpen" title="誰看得到這個頁面" @close="rolesOpen = false">
       <form @submit.prevent="saveRoles">

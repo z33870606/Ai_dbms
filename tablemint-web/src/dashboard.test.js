@@ -179,3 +179,25 @@ test('a new detail is a read-only summary with chosen fields and optional button
   const form = widgetPayload({ ...detail, detailMode: 'form', actions: [action] }, orders);
   assert.deepEqual([form.detailMode, form.visibleFieldIds, form.actions], ['form', null, null]);
 });
+
+// ---- 數字卡算收件匣、新增一筆的按鈕 ----
+test('an inbox number card has no table and only counts', () => {
+  const payload = widgetPayload({ ...newWidget('kpi', products), source: 'inbox', title: '', filters: [{ fieldId: 'x', operator: 'eq', value: 1 }], alert: true }, null);
+  assert.deepEqual([payload.source, payload.title, payload.tableId, payload.filters, payload.metric, payload.alert],
+    ['inbox', '收件匣待確認', '00000000-0000-0000-0000-000000000000', [], 'count', true]);
+  assert.equal(widgetProblem(payload, []), '');
+});
+
+test('a create button sends the target table and mapped values', () => {
+  const detail = { ...newWidget('detail', products), followWidgetId: 'w1', detailMode: 'summary', visibleFieldIds: [products.fields[0].id],
+    actions: [{ id: 'a1', label: ' 請購 ', kind: 'create', create: { tableId: 'l', values: [
+      { fieldId: 'l-product', source: 'record', value: '', sourceFieldId: '' }, { fieldId: 'l-qty', source: 'value', value: 3, sourceFieldId: '' }] } }] };
+  const [action] = widgetPayload(detail, products, allTables).actions;
+  assert.deepEqual(action, { id: 'a1', label: '請購', kind: 'create', fieldId: '00000000-0000-0000-0000-000000000000', value: '',
+    create: { tableId: 'l', values: [{ fieldId: 'l-product', source: 'record' }, { fieldId: 'l-qty', source: 'value', value: 3 }] } });
+  const broken = (values, tableId = 'l') => () => widgetPayload({ ...detail, actions: [{ ...detail.actions[0], create: { tableId, values } }] }, products, allTables);
+  assert.throws(broken([], 'l'), /至少帶入一個欄位/);
+  assert.throws(broken([{ fieldId: 'l-qty', source: 'value' }], ''), /新增到哪張表/);
+  assert.throws(broken([{ fieldId: 'l-qty', source: 'field', sourceFieldId: '' }]), /哪個欄位帶入/);
+  assert.throws(broken([{ fieldId: 'l-qty', source: 'value' }, { fieldId: 'l-qty', source: 'today' }]), /只能帶入一次/);
+});

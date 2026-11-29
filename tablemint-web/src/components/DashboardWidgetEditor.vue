@@ -6,9 +6,11 @@ import { operators, operatorNames } from '../viewQuery';
 import LinkPicker from './LinkPicker.vue';
 import {
   actionFields, chartTypes, columnKey, defaultColumnLabel, detailLinks, filterFields, followLinks, groupFields, linkedChoices, linkedColumnDefs, listColumns, listEntries,
-  MAX_ACTION_LABEL, MAX_ACTIONS, MAX_HIGHLIGHTS, MAX_LABEL, MAX_LINKED_COLUMNS, newId, newWidget, numericEntries, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
+  INBOX_SOURCE, MAX_ACTION_LABEL, MAX_ACTIONS, MAX_HIGHLIGHTS, MAX_LABEL, MAX_LINKED_COLUMNS, newId, newWidget, numericEntries, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
 } from '../dashboard';
 import SidePanel from './SidePanel.vue';
+import RuleValueInput from './RuleValueInput.vue';
+import { mappingSources, sourceFieldsFor, suggestMappings, writableTarget } from '../flowDiagram';
 import DashboardWidget from './DashboardWidget.vue';
 import ListBlock from './ListBlock.vue';
 
@@ -23,7 +25,9 @@ const copy = props.widget ? JSON.parse(JSON.stringify(props.widget)) : null;
 const initial = copy
   ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null, alert: !!copy.alert,
     detailMode: copy.type === 'detail' ? copy.detailMode || 'form' : null, labels: copy.labels || [],
-    highlights: (copy.highlights || []).map(h => ({ ...h, threshold: h.threshold ?? '' })), actions: copy.actions || [],
+    highlights: (copy.highlights || []).map(h => ({ ...h, threshold: h.threshold ?? '' })),
+    actions: (copy.actions || []).map(a => a.kind === 'create' ? { ...a, create: { tableId: a.create?.tableId || '', values: (a.create?.values || []).map(m => ({ value: '', sourceFieldId: '', ...m })) } } : a),
+    source: copy.source || null,
     // 已刪除的連結欄或對方欄位不留在草稿裡（畫面上也勾不掉它）。
     linkedColumns: linkedColumnDefs(copy, store.tables.find(t => t.id === copy.tableId), store.tables).map(d => ({ linkFieldId: d.link.id, fieldId: d.field.id })) }
   : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
@@ -76,6 +80,34 @@ function addAction() {
   draft.value.actions = [...(draft.value.actions || []), { id: newId(), label: '', fieldId: field?.id || '', value: optionsOf(field?.id)[0]?.value || '' }];
 }
 function changeActionField(action) { action.value = optionsOf(action.fieldId)[0]?.value || ''; }
+// 新增一筆〔另一張表〕的按鈕：對應同規則的跨表新增（固定值、這筆的欄位、今天、連到這筆）。
+const otherTables = computed(() => store.tables.filter(t => t.id !== draft.value.tableId));
+const tableById = id => store.tables.find(t => t.id === id) || null;
+const targetFields = create => (tableById(create.tableId)?.fields || []).filter(writableTarget);
+const targetField = (create, id) => targetFields(create).find(f => f.id === id) || null;
+function addCreateAction() {
+  draft.value.actions = [...(draft.value.actions || []), { id: newId(), label: '', kind: 'create', fieldId: '', value: '', create: { tableId: '', values: [] } }];
+}
+function changeCreateTable(action) {
+  const target = tableById(action.create.tableId);
+  action.create.values = target && table.value ? suggestMappings(table.value, target).map(m => ({ value: '', sourceFieldId: '', ...m })) : [];
+}
+function addMapping(create) {
+  const used = new Set(create.values.map(m => m.fieldId));
+  const field = targetFields(create).find(f => !used.has(f.id));
+  if (field) create.values.push({ fieldId: field.id, source: 'value', value: '', sourceFieldId: '' });
+}
+function changeSource(create, mapping) {
+  mapping.value = '';
+  mapping.sourceFieldId = mapping.source === 'field' ? sourceFieldsFor(table.value, targetField(create, mapping.fieldId))[0]?.id || '' : '';
+}
+// 數字卡的來源：資料表，或收件匣待確認的訊息數。
+const inboxSource = computed(() => draft.value.type === 'kpi' && draft.value.source === INBOX_SOURCE);
+const sourceValue = computed(() => inboxSource.value ? INBOX_SOURCE : draft.value.tableId);
+function changeSourceTable(value) {
+  if (value === INBOX_SOURCE) { draft.value.source = INBOX_SOURCE; draft.value.filters = []; draft.value.metric = 'count'; draft.value.valueFieldId = null; return; }
+  draft.value.source = null; draft.value.tableId = value; changeTable();
+}
 const preview = ref(null), previewBusy = ref(false), previewError = ref('');
 let seq = 0, timer;
 
@@ -97,6 +129,7 @@ function changeType(type) {
   if (type === 'list' && !draft.value.visibleFieldIds?.length) draft.value.visibleFieldIds = fresh.visibleFieldIds;
   if (chartTypes.includes(type)) { draft.value.followWidgetId = null; draft.value.followFieldId = null; draft.value.sorts = []; }
   else draft.value.metric = 'count';
+  if (type !== 'kpi' && draft.value.source) { draft.value.source = null; if (!table.value) draft.value.tableId = store.tables[0]?.id || ''; }
   if (type === 'detail') {
     draft.value.filters = []; draft.value.sorts = []; draft.value.followFieldId = null; draft.value.linkedColumns = []; draft.value.highlights = [];
     draft.value.detailMode = draft.value.detailMode || 'summary';
@@ -227,27 +260,52 @@ defineExpose({ requestClose });
           </fieldset>
           <fieldset class="dash-editor-filters">
             <legend>按鈕</legend>
-            <div v-for="(action, i) in draft.actions" :key="action.id" class="d-flex gap-2 mb-2">
-              <input v-model="action.label" class="form-control" :maxlength="MAX_ACTION_LABEL" aria-label="按鈕文字" placeholder="例如：標為已出貨">
-              <select v-model="action.fieldId" class="form-select" aria-label="改哪個欄位" @change="changeActionField(action)"><option v-for="f in selectFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
-              <select v-model="action.value" class="form-select" aria-label="改成"><option v-for="o in optionsOf(action.fieldId)" :key="o.value" :value="o.value">改成「{{ o.label }}」</option></select>
-              <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個按鈕`" @click="draft.actions.splice(i, 1)">移除</button>
+            <template v-for="(action, i) in draft.actions" :key="action.id">
+              <div v-if="action.kind !== 'create'" class="d-flex gap-2 mb-2">
+                <input v-model="action.label" class="form-control" :maxlength="MAX_ACTION_LABEL" aria-label="按鈕文字" placeholder="例如：標為已出貨">
+                <select v-model="action.fieldId" class="form-select" aria-label="改哪個欄位" @change="changeActionField(action)"><option v-for="f in selectFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+                <select v-model="action.value" class="form-select" aria-label="改成"><option v-for="o in optionsOf(action.fieldId)" :key="o.value" :value="o.value">改成「{{ o.label }}」</option></select>
+                <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個按鈕`" @click="draft.actions.splice(i, 1)">移除</button>
+              </div>
+              <div v-else class="flow-create-editor mb-2">
+                <div class="d-flex gap-2 mb-2">
+                  <input v-model="action.label" class="form-control" :maxlength="MAX_ACTION_LABEL" aria-label="按鈕文字" placeholder="例如：請購">
+                  <select v-model="action.create.tableId" class="form-select" aria-label="新增到哪張表" @change="changeCreateTable(action)">
+                    <option value="" disabled>新增一筆到…</option>
+                    <option v-for="t in otherTables" :key="t.id" :value="t.id">新增一筆「{{ t.name }}」</option>
+                  </select>
+                  <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個按鈕`" @click="draft.actions.splice(i, 1)">移除</button>
+                </div>
+                <div v-for="(mapping, mi) in action.create.values" :key="mi" class="d-flex gap-2 mb-2 flow-mapping">
+                  <select v-model="mapping.fieldId" class="form-select" aria-label="帶入哪個欄位" @change="mapping.source = 'value'; mapping.value = ''; mapping.sourceFieldId = ''"><option v-for="f in targetFields(action.create)" :key="f.id" :value="f.id">{{ f.label }}{{ f.required ? '（必填）' : '' }}</option></select>
+                  <span class="flow-mapping-eq" aria-hidden="true">＝</span>
+                  <select v-if="targetField(action.create, mapping.fieldId) && table" v-model="mapping.source" class="form-select" aria-label="值的來源" @change="changeSource(action.create, mapping)"><option v-for="src in mappingSources(table, targetField(action.create, mapping.fieldId))" :key="src.value" :value="src.value">{{ src.value === 'record' ? '連到這筆' : src.value === 'field' ? '這筆的欄位' : src.label }}</option></select>
+                  <RuleValueInput v-if="mapping.source === 'value' && targetField(action.create, mapping.fieldId)" v-model="mapping.value" :field="targetField(action.create, mapping.fieldId)" label="帶入的值" />
+                  <select v-else-if="mapping.source === 'field'" v-model="mapping.sourceFieldId" class="form-select" aria-label="這筆的哪個欄位"><option v-for="f in sourceFieldsFor(table, targetField(action.create, mapping.fieldId))" :key="f.id" :value="f.id">這筆「{{ f.label }}」</option></select>
+                  <button class="btn btn-outline-secondary flex-shrink-0" type="button" :aria-label="`移除第 ${mi + 1} 個欄位`" @click="action.create.values.splice(mi, 1)">×</button>
+                </div>
+                <button v-if="action.create.tableId" type="button" class="btn btn-sm btn-outline-secondary" :disabled="action.create.values.length >= 20 || action.create.values.length >= targetFields(action.create).length" @click="addMapping(action.create)">＋ 帶入欄位</button>
+              </div>
+            </template>
+            <div class="d-flex gap-2">
+              <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!selectFields.length || draft.actions.length >= MAX_ACTIONS" @click="addAction">＋ 改欄位的按鈕</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!otherTables.length || draft.actions.length >= MAX_ACTIONS" @click="addCreateAction">＋ 新增一筆的按鈕</button>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!selectFields.length || draft.actions.length >= MAX_ACTIONS" @click="addAction">＋ 按鈕</button>
-            <p v-if="!selectFields.length" class="small text-secondary mb-0 mt-1">按鈕會把這筆的單選欄改成某個選項（例如狀態改成已出貨）；這張表沒有單選欄。</p>
+            <p class="small text-secondary mb-0 mt-1">改欄位：把這筆的單選欄改成某個選項（例如標為已出貨）。新增一筆：在另一張表新增一筆並帶入這筆的資料（例如請購），建好後打開那筆。</p>
           </fieldset>
         </template>
       </template>
 
       <template v-else>
-        <label class="form-field">資料表
-          <select v-model="draft.tableId" class="form-select" @change="changeTable">
+        <label class="form-field">{{ draft.type === 'kpi' ? '算什麼' : '資料表' }}
+          <select class="form-select" :value="sourceValue" @change="changeSourceTable($event.target.value)">
             <option value="" disabled>請選擇</option>
             <option v-for="t in store.tables" :key="t.id" :value="t.id">{{ t.name }}</option>
+            <option v-if="draft.type === 'kpi'" :value="INBOX_SOURCE">收件匣（待確認的訊息）</option>
           </select>
         </label>
 
-        <div v-if="isChart" class="dash-editor-row">
+        <div v-if="isChart && !inboxSource" class="dash-editor-row">
           <label class="form-field">計算方式
             <select v-model="draft.metric" class="form-select" @change="changeMetric">
               <option value="count">筆數</option>
@@ -281,7 +339,7 @@ defineExpose({ requestClose });
         </div>
         <p v-if="draft.type === 'list' && draft.followWidgetId && !links.length" class="small text-danger mb-0">這張表沒有連到「{{ followedTable?.name }}」的欄位。</p>
 
-        <fieldset class="dash-editor-filters">
+        <fieldset v-if="!inboxSource" class="dash-editor-filters">
           <legend>{{ isChart ? '只算符合條件的資料' : '只列符合條件的資料' }}</legend>
           <select v-if="draft.type === 'list' && views.length" class="form-select form-select-sm w-auto mb-2" aria-label="從檢視帶入" @change="useView">
             <option value="">從檢視帶入…</option>

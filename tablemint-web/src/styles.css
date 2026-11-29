@@ -856,6 +856,9 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .dash-kpi { display: grid; gap: 2px; margin-top: 8px; }
 .dash-kpi strong { color: var(--mint-dark); font-size: clamp(28px, 3vw, 36px); font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dash-kpi span { color: var(--muted); font-size: 13px; }
+.dash-kpi-link { width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; border-radius: 6px; }
+.dash-kpi-link:hover strong, .dash-kpi-link:focus-visible strong { text-decoration: underline; text-underline-offset: 4px; }
+.dash-kpi-more { margin-left: 2px; }
 .dash-bars { display: grid; gap: 6px; margin: 8px 0 4px; }
 .dash-bar-row { display: grid; grid-template-columns: minmax(4em, 9em) 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
 .dash-bar-row.other { color: var(--muted); }
