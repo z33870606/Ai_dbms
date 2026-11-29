@@ -7,6 +7,8 @@ const props = defineProps({
   widget: { type: Object, required: true }, table: { type: Object, default: null },
   result: { type: Object, default: null }, loading: Boolean, problem: { type: String, default: '' },
   names: { type: Object, default: () => ({}) },
+  // 區塊的條件說明只在編輯頁面時顯示（預設顯示：編輯區塊時的預覽）。
+  showMeta: { type: Boolean, default: true },
 });
 // 「大於 0 時標示為提醒」：大於 0 用警示色，等於 0 時淡掉。
 const alertState = computed(() => !props.widget.alert || props.result?.value == null ? '' : Number(props.result.value) > 0 ? 'dash-alert-on' : 'dash-alert-off');
@@ -42,7 +44,7 @@ const errorText = computed(() => {
       <h3>{{ widget.title }}</h3>
       <slot name="actions" />
     </header>
-    <p class="dash-card-meta">{{ describeWidget(widget, table, '', names) || '資料表已刪除' }}</p>
+    <p v-if="showMeta" class="dash-card-meta">{{ describeWidget(widget, table, '', names) || '資料表已刪除' }}</p>
     <p v-if="loading" class="dash-state" role="status">計算中…</p>
     <div v-else-if="errorText" class="dash-state dash-error" role="alert">
       <span>{{ errorText }}</span>

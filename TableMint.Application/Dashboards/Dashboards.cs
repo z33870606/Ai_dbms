@@ -14,11 +14,27 @@ namespace TableMint.Application.Dashboards;
 // FollowWidgetId：跟著同頁另一個清單選的那筆。清單以本表的連結欄（FollowFieldId）篩選；
 // 明細沒有 FollowFieldId 時就是那一筆（同一張表），有的話是那一筆的連結欄（在對方清單的表上）指到的資料（例如品項的商品）。
 // LinkedColumns：清單直接顯示連結對方表的欄位（例如「商品 › 現有庫存」），不必先在資料表加帶入欄。
+// DetailMode：明細是 form（完整表單，預設）或 summary（唯讀摘要，只顯示 VisibleFieldIds 選的欄位，要改再點「修改」）。
+// Labels：清單欄名或摘要欄名改短（例如「商品 › 現有庫存」→「庫存」）；Key 是欄位 Id，連結帶來的欄位是「連結欄 Id/對方欄位 Id」。
+// Highlights：清單依條件標色（沿用檢視醒目顯示的「大於／小於」，可和固定數字或同一列的另一欄比，例如數量大於庫存）。
+// Actions：唯讀摘要上的按鈕，按了把這筆的某個單選欄改成指定的值（例如「標為已出貨」），走一般的驗證、版本與交易。
 public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid TableId, IReadOnlyList<ViewFilter>? Filters,
     string Metric, Guid? ValueFieldId = null, Guid? GroupFieldId = null, string Size = "small",
     IReadOnlyList<ViewSort>? Sorts = null, IReadOnlyList<Guid>? VisibleFieldIds = null,
     Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null,
-    IReadOnlyList<LinkedColumn>? LinkedColumns = null);
+    IReadOnlyList<LinkedColumn>? LinkedColumns = null, string? DetailMode = null,
+    IReadOnlyList<ColumnLabel>? Labels = null, IReadOnlyList<ListHighlight>? Highlights = null,
+    IReadOnlyList<BlockAction>? Actions = null);
+public sealed record ColumnLabel(string Key, string Label);
+/// <param name="Operator">gt（大於）或 lt（小於）。</param>
+/// <param name="Threshold">和固定數字比；與 <paramref name="CompareKey"/> 二選一。</param>
+/// <param name="CompareKey">和同一列的另一欄比（欄的 Key 同 <see cref="ColumnLabel.Key"/>）。</param>
+public sealed record ListHighlight(string Key, string Operator, decimal? Threshold = null, string? CompareKey = null);
+/// <param name="FieldId">要改的單選欄。</param>
+/// <param name="Value">改成哪個選項（選項的 value）。</param>
+public sealed record BlockAction(Guid Id, string Label, Guid FieldId, string Value);
+/// <param name="ExpectedVersion">畫面上看到的那筆資料版本；別人剛改過回 409。</param>
+public sealed record RunBlockActionRequest(Guid RecordId, int ExpectedVersion);
 /// <param name="LinkFieldId">清單這張表的連結欄。</param>
 /// <param name="FieldId">連結對方表要顯示的欄位。</param>
 public sealed record LinkedColumn(Guid LinkFieldId, Guid FieldId);
@@ -51,6 +67,10 @@ public sealed class DashboardManagement(
 {
     public const int MaxWidgets = 24;
     public const int MaxLinkedColumns = 8;
+    public const int MaxHighlights = 5;
+    public const int MaxActions = 3;
+    private const int MaxLabel = 40;
+    private const int MaxActionLabel = 20;
     // 連結帶來的欄位只顯示使用者填的或算好存起來的值（帶入欄本身也是讀取時才算，不再往下串）。
     private static readonly FieldType[] LinkedColumnTypes = [FieldType.Text, FieldType.Number, FieldType.Date, FieldType.SingleSelect, FieldType.Formula];
     private const int MaxText = 100;
@@ -187,6 +207,25 @@ public sealed class DashboardManagement(
         return await records.QueryViewAsync(widget.TableId, new ViewQueryRequest(definition, request.Page, request.PageSize), token);
     }
 
+    /// <summary>
+    /// 唯讀摘要上的按鈕：先檢查這個人看得到這頁，再照區塊保存的設定（哪個欄位改成哪個值）呼叫一般的更新
+    /// （RecordManagement.UpdateAsync：驗證、版本、計算、規則、修改紀錄都相同）。前端只送哪一筆與看到的版本。
+    /// </summary>
+    public async Task<RecordView> RunActionAsync(Guid id, Guid widgetId, Guid actionId, RunBlockActionRequest request, CancellationToken token)
+    {
+        var dashboard = await GetAsync(id, token);
+        var widget = dashboard.Widgets.SingleOrDefault(w => w.Id == widgetId && w.Type == "detail")
+            ?? throw new NotFoundException("widget_not_found", "Detail block was not found.");
+        var action = widget.Actions?.SingleOrDefault(a => a.Id == actionId)
+            ?? throw new NotFoundException("block_action_not_found", "Button was not found.");
+        var table = await tables.GetAsync(tenant.TenantId, widget.TableId, token)
+            ?? throw new NotFoundException("table_not_found", "The widget's table was not found.");
+        var field = table.Fields.SingleOrDefault(f => f.Id == action.FieldId && f.IsActive && f.Type == FieldType.SingleSelect && f.SelectOptions.Any(o => o.IsActive && o.Value == action.Value))
+            ?? throw new RequestValidationException("block_action_invalid", "The button's field or option no longer exists.");
+        var data = JsonSerializer.SerializeToElement(new Dictionary<string, string> { [field.FieldKey] = action.Value });
+        return await records.UpdateAsync(widget.TableId, request.RecordId, new UpdateRecordRequest(data, request.ExpectedVersion), token);
+    }
+
     private async Task<IReadOnlyList<Guid>> ValidateRolesAsync(IReadOnlyList<Guid> ids, CancellationToken token)
     {
         var distinct = ids.Distinct().ToArray();
@@ -255,19 +294,39 @@ public sealed class DashboardManagement(
         if (widget.Type is "list" or "detail")
         {
             if (widget.ValueFieldId is not null || widget.GroupFieldId is not null) throw Invalid("List and detail blocks do not calculate values.");
-            if (widget.Type == "detail" && (filters.Count > 0 || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.LinkedColumns is { Count: > 0 }))
+            var summary = widget.Type == "detail" && widget.DetailMode == "summary";
+            if (widget.DetailMode is not (null or "form" or "summary") || (widget.Type == "list" && widget.DetailMode is not null))
+                throw Invalid("Only a detail block can be a form or a summary.");
+            if (widget.Type == "detail" && (filters.Count > 0 || widget.Sorts is { Count: > 0 } || (widget.VisibleFieldIds is { Count: > 0 } && !summary)
+                || widget.LinkedColumns is { Count: > 0 } || widget.Highlights is { Count: > 0 }))
                 throw Invalid("A detail block only follows a list.");
+            if (widget.Actions is { Count: > 0 } && !summary) throw Invalid("Buttons are only on a summary detail block.");
             var sorts = widget.Type == "list" && widget.Sorts is { Count: > 0 } s ? s : null;
-            var visible = widget.Type == "list" && widget.VisibleFieldIds is { Count: > 0 } v ? v : null;
+            // 顯示的欄位之後被刪除（找不到或停用）時略過，同連結帶來的欄位，不讓整個頁面存不了；重複仍由 ViewQueryRules 拒絕。
+            var visible = widget.VisibleFieldIds is { Count: > 0 } v
+                ? v.Where(id => table.Fields.Any(f => f.Id == id && f.IsActive)).ToArray()
+                : null;
+            if (visible is { Length: 0 }) visible = null;
+            if (summary && visible is null) throw Invalid("A summary shows at least one field.");
             var listQuery = ViewQueryRules.Validate(table, new ViewDefinition(filters, sorts, visible));
             if (widget.FollowWidgetId is null && widget.FollowFieldId is not null) throw Invalid("A link filter needs a followed list.");
             var linked = widget.Type == "list" ? await ValidateLinkedColumnsAsync(table, widget.LinkedColumns, token) : null;
-            return (widget with { Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null, LinkedColumns = linked }, table, listQuery, null, null);
+            var columns = await ColumnsAsync(table, visible, linked, token);
+            return (widget with
+            {
+                Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null, LinkedColumns = linked,
+                DetailMode = widget.Type == "detail" ? (summary ? "summary" : "form") : null,
+                Labels = ValidateLabels(widget.Labels, columns),
+                Highlights = widget.Type == "list" ? ValidateHighlights(widget.Highlights, columns) : null,
+                Actions = summary ? ValidateActions(widget.Actions, table) : null,
+            }, table, listQuery, null, null);
         }
 
         if (widget.Metric is not ("count" or "sum" or "avg")) throw Invalid("Widget metric must be count, sum or avg.");
         if (widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.FollowWidgetId is not null || widget.FollowFieldId is not null || widget.LinkedColumns is { Count: > 0 })
             throw Invalid("Charts do not list or follow records.");
+        if (widget.DetailMode is not null || widget.Labels is { Count: > 0 } || widget.Highlights is { Count: > 0 } || widget.Actions is { Count: > 0 })
+            throw Invalid("Charts do not have columns or buttons.");
         var query = ViewQueryRules.Validate(table, new ViewDefinition(filters));
 
         string? valueKey = null;
@@ -297,6 +356,83 @@ public sealed class DashboardManagement(
         }
         return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, LinkedColumns = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null }, table, query, valueKey, groupKey);
     }
+
+    // 區塊顯示的欄（Key → 是不是數字）：選定的欄位（沒選＝這張表全部啟用的欄位），加上連結帶來的欄位。
+    private async Task<IReadOnlyDictionary<string, bool>> ColumnsAsync(Table table, IReadOnlyList<Guid>? visible, IReadOnlyList<LinkedColumn>? linked, CancellationToken token)
+    {
+        static bool Numeric(FieldDefinition field) => field.Type is FieldType.Number or FieldType.Formula;
+        var columns = new Dictionary<string, bool>();
+        var active = table.Fields.Where(f => f.IsActive).ToDictionary(f => f.Id);
+        foreach (var fieldId in visible ?? [.. active.Keys])
+            if (active.TryGetValue(fieldId, out var field)) columns[fieldId.ToString("D")] = Numeric(field);
+        var targets = new Dictionary<Guid, Table?>();
+        foreach (var column in linked ?? [])
+        {
+            var targetId = active[column.LinkFieldId].LinkedTableId!.Value;
+            if (!targets.TryGetValue(targetId, out var target)) targets[targetId] = target = await tables.GetAsync(tenant.TenantId, targetId, token);
+            var field = target?.Fields.Single(f => f.Id == column.FieldId);
+            if (field is not null) columns[$"{column.LinkFieldId:D}/{column.FieldId:D}"] = Numeric(field);
+        }
+        return columns;
+    }
+
+    // 欄名改短：欄已不在區塊上（被取消顯示或欄位刪除）就略過；名稱空白代表用原名。
+    private static IReadOnlyList<ColumnLabel>? ValidateLabels(IReadOnlyList<ColumnLabel>? labels, IReadOnlyDictionary<string, bool> columns)
+    {
+        if (labels is not { Count: > 0 }) return null;
+        if (labels.Any(l => l is null) || labels.Select(l => l.Key).Distinct().Count() != labels.Count) throw Invalid("Each column can be renamed once.");
+        var kept = new List<ColumnLabel>();
+        foreach (var label in labels)
+        {
+            var text = label.Label?.Trim() ?? "";
+            if (text.Length > MaxLabel) throw Invalid($"A column name can have at most {MaxLabel} characters.");
+            if (text.Length > 0 && label.Key is not null && columns.ContainsKey(label.Key)) kept.Add(new ColumnLabel(label.Key, text));
+        }
+        return kept.Count > 0 ? kept : null;
+    }
+
+    // 標色：只比數字欄；比較的欄不在區塊上就略過這條（同連結帶來的欄位被刪），欄不是數字才拒絕。
+    private static IReadOnlyList<ListHighlight>? ValidateHighlights(IReadOnlyList<ListHighlight>? highlights, IReadOnlyDictionary<string, bool> columns)
+    {
+        if (highlights is not { Count: > 0 }) return null;
+        if (highlights.Count > MaxHighlights) throw Invalid($"A list can have at most {MaxHighlights} highlight rules.");
+        var kept = new List<ListHighlight>();
+        foreach (var rule in highlights)
+        {
+            if (rule is null || rule.Operator is not ("gt" or "lt")) throw Invalid("A highlight compares with greater than or less than.");
+            if ((rule.Threshold is null) == (rule.CompareKey is null)) throw Invalid("A highlight compares with a number or another column.");
+            var keys = rule.CompareKey is null ? [rule.Key] : new[] { rule.Key, rule.CompareKey };
+            if (keys.Any(key => key is null || !columns.ContainsKey(key))) continue;
+            if (keys.Any(key => !columns[key])) throw Invalid("A highlight can only compare number or formula columns.");
+            if (rule.CompareKey == rule.Key) throw Invalid("A highlight compares two different columns.");
+            kept.Add(rule);
+        }
+        return kept.Count > 0 ? kept : null;
+    }
+
+    // 按鈕：改這張表的一個單選欄成某個啟用中的選項。
+    private static IReadOnlyList<BlockAction>? ValidateActions(IReadOnlyList<BlockAction>? actions, Table table)
+    {
+        if (actions is not { Count: > 0 }) return null;
+        if (actions.Count > MaxActions) throw Invalid($"A block can have at most {MaxActions} buttons.");
+        if (actions.Any(a => a is null || a.Id == Guid.Empty) || actions.Select(a => a.Id).Distinct().Count() != actions.Count) throw Invalid("Buttons need distinct ids.");
+        var kept = new List<BlockAction>();
+        foreach (var action in actions)
+        {
+            var label = action.Label?.Trim() ?? "";
+            if (label.Length is 0 or > MaxActionLabel) throw Invalid($"A button label must contain 1 to {MaxActionLabel} characters.");
+            var field = table.Fields.SingleOrDefault(f => f.Id == action.FieldId);
+            // 欄位之後被刪除、或選項被停用：略過這個按鈕（同欄名與標色），不讓整個頁面存不了。
+            if (field is null || !field.IsActive) continue;
+            if (field.Type != FieldType.SingleSelect) throw Invalid("A button changes an active single select field of this table.");
+            if (!field.SelectOptions.Any(o => o.Value == action.Value)) throw Invalid("A button sets an option of the field.");
+            if (!field.SelectOptions.Any(o => o.IsActive && o.Value == action.Value)) continue;
+            kept.Add(action with { Label = label });
+        }
+        return kept.Count > 0 ? kept : null;
+    }
+
+
 
     // 清單顯示連結對方表的欄位：連結欄要是這張表的連結，對方欄位要是可直接顯示的類型。
     // 連結欄或對方欄位之後被刪除（停用或找不到）時直接略過，不讓整個頁面存不了；類型不對才拒絕。

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { api } from '../api';
 import { fixedNumber } from '../fieldTypes';
 import { fetchLinkedRecords, fetchRecordNames } from '../linkNames';
-import { LIST_PAGE_SIZE, linkedText, listEntries } from '../dashboard';
+import { LIST_PAGE_SIZE, columnKey, columnLabel, flaggedColumns, linkedText, listEntries } from '../dashboard';
 import { store } from '../store';
 import AppIcon from './AppIcon.vue';
 
@@ -15,7 +15,8 @@ const props = defineProps({
   following: Boolean, followRecordId: { type: String, default: '' }, selectedId: { type: String, default: '' },
   revision: { type: Number, default: 0 }, preview: Boolean,
 });
-const emit = defineEmits(['select', 'open', 'loaded']);
+// flagged：這一頁有幾列被標色（例如數量比庫存多），頁面上的按鈕按下前用來提醒。
+const emit = defineEmits(['select', 'open', 'loaded', 'flagged']);
 const rows = ref([]), total = ref(0), page = ref(1), loading = ref(false), error = ref(''), names = ref({});
 // 欄位：這張表的欄位，加上「連結帶來的欄位」（緊接在連結欄後面，值從連到的那筆讀）。
 const entries = computed(() => listEntries(props.widget, props.table, store.tables));
@@ -27,8 +28,8 @@ const waiting = computed(() => props.following && !props.followRecordId && !prop
 let seq = 0;
 async function load() {
   const current = ++seq;
-  if (waiting.value || !props.table) { rows.value = []; total.value = 0; error.value = ''; emit('loaded', []); return; }
-  loading.value = true; error.value = '';
+  if (waiting.value || !props.table) { rows.value = []; total.value = 0; error.value = ''; settled.value = true; emit('loaded', []); return; }
+  loading.value = true; error.value = ''; settled.value = false;
   try {
     const result = props.preview
       ? await api(`/api/tables/${props.widget.tableId}/records/query`, { method: 'POST', body: {
@@ -44,7 +45,8 @@ async function load() {
     names.value = found; linkedRecords.value = linked;
   } catch (caught) {
     if (current === seq) { error.value = caught.message; rows.value = []; emit('loaded', []); }
-  } finally { if (current === seq) loading.value = false; }
+  } finally { if (current === seq) { loading.value = false; settled.value = true; } }
+
 }
 
 // 連結欄顯示對方資料的名稱（同格線）。讀不到名稱不影響清單。
@@ -73,6 +75,32 @@ function linkedCell(record, def) {
   return target ? linkedText(def.field, target.data?.[def.field.fieldKey]) : '';
 }
 
+const numeric = field => ['number', 'formula'].includes(field.type);
+const hasLabel = entry => (props.widget.labels || []).some(label => label.key === columnKey(entry));
+// 標色：每列算出每個數字欄的值（本表存好的數字或計算結果；連結帶來的取對方那筆的值），交給 flaggedColumns 判斷。
+function numberOf(record, entry) {
+  const value = entry.linked
+    ? linkedRecords.value[entry.linked.link.id]?.[record.data?.[entry.linked.link.fieldKey]]?.data?.[entry.field.fieldKey]
+    : record.data?.[entry.field.fieldKey];
+  return typeof value === 'number' ? value : null;
+}
+const flags = computed(() => {
+  const rules = props.widget.highlights || [];
+  if (!rules.length) return {};
+  const result = {};
+  for (const record of rows.value) {
+    const values = {};
+    for (const entry of entries.value) if (numeric(entry.field)) values[columnKey(entry)] = numberOf(record, entry);
+    const flagged = flaggedColumns(rules, values);
+    if (flagged.size) result[record.id] = flagged;
+  }
+  return result;
+});
+// 讀取中（列或連結帶來的值還沒到）回報 null＝還不知道，頁面上的按鈕會先提醒，不會當成沒有標紅。
+const settled = ref(true);
+watch(() => [Object.keys(flags.value).length, settled.value, (props.widget.highlights || []).length],
+  ([count, ready, rules]) => emit('flagged', !rules ? 0 : ready ? count : null), { immediate: true });
+
 function cell(record, field) {
   if (field.type === 'lookup') return record.lookups?.[field.fieldKey] ?? '';
   const value = record.data?.[field.fieldKey];
@@ -81,7 +109,7 @@ function cell(record, field) {
   if (field.type === 'link') return names.value[`${field.fieldKey}:${value}`] || '…';
   return fixedNumber(field, value);
 }
-const numeric = field => ['number', 'formula'].includes(field.type);
+
 
 watch(() => [props.followRecordId, JSON.stringify(props.widget), props.table?.version], () => { page.value = 1; load(); }, { immediate: true });
 watch(() => props.revision, () => load());
@@ -100,11 +128,11 @@ function keySelect(event, record) {
     <p v-else-if="!loading && !rows.length" class="dash-state">沒有符合條件的資料</p>
     <div v-else class="list-block-scroll">
       <table class="list-block-table">
-        <thead><tr><th v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-linked': entry.linked }" scope="col">{{ entry.linked ? entry.linked.label : entry.field.label }}</th><th class="list-open-col"><span class="visually-hidden">開啟</span></th></tr></thead>
+        <thead><tr><th v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-linked': entry.linked && !hasLabel(entry) }" :title="hasLabel(entry) ? (entry.linked ? entry.linked.label : entry.field.label) : undefined" scope="col">{{ columnLabel(widget, entry) }}</th><th class="list-open-col"><span class="visually-hidden">開啟</span></th></tr></thead>
         <tbody>
-          <tr v-for="record in rows" :key="record.id" :class="{ selected: record.id === selectedId }" tabindex="0" :aria-selected="record.id === selectedId"
+          <tr v-for="record in rows" :key="record.id" :class="{ selected: record.id === selectedId, flagged: flags[record.id] }" tabindex="0" :aria-selected="record.id === selectedId"
             @click="emit('select', record.id)" @dblclick="emit('open', record.id)" @keydown="keySelect($event, record)">
-            <td v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field) }">{{ entry.linked ? linkedCell(record, entry.linked) : cell(record, entry.field) }}</td>
+            <td v-for="entry in entries" :key="entry.key" :class="{ num: numeric(entry.field), 'list-flag': flags[record.id]?.has(columnKey(entry)) }">{{ entry.linked ? linkedCell(record, entry.linked) : cell(record, entry.field) }}</td>
             <td class="list-open-col"><button type="button" class="btn btn-sm btn-link" :aria-label="'開啟這筆'" title="開啟" @click.stop="emit('open', record.id)"><AppIcon name="open" :size="14" /></button></td>
           </tr>
         </tbody>

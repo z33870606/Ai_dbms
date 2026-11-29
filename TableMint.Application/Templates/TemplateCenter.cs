@@ -254,6 +254,14 @@ public sealed class TemplateCenter(
             var target = created.Values.Single(candidate => candidate.Id == link.LinkedTableId);
             return new LinkedColumn(link.Id, Field(target, column.Field).Id);
         }
+        // 欄的代號 → 區塊上的 Key：本表欄位是欄位 Id，連結帶來的欄位寫「連結欄/對方欄位」。
+        string ColumnKey(TableView table, string code)
+        {
+            var parts = code.Split('/');
+            if (parts.Length == 1) return Field(table, code).Id.ToString("D");
+            var linked = Linked(table, new TemplateLinkedColumn(parts[0], parts[1]));
+            return $"{linked.LinkFieldId:D}/{linked.FieldId:D}";
+        }
         return ids.Select(pair =>
         {
             var (widget, id) = pair;
@@ -271,8 +279,14 @@ public sealed class TemplateCenter(
                 FollowId(widget.Follow),
                 widget.FollowField is null ? null : Field(followFieldTable, widget.FollowField).Id,
                 widget.Alert ? true : null,
-                widget.Linked?.Select(column => Linked(table, column)).ToArray());
+                widget.Linked?.Select(column => Linked(table, column)).ToArray(),
+                widget.Type == "detail" ? (widget.Summary ? "summary" : "form") : null,
+                widget.Labels?.Select(label => new ColumnLabel(ColumnKey(table, label.Key), label.Value)).ToArray(),
+                widget.Highlights?.Select(rule => new ListHighlight(ColumnKey(table, rule.Column), rule.Operator, rule.Threshold,
+                    rule.Compare is null ? null : ColumnKey(table, rule.Compare))).ToArray(),
+                widget.Actions?.Select(action => new BlockAction(Guid.NewGuid(), action.Label, Field(table, action.Field).Id, action.Value)).ToArray());
         }).ToArray();
+
     }
 
     private static AddFieldRequest Request(TemplateField field, TableView? owner,

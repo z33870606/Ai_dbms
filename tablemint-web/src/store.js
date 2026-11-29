@@ -14,6 +14,8 @@ export const store = reactive({
   authEnabled: false,
   // 免登入但可切換工作區（5090 驗證環境）。
   multiWorkspace: false,
+  // 驗證環境（5090）的示範身分切換；正式環境沒有。
+  demoIdentities: false,
   // 自己是管理者、已刪除的工作區（下拉選單「已刪除的工作區」）。
   deletedWorkspaces: [],
   user: null,
@@ -24,6 +26,8 @@ export const store = reactive({
   // 頁面：側欄列出目前的人看得到的頁面；previewRoleId 是管理者「以〔職務〕預覽」中的職務。
   pages: [],
   previewRoleId: '',
+  // 使用與建置分開：所有人預設在「使用」（自己的頁面與收件匣）；管理者按「管理」或「編輯這一頁」才進「建置」。
+  building: false,
   // 工作區的職務（倉管、出貨……）；myJobRoles 是自己的職務，canOpenTables 決定側欄是否列出資料表與關聯圖。
   jobRoles: [],
   myJobRoles: [],
@@ -37,13 +41,15 @@ export const store = reactive({
 
 /** 管理者（建置者）本人，不受預覽影響：用在「以〔職務〕預覽」選單與結束預覽。 */
 export function isAdmin() { return store.role === 'admin'; }
-/** 能不能顯示建置用的按鈕。預覽職務時一律隱藏，讓畫面跟成員本人看到的一樣（授權仍在後端）。 */
-export function canManageSchema() { return store.role === 'admin' && !store.previewRoleId; }
+/** 能不能進「建置」（管理）：管理者本人，預覽職務時不行。 */
+export function canBuild() { return store.role === 'admin' && !store.previewRoleId; }
+/** 能不能顯示建置用的按鈕：只在「建置」裡。「使用」與預覽職務時一律隱藏，讓畫面跟成員本人看到的一樣（授權仍在後端）。 */
+export function canManageSchema() { return canBuild() && store.building; }
 export function canEditRecords() { return ['admin', 'editor'].includes(store.role); }
-/** 側欄是否列出資料表與關聯圖：管理者可以（預覽時依該職務）；其他人要職務勾了「也能開資料表」。 */
+/** 能不能開「資料」區：管理者在建置裡可以（預覽時依該職務）；其他人要職務勾了「也能開資料表」（在使用端）。 */
 export function canSeeTables() {
   if (store.previewRoleId) return !!store.jobRoles.find(role => role.id === store.previewRoleId)?.canOpenTables;
-  return store.role === 'admin' || store.canOpenTables;
+  return store.role === 'admin' ? store.building : store.canOpenTables;
 }
 
 export async function loadJobRoles() {

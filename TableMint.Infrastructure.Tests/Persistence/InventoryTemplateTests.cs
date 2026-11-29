@@ -77,24 +77,42 @@ public sealed class InventoryTemplateTests
         Assert.True(N(stapler, "ship_count_90") < 10);
         Assert.Equal(JsonValueKind.Null, stapler.Data.GetProperty("reorder_point").ValueKind);
 
-        // 出貨頁：出貨品項跟著今天的出貨單，直接顯示商品的現有庫存與建議最低庫存；點品項，商品庫存明細跟著那個商品。
+        // 出貨頁是出貨人員的工作畫面：左邊是要出的單（今天與逾期的待出貨，逾期的排前面；已出貨的另外列），
+        // 右邊是選中那張的撿貨單（唯讀摘要＋「標為已出貨」）與品項（庫存從商品表帶來，數量比庫存多的標紅）；沒有建議最低庫存與商品明細。
         var lines = tables.Single(t => t.Name == "出貨明細");
-        var items = shippingPage.Widgets.Single(w => w.Title == "出貨品項");
-        var product = lines.Fields.Single(f => f.FieldKey == "product_id").Id;
-        Assert.Equal([new LinkedColumn(product, products.Fields.Single(f => f.FieldKey == "on_hand").Id),
-            new LinkedColumn(product, products.Fields.Single(f => f.FieldKey == "reorder_point").Id)], items.LinkedColumns);
-        var stock = shippingPage.Widgets.Single(w => w.Title == "商品庫存");
-        Assert.Equal((items.Id, product, products.Id), (stock.FollowWidgetId!.Value, stock.FollowFieldId!.Value, stock.TableId));
         var shipments = tables.Single(t => t.Name == "出貨單");
-        var todayPending = (await records.ListAsync(shipments.Id, new(PageSize: 100, FilterField: "status", FilterValue: "pending"))).Items
-            .Where(r => r.Data.GetProperty("status").GetString() == "pending" && r.Data.GetProperty("ship_date").GetString() == Today())
-            .OrderBy(r => r.Data.GetProperty("ship_no").GetString(), StringComparer.Ordinal).First();
+        Assert.Equal(["要出貨的單", "撿貨單", "今天已出貨", "品項"], shippingPage.Widgets.Select(w => w.Title));
+        var todo = shippingPage.Widgets[0];
+        var pick = shippingPage.Widgets[1];
+        var items = shippingPage.Widgets[3];
+        var product = lines.Fields.Single(f => f.FieldKey == "product_id").Id;
+        var onHand = products.Fields.Single(f => f.FieldKey == "on_hand").Id;
+        Assert.Equal([new LinkedColumn(product, onHand)], items.LinkedColumns);
+        Assert.Equal([new ColumnLabel($"{product:D}/{onHand:D}", "庫存")], items.Labels);
+        Assert.Equal([new ListHighlight(lines.Fields.Single(f => f.FieldKey == "quantity").Id.ToString("D"), "gt", null, $"{product:D}/{onHand:D}")], items.Highlights);
+        Assert.Equal(("summary", todo.Id), (pick.DetailMode, pick.FollowWidgetId!.Value));
+        var markShipped = Assert.Single(pick.Actions!);
+        Assert.Equal(("標為已出貨", shipments.Fields.Single(f => f.FieldKey == "status").Id, "shipped"), (markShipped.Label, markShipped.FieldId, markShipped.Value));
+        Assert.DoesNotContain(shippingPage.Widgets, w => w.TableId == products.Id);
+
         var asShipping = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(shipping.Id));
+        var todoRows = (await asShipping.QueryListAsync(shippingPage.Id, todo.Id, new(), default)).Items;
+        Assert.Equal([Today(-2), Today(), Today()], todoRows.Select(r => r.Data.GetProperty("ship_date").GetString()));
+        var todayPending = todoRows[1];
         Assert.Equal(2, (await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todayPending.Id), default)).TotalCount);
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asWarehouse.QueryListAsync(shippingPage.Id, items.Id, new(todayPending.Id), default))).Code);
+        // 第二張今天的單有碳粉匣 3 個，庫存只有 2 個（出貨頁會標紅）。
+        var tonerLine = (await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todoRows[2].Id), default)).Items
+            .Single(r => r.Lookups!["product_name"] == "碳粉匣");
+        var toner = all.Single(r => r.Data.GetProperty("product_name").GetString() == "碳粉匣");
+        Assert.True(N(tonerLine, "quantity") > N(toner, "on_hand"));
 
-        // 情境一：今天待出貨的單（A4 影印紙 3 箱）改成已出貨，現有庫存跟著減少、近 90 天出貨多一筆。
-        await records.UpdateAsync(shipments.Id, todayPending.Id, new(J(new { status = "shipped" }), todayPending.Version));
+        // 情境一：出貨人員在撿貨單按「標為已出貨」（A4 影印紙 3 箱），現有庫存跟著減少、近 90 天出貨多一筆；倉管按不了。
+        Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() =>
+            asWarehouse.RunActionAsync(shippingPage.Id, pick.Id, markShipped.Id, new(todayPending.Id, todayPending.Version), default))).Code);
+        await asShipping.RunActionAsync(shippingPage.Id, pick.Id, markShipped.Id, new(todayPending.Id, todayPending.Version), default);
+        Assert.Equal(2, (await asShipping.QueryListAsync(shippingPage.Id, todo.Id, new(), default)).TotalCount);
+
         paper = (await records.GetAsync(products.Id, paper.Id))!;
         Assert.Equal(6, N(paper, "on_hand"));
         Assert.Equal(28, N(paper, "ship_count_90"));

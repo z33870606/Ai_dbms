@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { api } from '../api';
-import { canEditRecords, canManageSchema, showToast, store } from '../store';
+import { canEditRecords, canBuild, showToast, store } from '../store';
 const props = defineProps({ table: Object, record: Object, dirty: Boolean });
 const emit = defineEmits(['changed']);
 // 簽核是詳情頁首的一行：狀態＋按鈕。意見只在核准或退回時才出現；歷程在下方「修改紀錄」。
@@ -18,7 +18,7 @@ const lastComment = computed(() => state.value === 'rejected' ? props.record.app
 const blocked = computed(() => busy.value || props.dirty || refreshRequired.value);
 // 撤回：送審的人自己或管理者（後端同規則）。本機免登入時送審者是 local-demo-admin。
 const me = computed(() => store.user?.id || 'local-demo-admin');
-const canWithdraw = computed(() => canEditRecords() && (canManageSchema() || props.record.approval?.history?.findLast(e => e.state === 'pending')?.actor === me.value));
+const canWithdraw = computed(() => canEditRecords() && (canBuild() || props.record.approval?.history?.findLast(e => e.state === 'pending')?.actor === me.value));
 // 狀態已被別人改掉時，這次的核准／退回／重新開啟不再適用。
 watch(state, () => cancelDecision());
 async function decide(action) {
@@ -66,11 +66,11 @@ defineExpose({ hasDraft: () => !!comment.value.trim(), isBusy: () => busy.value 
           <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="transition('submit')">送審</button>
         </template>
         <button v-if="state === 'pending' && canWithdraw && !deciding" type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="transition('withdraw')">撤回</button>
-        <template v-if="state === 'pending' && canManageSchema() && !deciding">
+        <template v-if="state === 'pending' && canBuild() && !deciding">
           <button type="button" class="btn btn-sm btn-mint" :disabled="blocked" @click="decide('approve')">核准</button>
           <button type="button" class="btn btn-sm btn-outline-danger" :disabled="blocked" @click="decide('reject')">退回</button>
         </template>
-        <button v-if="state === 'approved' && canManageSchema() && !deciding" type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="decide('reopen')">重新開啟</button>
+        <button v-if="state === 'approved' && canBuild() && !deciding" type="button" class="btn btn-sm btn-outline-secondary" :disabled="blocked" @click="decide('reopen')">重新開啟</button>
         <button v-if="refreshRequired" type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="refresh">載入最新狀態</button>
       </span>
     </div>

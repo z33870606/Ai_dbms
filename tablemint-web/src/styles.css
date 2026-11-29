@@ -1269,3 +1269,28 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .history-source-link { margin-left: 4px; padding: 0; font-size: 12px; vertical-align: baseline; }
 
 .inbox-slot-note { margin: 6px 0 0 30px; font-size: 12px; color: var(--muted); }
+
+/* 使用與建置分開：建置（管理）時上方標「管理」，右上一鍵回到使用。 */
+.build-badge { padding: 2px 8px; border-radius: 6px; background: #fff6dd; border: 1px solid #f0d98a; color: #7a5a00; font-size: 12px; font-weight: 650; white-space: nowrap; }
+.app-shell.building .appbar { box-shadow: inset 0 -2px 0 #f0d98a; }
+.build-toggle { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+/* 清單標色（例如數量比庫存多）：那一格標紅，整列左邊一條紅線。 */
+.list-block-table tbody tr.flagged { box-shadow: inset 3px 0 0 var(--danger); }
+.list-block-table td.list-flag { color: var(--danger); font-weight: 700; background: #fff1ee; }
+/* 明細的唯讀摘要（例如撿貨單）。 */
+.summary-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px 16px; margin: 0 0 12px; }
+.summary-field dt { color: var(--muted); font-size: 12px; font-weight: 600; }
+.summary-field dd { margin: 2px 0 0; font-size: 15px; overflow-wrap: anywhere; }
+.summary-calc { all: unset; cursor: pointer; border-bottom: 1px dashed var(--line-strong); }
+.summary-calc:focus-visible { outline: 2px solid var(--mint-dark); outline-offset: 2px; border-radius: 3px; }
+.summary-field .form-source { display: block; margin-top: 2px; color: var(--muted); font-size: .8rem; line-height: 1.35; }
+.summary-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dash-editor-labels { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 12px; }
+.dash-label-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.dash-label-row > span { flex: 0 0 auto; max-width: 50%; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.area-tabs { min-width: 0; overflow-x: auto; }
+.area-tab { white-space: nowrap; flex: 0 0 auto; }
+@media (max-width: 1280px) { .app-shell.building .appbar-help span, .app-shell.building .appbar .user-chip > span:not(.user-avatar) { display: none; } }
+.demo-identity { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; border-radius: 8px; background: #fff6dd; border: 1px dashed #e0c25c; font-size: 12px; color: #7a5a00; white-space: nowrap; }
+.demo-identity select { width: auto; min-width: 0; font-size: 12px; padding-top: 2px; padding-bottom: 2px; }
+@media (max-width: 1280px) { .demo-identity > span { display: none; } }

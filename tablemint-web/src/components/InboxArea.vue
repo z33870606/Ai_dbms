@@ -6,10 +6,11 @@ import { actionTitle, buildChoices, canRemember, markEvidence, missing, openDeci
 
 // 收件匣：貼上客戶的訊息 → 系統整理成「對既有訂單的變更提案」→ 人選好、看過試寫結果 → 確認才寫進帳本。
 // 判斷目前由「模擬 AI（規則）」做，畫面照實寫出；寫入一律走後端一般的驗證、版本與交易。
-const props = defineProps({ itemId: { type: String, default: '' }, settings: { type: Object, required: true } });
+// mode：messages＝使用端的收件匣；rules＝建置端的「說法規則」（管理者整理系統記住的說法）。
+const props = defineProps({ itemId: { type: String, default: '' }, settings: { type: Object, required: true }, mode: { type: String, default: 'messages' } });
 const emit = defineEmits(['select', 'open-record']);
 
-const tab = ref('messages');
+const tab = computed(() => props.mode === 'rules' ? 'rules' : 'messages');
 const filter = ref('pending');
 const items = ref([]), loading = ref(false), loadError = ref('');
 const current = ref(null), picks = reactive({}), preview = ref(null), previewing = ref(false), busy = ref(false), problem = ref(null);
@@ -132,16 +133,12 @@ const number = value => value == null ? '（空白）' : String(Number(value));
 
 watch(() => props.itemId, id => open(id));
 watch(filter, loadItems);
-watch(tab, value => { if (value === 'rules') loadRules(); });
-onMounted(async () => { await loadItems(); if (props.itemId) await open(props.itemId); });
+
+onMounted(async () => { if (tab.value === 'rules') { await loadRules(); return; } await loadItems(); if (props.itemId) await open(props.itemId); });
 </script>
 
 <template>
   <section class="inbox-area" aria-label="收件匣">
-    <div class="inbox-tabs" role="tablist">
-      <button type="button" role="tab" :aria-selected="tab === 'messages'" :class="{ active: tab === 'messages' }" @click="tab = 'messages'">訊息</button>
-      <button type="button" role="tab" :aria-selected="tab === 'rules'" :class="{ active: tab === 'rules' }" @click="tab = 'rules'">說法規則</button>
-    </div>
 
     <div v-if="tab === 'messages'" class="inbox-grid">
       <div class="inbox-side">
@@ -338,7 +335,8 @@ onMounted(async () => { await loadItems(); if (props.itemId) await open(props.it
             <td>{{ rule.targetLabel }} <small class="text-secondary">{{ rule.targetTable }}</small></td>
             <td>{{ scopeText(rule) }}</td>
             <td class="small text-secondary">{{ rule.createdBy || '' }} {{ time(rule.createdAt) }}
-              <button v-if="rule.sourceItemId" type="button" class="btn btn-sm btn-link p-0 ms-1" @click="tab = 'messages'; emit('select', rule.sourceItemId)">來自哪則訊息</button>
+              <button v-if="rule.sourceItemId" type="button" class="btn btn-sm btn-link p-0 ms-1" @click="emit('select', rule.sourceItemId)">來自哪則訊息</button>
+
             </td>
             <td class="text-end"><button v-if="canEdit" type="button" class="btn btn-sm btn-outline-danger" @click="deleteRule(rule)">刪除</button></td>
           </tr>

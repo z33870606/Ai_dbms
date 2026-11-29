@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { api } from '../api';
-import { canManageSchema, confirmAction, isAdmin, showToast, store } from '../store';
+import { canBuild, canManageSchema, confirmAction, showToast, store } from '../store';
 import { fetchRecordNames } from '../linkNames';
 import { chartTypes, MAX_WIDGETS, nextSize, sizeNames, widgetProblem, describeWidget } from '../dashboard';
 import { rememberDashboard, updateDashboard } from '../dashboardSave';
@@ -13,9 +13,10 @@ import DetailBlock from './DetailBlock.vue';
 import ModalDialog from './ModalDialog.vue';
 
 // 一個頁面：由區塊組成（數字卡、長條圖、清單、明細）。清單點一筆，跟著它的明細與清單就換成那筆的資料。
+// 使用時（所有人，含管理者）只有區塊本身；管理者按「編輯這一頁」進建置，才出現新增區塊、給誰看、區塊的條件說明與調整按鈕。
 // 管理者的每個動作（加區塊、修改、排序、寬度、移除、改名、誰看得到）都直接保存（dashboardSave.updateDashboard，409 以最新版本重做）。
 const props = defineProps({ pageId: { type: String, required: true }, previewRoleId: { type: String, default: '' } });
-const emit = defineEmits(['saved', 'deleted', 'open-record', 'preview', 'open-members']);
+const emit = defineEmits(['saved', 'deleted', 'open-record', 'preview', 'open-members', 'edit', 'done']);
 const page = ref(null), loading = ref(true), loadError = ref(''), forbidden = ref(false);
 const results = ref({}), computing = ref(false), revision = ref(0);
 const saving = ref(false), editorTarget = ref(null), menuOpen = ref(false), rolesOpen = ref(false), roleDraft = ref([]);
@@ -113,6 +114,13 @@ function loaded(widget, items) {
   selection.value = { ...selection.value, [widget.id]: items[0]?.id || '' };
 }
 function openRecord(widget, recordId) { emit('open-record', { tableId: widget.tableId, recordId }); }
+// 清單標紅的列數（例如品項數量比庫存多）。明細上的按鈕按下前，提醒跟著同一個清單的其他清單有標紅。
+const flagged = ref({});
+function detailWarning(widget) {
+  if (!widget.followWidgetId) return '';
+  const lists = widgets.value.filter(w => w.type === 'list' && w.id !== widget.id && w.followWidgetId === widget.followWidgetId && (flagged.value[w.id] === null || flagged.value[w.id] > 0));
+  return lists.map(w => flagged.value[w.id] === null ? `「${w.title}」還在讀取` : `「${w.title}」有 ${flagged.value[w.id]} 項標紅`).join('、');
+}
 
 // ---- 直接保存 ----
 async function change(run, done = '') {
@@ -221,7 +229,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
         <button v-if="canManage" type="button" class="dash-audience" @click="openRoles">給：{{ audience }}</button>
         <div class="dash-toolbar-actions">
           <span v-if="saving" class="dash-draft-note" role="status">儲存中…</span>
-          <label v-if="isAdmin() && store.jobRoles.length" class="dash-preview">
+          <label v-if="canManage && store.jobRoles.length" class="dash-preview">
             <span class="visually-hidden">以職務預覽</span>
             <select class="form-select" :value="previewRoleId" aria-label="以職務預覽" @change="emit('preview', $event.target.value)">
               <option value="">管理者（全部）</option>
@@ -229,6 +237,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
             </select>
           </label>
           <button type="button" class="btn btn-outline-secondary" :disabled="loading || computing" @click="revision++">{{ computing ? '計算中…' : '重新整理' }}</button>
+          <button v-if="!canManage && canBuild()" type="button" class="btn btn-outline-secondary" @click="emit('edit')"><AppIcon name="pencil" /> 編輯這一頁</button>
           <template v-if="canManage">
             <button type="button" class="btn btn-mint" :disabled="saving || widgets.length >= MAX_WIDGETS || !store.tables.length" @click="editorTarget = { widget: null }">＋ 新增區塊</button>
             <div class="dash-more">
@@ -239,6 +248,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
                 <button type="button" role="menuitem" class="text-danger" @click="removePage">刪除這個頁面</button>
               </div>
             </div>
+            <button type="button" class="btn btn-mint" :disabled="saving" @click="emit('done')"><AppIcon name="check" /> 完成編輯</button>
           </template>
         </div>
       </header>
@@ -250,7 +260,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
       <div v-else class="dash-grid">
         <template v-for="(widget, i) in widgets" :key="widget.id">
           <DashboardWidget v-if="widget.type === 'kpi' || widget.type === 'bar'" :widget="widget" :table="tableOf(widget.tableId)"
-            :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" :names="filterNames" @retry="compute">
+            :result="results[widget.id]" :loading="computing && !results[widget.id]" :problem="widgetProblem(widget, store.tables)" :names="filterNames" :show-meta="canManage" @retry="compute">
             <template v-if="canManage" #actions>
               <div class="dash-card-actions">
                 <button type="button" class="btn btn-sm btn-light" :aria-label="`修改「${widget.title}」`" title="修改" :disabled="saving" @click="editorTarget = { widget }"><AppIcon name="pencil" :size="14" /></button>
@@ -272,13 +282,15 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
                 <button type="button" class="btn btn-sm btn-light" :aria-label="`移除「${widget.title}」`" title="移除" :disabled="saving" @click="removeWidget(widget)"><AppIcon name="x" :size="14" /></button>
               </div>
             </header>
-            <p class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title, filterNames, followLink(widget)?.label) || '資料表已刪除' }}</p>
+            <p v-if="canManage" class="dash-card-meta">{{ describeWidget(widget, tableOf(widget.tableId), widgetById(widget.followWidgetId)?.title, filterNames, followLink(widget)?.label) || '資料表已刪除' }}</p>
             <p v-if="widgetProblem(widget, store.tables)" class="dash-state dash-error" role="alert">{{ widgetProblem(widget, store.tables) }}</p>
             <ListBlock v-else-if="widget.type === 'list'" :page-id="page.id" :widget="widget" :table="tableOf(widget.tableId)"
               :following="!!widget.followWidgetId" :follow-record-id="followRecord(widget)" :selected-id="selection[widget.id] || ''" :revision="revision"
-              @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" />
-            <DetailBlock v-else :ref="el => el ? detailRefs.set(widget.id, el) : detailRefs.delete(widget.id)"
-              :table-id="widget.tableId" :record-id="detailRecord(widget)" :empty-text="detailEmpty(widget)" @changed="revision++" @open-source="emit('open-record', $event)" />
+              @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" @flagged="flagged = { ...flagged, [widget.id]: $event }" />
+            <DetailBlock v-else :ref="el => el ? detailRefs.set(widget.id, el) : detailRefs.delete(widget.id)" :page-id="page.id" :widget="widget" :editing="canManage"
+              :table-id="widget.tableId" :record-id="detailRecord(widget)" :empty-text="detailEmpty(widget)" :warning="detailWarning(widget)" :revision="revision"
+              @changed="revision++" @open-source="emit('open-record', $event)" @open-record="emit('open-record', $event)" />
+
           </article>
         </template>
       </div>

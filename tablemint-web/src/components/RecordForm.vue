@@ -16,6 +16,8 @@ const props = defineProps({
   readonly: { type: Boolean, default: false },
   busy: Boolean,
   preview: { type: Boolean, default: false },
+  // 頁面上使用時的精簡版：算式點數字才出現，不列「連到這筆的…」清單（只留子表格）。
+  simple: { type: Boolean, default: false },
 });
 const emit = defineEmits(['save', 'close', 'open-source', 'synced', 'schema-changed']);
 const subtableRefs = ref([]);
@@ -26,8 +28,10 @@ const children = computed(() => {
   if (props.preview) return [];
   const tables = listWorkspaceTables(store.tables, store.tableCache);
   // 新資料還沒存時，只顯示明細（可先填草稿）；「連到這筆的資料」存檔後才可能有。
-  return subtablesOf(props.table, tables).filter(child => child.linkField.isDetail || props.record?.id);
+  return subtablesOf(props.table, tables).filter(child => child.linkField.isDetail || (props.record?.id && !props.simple));
 });
+const shownSource = reactive({});
+const sourceVisible = field => !!explanations.value[field.id] && (!props.simple || shownSource[field.id]);
 
 const fields = computed(() => props.table.fields.filter(field => field.isActive));
 const layout = computed(() => layoutItems(props.table));
@@ -335,14 +339,18 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
         :disabled="readonly || locked || busy"
         @open="openLink(field)" />
       <template v-else-if="field.type === 'lookup' || field.type === 'formula'">
+        <button v-if="simple && explanations[field.id]" type="button" class="form-control lookup-value text-start" :aria-expanded="String(!!shownSource[field.id])"
+          title="點一下看怎麼算" @click.prevent="shownSource[field.id] = !shownSource[field.id]">{{ fixedNumber(field, values[field.fieldKey]) || '—' }}</button>
         <input
+          v-else
           class="form-control lookup-value"
           :value="field.type === 'formula' ? fixedNumber(field, values[field.fieldKey]) : (lookupText[field.fieldKey] || '')"
           disabled
           readonly
           tabindex="-1"
           aria-readonly="true">
-        <small v-if="explanations[field.id]" class="form-source">＝ {{ explanations[field.id].text }}<template v-if="explanations[field.id].steps"><br>{{ explanations[field.id].steps }}</template></small>
+        <small v-if="sourceVisible(field)" class="form-source">＝ {{ explanations[field.id].text }}<template v-if="explanations[field.id].steps"><br>{{ explanations[field.id].steps }}</template></small>
+
       </template>
       <input
         v-else

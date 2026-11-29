@@ -19,7 +19,7 @@ public static partial class TemplateCatalog
         return new(
             "inventory",
             "進銷存",
-            "供應商、商品、出貨、進貨；庫存由進出貨自動計算，並從近 90 天的出貨算出建議最低庫存與還能撐幾天。範例是依套用當天推算約 6 個月的模擬資料（非真實公司）。附倉管、出貨兩個職務與總覽、倉管頁、出貨頁，以及可以貼上客戶 LINE 訊息的收件匣。",
+            "供應商、商品、出貨、進貨；庫存由進出貨自動計算，並從近 90 天的出貨算出建議最低庫存與還能撐幾天。範例是依套用當天推算約 6 個月的模擬資料（非真實公司）。附倉管、出貨兩個職務與總覽、倉管頁、出貨頁（撿貨單，庫存不夠的標紅），以及可以貼上客戶 LINE 訊息的收件匣。",
             "products",
             [
                 new("suppliers", "供應商",
@@ -134,16 +134,23 @@ public static partial class TemplateCatalog
                     new("purchases", "list", "待到貨的進貨單", Filters: [new("status", "eq", "pending")], Size: "medium",
                         Sorts: [new("po_date")], Columns: ["po_no", "supplier_id", "po_date", "item_count"]),
                 ]),
+                // 出貨人員的工作：今天要出哪幾張 → 這張出什麼 → 夠不夠 → 出完標記。
+                // 左邊是要出的單（今天與逾期的待出貨；已出貨的另外列），右邊是選中那張的撿貨單與品項，數量比庫存多的標紅。
                 new("出貨頁", ["出貨"],
                 [
-                    new("shipments", "list", "今天的出貨單", Filters: [new("ship_date", "eq", "today")], Size: "medium", Key: "today",
-                        Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id", "status", "item_count"]),
-                    // 第一列：選出貨單、看它的品項與庫存（庫存從商品表帶來，出貨明細不必為了顯示加帶入欄）。
-                    new("lines", "list", "出貨品項", Size: "medium", Key: "items", Follow: "today", FollowField: "shipment_id",
-                        Columns: ["product_id", "quantity"], Linked: [new("product_id", "on_hand"), new("product_id", "reorder_point")]),
-                    // 第二列：改出貨單（例如改成已出貨）；點一個品項，右邊是那個商品。
-                    new("shipments", "detail", "出貨單明細", Size: "wide", Follow: "today"),
-                    new("products", "detail", "商品庫存", Size: "small", Follow: "items", FollowField: "product_id"),
+                    new("shipments", "list", "要出貨的單", Filters: [new("ship_date", "lte", "today"), new("status", "eq", "pending")], Size: "small", Key: "todo",
+                        Sorts: [new("ship_date"), new("ship_no")], Columns: ["ship_no", "customer_id", "ship_date", "item_count"],
+                        Labels: new Dictionary<string, string> { ["ship_no"] = "單號", ["ship_date"] = "日期", ["item_count"] = "品項" }),
+                    new("shipments", "detail", "撿貨單", Size: "wide", Follow: "todo", Summary: true,
+                        Columns: ["customer_id", "customer_phone", "customer_address", "ship_date", "ship_no"],
+                        Labels: new Dictionary<string, string> { ["customer_address"] = "地址", ["ship_no"] = "單號" },
+                        Actions: [new("標為已出貨", "status", "shipped")]),
+                    new("shipments", "list", "今天已出貨", Filters: [new("ship_date", "eq", "today"), new("status", "eq", "shipped")], Size: "small",
+                        Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id"], Labels: new Dictionary<string, string> { ["ship_no"] = "單號" }),
+                    new("lines", "list", "品項", Size: "wide", Key: "items", Follow: "todo", FollowField: "shipment_id",
+                        Columns: ["product_id", "quantity", "note"], Linked: [new("product_id", "on_hand")],
+                        Labels: new Dictionary<string, string> { ["product_id/on_hand"] = "庫存" },
+                        Highlights: [new("quantity", "gt", Compare: "product_id/on_hand")]),
                 ]),
             ],
             Inbox: new("customers", "name",
@@ -305,9 +312,10 @@ public static partial class TemplateCatalog
                 }
             }
 
-            // 還沒出的單不扣庫存：今天兩張、逾期一張、明天一張。
+            // 還沒出的單不扣庫存：今天兩張（第二張的碳粉匣比庫存多，出貨頁會標紅）、逾期一張、明天一張。
             Shipment(0, "pending", ("paper", 3), ("pen", 2));
-            Shipment(0, "pending", ("sticky", 4));
+            Shipment(0, "pending", ("sticky", 4), ("toner", 3));
+
             Shipment(-2, "pending", ("stapler", 1));
             Shipment(1, "pending", ("folder", 10));
 

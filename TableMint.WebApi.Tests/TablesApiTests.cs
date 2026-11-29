@@ -983,7 +983,120 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Page_buttons_need_edit_permission_and_change_only_the_configured_field()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var viewer = factory.CreateClient();
+        using var editor = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        viewer.DefaultRequestHeaders.Add("X-Test-User", "viewer-vic");
+        editor.DefaultRequestHeaders.Add("X-Test-User", "editor-eve");
+        await FirstWorkspaceIdAsync(viewer);
+        await FirstWorkspaceIdAsync(editor);
+        var customer = await CreateCustomerAsync(alice, "王小明", "台北市中山路");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        var table = await alice.GetFromJsonAsync<JsonElement>($"/api/tables/{customer.TableId}");
+        var added = await alice.PostAsJsonAsync($"/api/tables/{customer.TableId}/fields", new
+        {
+            fieldKey = "status", label = "狀態", type = "singleSelect", required = false, expectedVersion = table.GetProperty("version").GetInt32(),
+            options = new[] { new { value = "open", label = "待處理", isActive = true }, new { value = "done", label = "完成", isActive = true } },
+        });
+        Assert.Equal(HttpStatusCode.OK, added.StatusCode);
+        var fields = (await added.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("fields").EnumerateArray().ToArray();
+        Guid FieldId(string key) => fields.Single(f => f.GetProperty("fieldKey").GetString() == key).GetProperty("id").GetGuid();
+        var (listId, detailId, actionId) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var widgets = new object[]
+        {
+            new { id = listId, type = "list", title = "客戶", tableId = customer.TableId, metric = "count", size = "small" },
+            new
+            {
+                id = detailId, type = "detail", title = "摘要", tableId = customer.TableId, metric = "count", size = "wide", followWidgetId = listId,
+                detailMode = "summary", visibleFieldIds = new[] { FieldId("name"), FieldId("status") },
+                actions = new[] { new { id = actionId, label = "標為完成", fieldId = FieldId("status"), value = "done" } },
+            },
+        };
+        var create = await alice.PostAsJsonAsync("/api/dashboards", new { name = "工作", widgets });
+        Assert.Equal(HttpStatusCode.OK, create.StatusCode);
+        var dashboardId = (await create.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        foreach (var (client, role) in new[] { (viewer, "viewer"), (editor, "editor") })
+        {
+            var invite = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role });
+            var token = (await invite.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+            Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync("/api/invitations/accept", new { token })).StatusCode);
+            client.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        }
+        var record = await alice.GetFromJsonAsync<JsonElement>($"/api/tables/{customer.TableId}/records/{customer.RecordId}");
+        var body = new { recordId = customer.RecordId, expectedVersion = record.GetProperty("version").GetInt32() };
+        var url = $"/api/dashboards/{dashboardId}/widgets/{detailId}/actions/{actionId}";
+
+        // 只能看的人按不了；可編輯的人按了只改設定好的欄位（狀態＝完成），走一般的版本檢查。
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsJsonAsync(url, body)).StatusCode);
+        var done = await editor.PostAsJsonAsync(url, body);
+        Assert.Equal(HttpStatusCode.OK, done.StatusCode);
+        var saved = (await done.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.Equal("done", saved.GetProperty("status").GetString());
+        Assert.Equal("王小明", saved.GetProperty("name").GetString());
+        var stale = await editor.PostAsJsonAsync(url, body);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("record_version_conflict", await ProblemCodeAsync(stale));
+        Assert.Equal(HttpStatusCode.NotFound, (await editor.PostAsJsonAsync($"/api/dashboards/{dashboardId}/widgets/{detailId}/actions/{Guid.NewGuid()}", body)).StatusCode);
+        // 使用端的「資料」只給改資料，不給改結構：可編輯的人直接呼叫改結構的 API 會被拒絕（管理者才行）。
+        var schema = await alice.GetFromJsonAsync<JsonElement>($"/api/tables/{customer.TableId}");
+        var addField = await editor.PostAsJsonAsync($"/api/tables/{customer.TableId}/fields", new { fieldKey = "memo", label = "備註", type = "text", required = false, expectedVersion = schema.GetProperty("version").GetInt32() });
+        Assert.Equal(HttpStatusCode.Forbidden, addField.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.PatchAsJsonAsync($"/api/tables/{customer.TableId}", new { name = "改名", expectedVersion = schema.GetProperty("version").GetInt32() })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Demo_identities_are_real_members_and_only_admins_can_add_them_in_the_verify_mode()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        alice.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        Assert.True((await alice.GetFromJsonAsync<JsonElement>("/api/auth/config")).GetProperty("demoIdentities").GetBoolean());
+        Assert.Equal(HttpStatusCode.OK, (await alice.PostAsJsonAsync("/api/job-roles", new { name = "出貨" })).StatusCode);
+
+        var ensured = await alice.PostAsync("/api/demo/identities", null);
+        Assert.Equal(HttpStatusCode.OK, ensured.StatusCode);
+        Assert.All((await ensured.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray(), identity => Assert.True(identity.GetProperty("ready").GetBoolean()));
+
+        // 切成業務：是這個工作區的可編輯成員，職務是「出貨」（依名稱對到）；不能再加示範身分（只限管理者）。
+        using var sales = factory.CreateClient();
+        sales.DefaultRequestHeaders.Add("X-Test-User", "demo-sales");
+        sales.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        var me = await sales.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.Equal("editor", me.GetProperty("roles")[0].GetString());
+        Assert.Equal("出貨", me.GetProperty("jobRoles")[0].GetProperty("name").GetString());
+        Assert.Equal(HttpStatusCode.Forbidden, (await sales.PostAsync("/api/demo/identities", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await sales.GetAsync("/api/demo/identities")).StatusCode);
+        // 再按一次不會重複加人。
+        Assert.Equal(HttpStatusCode.OK, (await alice.PostAsync("/api/demo/identities", null)).StatusCode);
+        Assert.Equal(3, (await alice.GetFromJsonAsync<JsonElement>($"/api/workspaces/{workspaceId}/members")).GetArrayLength());
+    }
+
+    [Fact]
+    public async Task Demo_identities_do_not_exist_when_sign_in_is_required()
+    {
+        await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Development");
+            builder.UseSetting("Authentication:BypassAuth", "false");
+            builder.UseSetting("Authgear:Enabled", "true");
+        });
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        client.DefaultRequestHeaders.Add("X-Test-User", "demo-sales");
+
+        Assert.False((await client.GetFromJsonAsync<JsonElement>("/api/auth/config")).GetProperty("demoIdentities").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/demo/identities", null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/demo/identities")).StatusCode);
+    }
+
+    [Fact]
     public async Task Column_totals_are_readable_by_viewers_and_only_accept_number_fields_in_the_workspace()
+
     {
         await using var factory = new WorkspaceApiFactory();
         using var alice = factory.CreateClient();
@@ -2378,7 +2491,9 @@ public sealed class TablesApiTests
                 .First(access => access.WorkspaceId == invitation.WorkspaceId)
                 .WorkspaceName;
             var access = new WorkspaceAccess(invitation.WorkspaceId, name, invitation.Role);
-            workspaces[userId].Add(access);
+            // 與 PostgreSQL 相同：還沒登入過的人（例如驗證環境的示範身分）也能直接接受邀請。
+            if (!workspaces.TryGetValue(userId, out var memberships)) workspaces[userId] = memberships = [];
+            memberships.Add(access);
             RememberDisplayName(userId, invitation.WorkspaceId, displayName);
             return Task.FromResult(access);
         }

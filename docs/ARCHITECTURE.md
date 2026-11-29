@@ -69,7 +69,7 @@ flowchart TB
 - **確認**：`POST items/{id}/confirm` 在同一個交易裡取鎖、核對訊息版本與狀態、重新組計畫（改單的明細版本與分析時不同、訂單已不是未出貨就回 409 `inbox_stale`）、寫入、存規則、把訊息標成已寫入並記下寫了哪些資料（`Written`）。寫入時 `ChangeAmbient.Use("inbox", "inbox:{訊息 Id}")`，所以 `record_changes` 的來源是「收件匣」、`SourceRef` 連回這則訊息；連鎖重算也帶同一個出處。
 - **別名規則**：`inbox_alias_rules`（說法 → 任一張表的某筆資料，可限定某個往來對象；同說法、同表、同範圍只留一條）。人在提案上選定品項並勾「記住」時，於確認的交易內存下；找候選時先套這個對象的規則，再套全部適用的。`GET/DELETE api/inbox/rules`。
 - **權限**：看收件匣與規則要 ReadData；貼上、重新分析、試寫、確認、不處理、刪規則要 EditRecords；設定要 ManageSchema。所有寫入走一般的批次寫入，不另開捷徑。
-- **前端**：上方「收件匣」區（工作區有設定才出現，`#inbox`、`#inbox-{Id}`），`InboxArea.vue` 與純邏輯 `inbox.js`；修改紀錄的「收件匣（看原始訊息）」連回那一則。
+- **前端**：使用端上方「收件匣」區（工作區有設定才出現，`#inbox`、`#inbox-{Id}`）；「說法規則」在建置端（`#rules`，同一個 `InboxArea` 以 `mode="rules"` 顯示），`InboxArea.vue` 與純邏輯 `inbox.js`；修改紀錄的「收件匣（看原始訊息）」連回那一則。
 - **限制**：批次寫入沒有刪除，所以「只取消某一項」不提議（會提問）；新單號沿用既有單號格式取最大值加一（只看最近 5000 張、不含回收區）；沒有照片、附件與真正的模型。
 
 ### 應用範本中心
@@ -221,7 +221,7 @@ Link 欄位另有 `fields.IsDetail`（API 欄位 `isDetail`）：true 表示「�
 
 - `WorkspaceResolutionMiddleware` 依 `X-Workspace-Id` 確認登入者是成員並取出角色；所有 repository 查詢都帶 `TenantId`，用已知 Id 也讀不到別的工作區。
 - 權限在伺服器端檢查；前端隱藏按鈕只是體驗，不是防線。
-- 本機展示模式（`Authgear:Enabled=false`）沒有登入，所有人共用預設工作區；`LocalWorkspaceMiddleware` 讓沒有身分的請求當 admin。驗證環境另開 `Authentication:BypassAuth`（只限 Development／Testing）：`X-Test-User` 標頭或同名 Cookie 決定身分，並和正式登入一樣走 `WorkspaceResolutionMiddleware`（`X-Workspace-Id` 切換、可建立多個工作區）；啟動時把預設身分 `test-system-user` 補成預設工作區的管理者，並把那個工作區當成他的個人工作區。`/api/auth/config` 回 `workspaces: true` 讓前端列出工作區。只能用於本機展示與驗證。
+- 本機展示模式（`Authgear:Enabled=false`）沒有登入，所有人共用預設工作區；`LocalWorkspaceMiddleware` 讓沒有身分的請求當 admin。驗證環境另開 `Authentication:BypassAuth`（只限 Development／Testing）：`X-Test-User` 標頭或同名 Cookie 決定身分，並和正式登入一樣走 `WorkspaceResolutionMiddleware`（`X-Workspace-Id` 切換、可建立多個工作區）；啟動時把預設身分 `test-system-user` 補成預設工作區的管理者，並把那個工作區當成他的個人工作區。`/api/auth/config` 回 `workspaces: true` 讓前端列出工作區。只能用於本機展示與驗證。**示範身分**（2026-11-29）：`VerifyMode(bypassAuth)` 決定 `/api/auth/config` 的 `demoIdentities` 與 `DemoIdentitiesController` 是否開放；POST 以一般的邀請＋接受把 `demo-sales`（可編輯，職務「出貨」）、`demo-warehouse`（可編輯，職務「倉管」）加進目前工作區（職務依名稱對到，沒有就不給），前端右上「示範身分」設定同名 Cookie 後重新整理；老闆＝預設身分（清掉 Cookie）。正式環境 BypassAuth 不能開（Program 啟動檢查），所以選單不出現、端點沒有身分就 401。
 - **刪除工作區**（`PostgresWorkspaceProvisioner`）：只有該工作區管理者，個人工作區不能刪（409 `personal_workspace_delete`）。刪除只設 `DeletedAt`，之後 `ListAsync`／`GetAccessAsync`／接受邀請都當它不存在，所以所有 API 都回 403。永久刪除限已刪除的工作區，`name` 要與名稱相同（400 `workspace_name_mismatch`），在一個交易裡依序刪自動化紀錄與規則、修改紀錄、匯入收據、檢視、頁面、資料、欄位（先斷開互相參照）、資料表，最後刪工作區列，成員、邀請、職務、常用欄位隨外鍵 cascade。
 
 **職務與頁面權限**（與上表的權限等級分開）：權限等級管能改什麼，職務管看得到哪些頁面；一個成員一個權限等級、可有多個職務。`DashboardManagement` 以 `IPageViewerContext`（WebApi `CurrentPageViewer`：admin 看全部；其他人讀 `workspace_member_job_roles`）判斷：`GET /api/dashboards` 只列看得到的頁面；`GET /{id}`、`POST /{id}/data`、`POST /{id}/widgets/{widgetId}/records` 看不到回 403 `page_forbidden`；編輯中預覽的 `POST /api/dashboards/data` 改為 ManageSchema。職務的「也能開資料表」只決定前端側欄是否列出資料表與關聯圖。**頁面權限不是資料安全**：成員仍可經資料表 API 讀取工作區資料，資料範圍待「成員」欄位類型。
@@ -280,6 +280,9 @@ PUT    /api/dashboards/{id}                         { name, widgets, roleIds?, e
 DELETE /api/dashboards/{id}?expectedVersion=
 POST   /api/dashboards/{id}/data                    已保存頁面的數字卡與長條圖
 POST   /api/dashboards/{id}/widgets/{widgetId}/records   清單區塊 { followRecordId?, page, pageSize }
+POST   /api/dashboards/{id}/widgets/{widgetId}/actions/{actionId}   唯讀摘要上的按鈕 { recordId, expectedVersion }（EditRecords；先查頁面權限）
+GET    /api/demo/identities                         驗證環境的示範身分（只有 BypassAuth 才有，否則 404；登入模式沒有身分直接 401）
+POST   /api/demo/identities                         管理者把業務、倉管加進目前工作區（ManageSchema；同上只限驗證環境）
 POST   /api/dashboards/data                         編輯中的區塊預覽（ManageSchema）
 GET    /api/job-roles                               職務清單（ReadData）
 POST   /api/job-roles                               { name, canOpenTables }（ManageSchema）
@@ -296,6 +299,7 @@ PUT    /api/workspaces/{id}/members/{userId}/job-roles   { jobRoleIds } 整組�
 |---|---|---|
 | 殼層 | `App.vue`、`store.js`、`api.js`、`fieldTypes.js` | 登入、工作區、對話框與提示（錯誤提示較久且可關閉）、帶 token 的 HTTP、欄位類型白話名稱 |
 | 格線 | `RecordList`、`DataGrid`、`GridEditor`、`PastePreview`；純邏輯 `grid.js` | 選取、鍵盤、格子編輯、同筆依序儲存、衝突處理、貼上預覽、欄寬。表頭拖拉（主格線 `canReorder`）emit `reorder` → ViewPanel.moveBefore，改的是顯示欄位順序（選了檢視就是檢視的修改）。中文輸入法：選取格收到 `Process` 鍵時把焦點移到蓋在格子上的 `.grid-ime` 接字框，compositionend 後以那段文字開 GridEditor（`typed` 時游標在最後）。新增列 Enter 跳下一格、最後一格建立；未建立的新增列經 `hasPendingRow` → RecordList.hasViewDraft 參與離表確認；換表時 scrollLeft 歸零 |
+| 使用與建置 | `App.vue`（`usingView`）、`store.js`（`building`、`canBuild()`、`canManageSchema()`、`canSeeTables()`） | 2026-11-28 決策：所有人預設在「使用」（頁面、收件匣；職務勾「也能開資料表」的成員另有「資料」），管理者按右上「管理」或頁面「編輯這一頁」進「建置」（頁面編輯、資料、流程、成員、說法規則），「離開管理」／「完成編輯」回來。`canBuild()`＝管理者且沒在預覽；`canManageSchema()`＝`canBuild() && building`，所以所有建置按鈕（新增區塊、區塊工具列、調整版面、欄名選單的結構項目、新增欄位）在使用端自動隱藏；簽核的核准／退回與建立工作區用 `canBuild()`（屬於使用）。`canSeeTables()`：管理者只在建置裡、其他人看職務的 canOpenTables。網址 `#page-`＝使用、`#edit-page-`＝建置裡編輯這一頁，`#table-`／`#relations`／`#flow-`／`#members`／`#rules` 也是建置；`route()` 依網址還原模式。預覽職務時照那個職務的使用端顯示，「結束預覽」回到建置的同一頁。工作區一個頁面都沒有時管理者直接進建置。授權一律在後端 |
 | 結構 | 不分模式（2026-11-27）：App 上方四區「頁面／資料／流程／成員」（`area`，hash `#page-`／`#table-`／`#relations`／`#flow-`／`#members`），「資料」與「流程」上方是 `TableTabs`（每張表一個分頁，子表格排在上層後面；目前那張的 ▾ 是資料表選單：改名稱〔PATCH tables name〕、匯入、匯出、回收區、規則與簽核、刪除），右邊「新增資料表」「關聯圖」。`TableWorkspace` 只是左側檢視（`#views-side`，ViewPanel 以 `Teleport defer` 放入）加 `RecordList`。欄位的事都在 DataGrid 欄名選單：排序、篩選、分組、隱藏這欄，管理者另有欄位設定、設為名稱欄、不顯示合計、刪除欄位；新增欄位只有表頭最右「＋」（選單以問題描述類型），AddFieldDialog 依入口帶入的類型開對應精靈。名稱欄＝`displayFieldOf`（沒設定時第一個文字欄），`columns.pinNameField` 固定在第一欄、一定顯示、不能拖動，欄名標 ★，取代「代表一筆資料的欄位」設定（後端仍是 `displayFieldId`）。管理者在「全部資料」拖表頭時（`columns.moveIdBefore`）呼叫 fields/reorder 改整張表的欄位順序，選了檢視時改檢視、其他人改自己的顯示順序；原「欄位清單」分頁移除。「流程」區是選定資料表的 AutomationPanel（App `flowRef` 的草稿與忙碌狀態納入離開檢查）。圖示統一用 `AppIcon`（16×16 線條，取代 ⤢ ↗ ▤ ⋯ ✎ ⇔）。`BatchFieldForm`、`FieldDraftRows`、`RelationWizard`、`DetailWizard`、`FieldSettingsDialog`；純邏輯 `fieldBatch.js`、`tableRelations.js` | 批次建欄、關聯精靈、子表格精靈、欄位設定（連結欄寫出對象並補勾自動帶入，走 fields/batch）|
 | 計算欄 | `RecordList` 持有計算狀態 → `GridFormulaBar`（格線上方「名稱 = 算式」）與 `DataGrid`（`calc` prop：可點表頭、結果欄）；欄位設定仍用 `FormulaEditor`；純邏輯 `formulaText.js` | 名稱與識別碼互轉、× ÷ 與 * / 互轉、代入過程文字、呼叫伺服器預覽（帶目前頁面 recordIds）。計算列下方依 `subtablesOf` 列出子表格（isDetail）的數字／公式欄與筆數：已有同樣加總欄就放入；新欄算式空白時以 `rollupLinkFieldId／rollupSourceFieldId` 建加總欄；否則 `RecordList.addRollupForCalc` 先走新增欄位 API 補加總欄再放入（加總先算，算式可引用） |
 | 使用說明與資料名稱 | `HelpPanel`（上方「使用說明」）；`recordNames.js`（`recordLabel` 沒有文字欄時用連結名稱與帶入文字組成，`store.js` 轉出） | 畫面不放教學說明；確認框、回收區、詳情頁首共用同一名稱規則 |
@@ -306,7 +310,7 @@ PUT    /api/workspaces/{id}/members/{userId}/job-roles   { jobRoleIds } 整組�
 | 關聯圖 | `RelationGraph`；純邏輯 `relationGraph.js` | 由資料表清單推出連結、分層版面、SVG 連線、選取與詳情 |
 | 流程 | `AutomationPanel`、`ApprovalPanel`；純邏輯 `flowDiagram.js` | 儲存處理順序、規則「當→如果→就」卡片與交互提示、簽核狀態說明、規則編輯與紀錄 |
 | 成員 | `MembersPanel`（上方「成員」區，兩欄：成員與職務卡片，職務卡寫出「看得到」哪些頁面〔限定給它的頁面＋共用頁面〕與人數；下方邀請） | 工作區成員與職務：三種權限等級、移除、邀請連結產生／列出／作廢；職務新增、改名、「也能開資料表」、刪除，成員旁的職務按鈕指派（`ModalDialog` 以標題 aria-labelledby 命名）。免登入且有身分時從側欄底部「成員與職務」開啟 |
-| 頁面 | `DashboardPage`、`DashboardWidget`、`ListBlock`、`DetailBlock`、`DashboardWidgetEditor`；純邏輯 `dashboard.js`、`dashboardSave.js` | 側欄「頁面」清單（`App.loadPages`、`#page-{id}`）、區塊與連動、誰看得到、以職務預覽 |
+| 頁面 | `DashboardPage`、`DashboardWidget`、`ListBlock`、`DetailBlock`、`DetailSummary`、`DashboardWidgetEditor`；純邏輯 `dashboard.js`、`dashboardSave.js` | 側欄「頁面」清單（`App.loadPages`、`#page-{id}`；使用端只列我的頁面與共用）、區塊與連動、誰看得到、以職務預覽（建置端）、明細摘要與按鈕、清單欄名與標色 |
 | 歷程與復原 | `RecordHistory`、`RecycleBin`；純邏輯 `history.js`、`historyLabels.js` | 單筆修改紀錄（含簽核事件）、回收區列表與還原、白話失敗原因 |
 
 `SubtablePanel` 在上層已存檔時沿用主格線 `DataGrid`（同一套儲存佇列、409 重套、貼上預覽與草稿列；`SidePanel` 在格子編輯中不攔 Esc）；上層未存檔時才用 `InlineCell`／小表單暫存，儲存上層時一起建立。舊的 `formula.js`、`FieldForm`、`LinkedRecordModal` 已刪除。
@@ -380,7 +384,8 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
   - 清單：`POST /{id}/widgets/{widgetId}/records` 先檢查頁面權限，再把區塊的篩選（加上「跟著」的 `連結欄 eq 選的那筆`）、排序、顯示欄位交給 `RecordManagement.QueryViewAsync`（與共用檢視 records/query 同一條查詢），所以篩選、排序、筆數與分頁都在後端；有「跟著」但還沒選時回空清單。日期篩選值 `today` 由 `ViewQueryRules` 在每次查詢時換成台灣時間的今天（共用檢視也適用）。
   - 連結帶來的欄位：值不經頁面 API，由 ListBlock 依每個連結欄以 `linkNames.fetchLinkedRecords`（資料表 `GET records?ids=`，權限同資料表 API）讀出連到的那幾筆，緊接在連結欄後面顯示（`dashboard.listEntries`；連結欄沒顯示時放最後），讀不到時那幾格空白；編輯中預覽也一樣。已刪除的連結欄位在畫面上略過、不算區塊問題。
   - 連動（DashboardPage）：`selection[widgetId]＝recordId`；明細跟著連結時，從被跟著清單這一頁的資料（`listRows`）讀選的那筆的連結欄值當作要顯示的資料，沒填時寫「選的那筆沒有填〔連結欄〕」；ListBlock 點一列 emit select，雙擊或 ↗ 開 RecordDetailPanel；有東西跟著的清單載入後自動選第一筆；換選取前若跟著的明細有未存修改先確認。明細或詳情面板存檔後（`store.linkedRevision`）清單與數字重讀。
-  - 建置按鈕與預覽：`store.canManageSchema()` 在預覽職務時回 false，所以新增區塊、區塊工具列、調整版面、子表格表頭的建置選單都和成員本人看到的一樣隱藏；預覽選單本身用 `isAdmin()`。授權仍由後端決定。
+  - 建置按鈕與預覽：`store.canManageSchema()` 只在建置裡、而且沒在預覽時為 true，所以使用端（含管理者）與預覽時，新增區塊、給誰看、區塊工具列、區塊副標（條件說明）、調整版面、子表格表頭的建置選單都隱藏；使用端的管理者另有「編輯這一頁」。預覽選單只在建置裡。授權仍由後端決定。
+  - 使用端只放工作需要的東西（2026-11-29）：區塊另有 `detailMode`（明細：`form` 表單、`summary` 唯讀摘要，舊資料沒有＝表單）、`labels:[{key,label}]`（欄名改短；key 是欄位 Id，連結帶來的是「連結欄 Id/對方欄位 Id」）、`highlights:[{key,operator:gt|lt,threshold|compareKey}]`（清單標紅，只比數字／計算欄，可比同一列的另一欄）、`actions:[{id,label,fieldId,value}]`（摘要上的按鈕，最多 3 個，只改本表啟用中的單選欄成啟用中的選項）。後端在 `ResolveAsync` 驗證：摘要至少一個欄位（沿用 visibleFieldIds）、按鈕只在摘要、標色只在清單；欄名或標色指到已不在區塊上的欄時略過不擋（同 linkedColumns），類型不對才拒絕。按鈕執行 `RunActionAsync`：先查頁面權限，再照保存的設定組成 `{欄位: 值}` 呼叫 `RecordManagement.UpdateAsync`（同一般修改的驗證、版本 409、計算、規則與修改紀錄），前端只送哪一筆與看到的版本。前端：`DetailSummary` 顯示選定欄位（計算欄點數字才出現 `explainField` 的算式）、按鈕與「修改」（開單筆詳情）；表單模式在使用端是 `RecordForm simple`（算式點數字才出現、不列「連到這筆的…」、沒有路徑與調整版面）。ListBlock 依 `dashboard.flaggedColumns` 標紅（空白不當 0，連結帶來的值取對方那筆），emit `flagged` 筆數；DashboardPage 按按鈕前若跟著同一個清單的其他清單有標紅，先確認（例如「『品項』有 1 項標紅，仍要標為已出貨？」）。標色只看目前這一頁（最多 20 列）的資料。
   - 「頁面」區左側：我的頁面 → 共用 → 其他職務（資料表、關聯圖在「資料」區，成員在「成員」區；以職務預覽時上方只剩「頁面」或依職務的「也能開資料表」多一個「資料」）。整條側欄捲動。「建立新工作區」是 WorkspaceSwitcher 下拉的最後一項。
   - 職務與預覽：頁面「給：…」開職務勾選（PUT 帶 roleIds）；管理者在頁面右上「以〔職務〕預覽」→ App.startPreview 以 `?asRole=` 重讀側欄、依該職務的 canOpenTables 決定資料表與關聯圖、頁面不顯示編輯按鈕，並照進入規則跳到該職務的第一頁。`/api/auth/me` 回 `jobRoles`、`canOpenTables`；`canSeeTables()` 為 false 時 #table／#relations 轉回頁面，看不到的頁面顯示「你沒有這個頁面的權限。」（後端 403）。
   - 側欄分區與進入規則（純邏輯 `pageGroups.js`）：`groupPages` 把後端順序的頁面分成我的頁面（限定職務且自己有；預覽時＝那個職務）、共用（沒限定）、其他職務（只有管理者拿得到，旁邊寫職務名）；`landingPage`＝我的頁面第一頁，否則共用第一頁。App.route 沒有網址時走 `firstPage()`，管理者也一樣（沒有職務就是總覽）；都沒有頁面時管理者回資料表首頁，成員看到「還沒有你的頁面，請管理者設定」。頁面順序：管理者在側欄拖拉或 Alt＋↑↓（`movePage` 算出整個工作區的新順序）→ `PUT /api/dashboards/order`，migration `20261126090000_AddPagePosition` 加 `Position`，既有頁面依原本名稱順序編號。
@@ -388,7 +393,9 @@ RecordManagement.WriteNewAsync／WriteUpdateAsync 在既有交易內呼叫 Autom
   - 前端：數字卡與長條圖一次以 `POST /{id}/data` 計算，序號排除舊回應。沒有編輯模式與草稿：管理者的加區塊、修改、往前／往後、⇔ 寬度、移除、改名、誰看得到都經 `dashboardSave.updateDashboard`——讀最新版本、以區塊 Id 套用這個動作、帶版本 PUT（roleIds 沒改就沿用最新的）；409 時再讀一次重做（不會蓋掉別人的修改），仍失敗才提示並重新載入。新增頁面從側欄「頁面」旁的＋直接 POST；刪除先讀最新版本再 DELETE；被其他區塊跟著的清單不能移除。區塊面板即時預覽：數字卡與長條圖用 `POST /api/dashboards/data`，清單用資料表的 records/query（不含「跟著」條件）。上次看的頁面存 localStorage（依工作區），決定分組統計「加到頁面」加到哪個。長條排序、取前 10 組並合併「其他」由 chartRows 計算（平均不合併），連結欄分組顯示名稱。
   - 範本的表單版面：`TemplateTable.Layout` 依序列欄位代號，「# 標題」是群組、「#- 標題」是預設收合的群組；TemplateCenter 建好欄位後經 `TableManagement.UpdateFormLayoutAsync`（與「調整版面」同一條驗證）寫入。
 - 範本附職務與頁面（進銷存）：AppTemplate.Roles（職務名稱）與 Pages（`TemplatePage(Name, Roles, Widgets)`，TemplateWidget 以 Key／Follow／FollowField 描述「跟著」，Sorts／Columns 描述清單）。TemplateCenter.BuildAsync 在同一交易內：`JobRoleManagement.EnsureAsync`（同名職務沿用）→ 每頁經 DashboardManagement.SaveAsync 建立（名稱已有時加最小可用編號，排在既有頁面之後）。範例資料的日期可用 `TemplateDays(n)`，套用時換成台灣時間今天加 n 天。範本預覽（`GET /api/templates`）另回 `roles` 與 `pages`；前端套用後若多了頁面，就照進入規則打開頁面。
-- 進銷存範本（2026-11-28，`TemplateCatalog.Inventory.cs`）：供應商、商品、客戶、出貨單／明細、進貨單／明細。商品的庫存全是一般欄位組出來的：已入庫合計、已出貨合計是有條件的統計（明細的帶入欄「進貨狀態＝已入庫」「出貨狀態＝已出貨」），現有庫存＝`IFBLANK({期初庫存}, 0) + {已入庫合計} - {已出貨合計}`；示範用的近 90 天出貨量／筆數（期間）、日均用量（近 90 天少於 10 筆時 `BLANK()`）、安全量、建議最低庫存、缺口、還能撐幾天、平均進價（avg）也都是計算欄，程式裡沒有寫死補貨規則。範例資料由 `InventoryHistory` 以固定種子模擬 180 天（出貨不超過庫存、低於叫貨點向主要供應商下單），日期以 `TemplateDays` 依套用當天推算，每次內容相同。TemplateRollup 描述範本統計欄的條件與期間（欄位是子表代號）。
+- 進銷存出貨頁（2026-11-29）：左邊「要出貨的單」（出貨日期≤今天、待出貨，逾期的排前面）與「今天已出貨」，右邊「撿貨單」（唯讀摘要：客戶、電話、地址、出貨日期、單號，按鈕「標為已出貨」）與「品項」（商品、數量、備註，從商品帶來「庫存」，數量大於庫存標紅）。比的是現有庫存不是可出貨（可出貨已扣掉這張單自己）。範例資料今天第二張單多了碳粉匣 3 個（庫存 2）示範標紅。`TemplateWidget` 加 `Summary`、`Labels`（欄位代號，連結帶來的寫「連結欄/對方欄位」）、`Highlights`、`Actions`。
+- 進銷存範本（2026-11-28，`TemplateCatalog.Inventory.cs`）：
+供應商、商品、客戶、出貨單／明細、進貨單／明細。商品的庫存全是一般欄位組出來的：已入庫合計、已出貨合計是有條件的統計（明細的帶入欄「進貨狀態＝已入庫」「出貨狀態＝已出貨」），現有庫存＝`IFBLANK({期初庫存}, 0) + {已入庫合計} - {已出貨合計}`；示範用的近 90 天出貨量／筆數（期間）、日均用量（近 90 天少於 10 筆時 `BLANK()`）、安全量、建議最低庫存、缺口、還能撐幾天、平均進價（avg）也都是計算欄，程式裡沒有寫死補貨規則。範例資料由 `InventoryHistory` 以固定種子模擬 180 天（出貨不超過庫存、低於叫貨點向主要供應商下單），日期以 `TemplateDays` 依套用當天推算，每次內容相同。TemplateRollup 描述範本統計欄的條件與期間（欄位是子表代號）。
 - 範本附頁面（舊）：AppTemplate.Dashboard（TemplateWidget 以範本欄位代號描述）在 TemplateCenter.BuildAsync 的同一交易內經 DashboardManagement.SaveAsync 建立「○○總覽」（與表名相同的編號後綴），驗證與手動建立相同；卡片無效時整組範本回復，同一 operationId 重送不重複建立。
 
 - **歷程與復原**：

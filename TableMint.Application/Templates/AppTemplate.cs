@@ -98,6 +98,8 @@ public sealed record TemplateView(
 /// <summary>
 /// 範本頁面上的區塊；欄位以範本欄位代號表示，套用時換成實際 Id，經頁面相同驗證。
 /// <paramref name="Key"/> 供同頁其他區塊以 <paramref name="Follow"/> 跟著；<paramref name="FollowField"/> 是清單本表指向對方表的連結欄；明細不填＝顯示選的那筆，填了＝對方清單那張表的連結欄指到的資料。<paramref name="Linked"/> 是清單顯示連結對方表的欄位。
+/// <paramref name="Summary"/>：明細是唯讀摘要，顯示 <paramref name="Columns"/>。<paramref name="Labels"/>：欄名改短，鍵是欄位代號，連結帶來的欄位寫「連結欄代號/對方欄位代號」。
+/// <paramref name="Highlights"/>：清單標色。<paramref name="Actions"/>：摘要上的按鈕。
 /// </summary>
 public sealed record TemplateWidget(
     string Table,
@@ -114,7 +116,18 @@ public sealed record TemplateWidget(
     string? Follow = null,
     string? FollowField = null,
     bool Alert = false,
-    IReadOnlyList<TemplateLinkedColumn>? Linked = null);
+    IReadOnlyList<TemplateLinkedColumn>? Linked = null,
+    bool Summary = false,
+    IReadOnlyDictionary<string, string>? Labels = null,
+    IReadOnlyList<TemplateHighlight>? Highlights = null,
+    IReadOnlyList<TemplateAction>? Actions = null);
+
+/// <summary>清單標色：欄（代號，連結帶來的寫「連結欄/對方欄位」）大於或小於固定數字或另一欄。</summary>
+public sealed record TemplateHighlight(string Column, string Operator, decimal? Threshold = null, string? Compare = null);
+
+/// <summary>摘要上的按鈕：把本表的單選欄 <paramref name="Field"/> 改成選項 <paramref name="Value"/>。</summary>
+public sealed record TemplateAction(string Label, string Field, string Value);
+
 
 /// <summary>清單顯示連結對方表的欄位：本表的連結欄代號與對方表的欄位代號。</summary>
 public sealed record TemplateLinkedColumn(string Link, string Field);

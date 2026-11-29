@@ -3,7 +3,9 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import authgear from '@authgear/web';
 import { api, useAuthClient, useWorkspace, WORKSPACE_STORAGE_KEY } from './api';
 import {
+  canBuild,
   canEditRecords,
+  isAdmin,
   canManageSchema,
   canSeeTables,
   confirmAction,
@@ -86,41 +88,81 @@ const showRelations = ref(false), relationFocus = ref(''), fieldMode = ref('batc
 const pageId = ref(''), dashboardRef = ref(null);
 const showDashboard = computed(() => !!pageId.value);
 const previewRole = computed(() => store.jobRoles.find(role => role.id === store.previewRoleId) || null);
-// 上方四區：頁面（給使用者）、資料（資料表與關聯圖）、流程（規則與簽核）、成員（人與職務）。
+// 使用與建置分開（PRODUCT_REQUIREMENTS「使用與建置分開」）：
+// 使用（所有人）＝自己的頁面、收件匣（職務勾了「也能開資料表」的成員另有「資料」）；畫面上沒有建置工具，管理者也一樣。
+// 建置（只有管理者，從「管理」或頁面上的「編輯這一頁」進入）＝頁面編輯、資料（資料表與關聯圖）、流程、成員與職務、說法規則。
+// 預覽職務時照那個職務的使用端顯示。授權一律在後端，這裡只決定顯示什麼。
+const usingView = computed(() => !store.building || !!store.previewRoleId);
 const showFlow = ref(false), showMembers = ref(false), flowRef = ref(null);
-// 收件匣：工作區有設定（例如套用進銷存範本）才出現；#inbox 或 #inbox-{訊息 Id}。
-const showInbox = ref(false), inboxItemId = ref(''), inboxSettings = ref(null);
-const area = computed(() => showMembers.value ? 'members' : showInbox.value ? 'inbox' : pageId.value || emptyPages.value ? 'pages' : showFlow.value ? 'flow' : 'data');
+// 收件匣：工作區有設定（例如套用進銷存範本）才出現；#inbox 或 #inbox-{訊息 Id}。說法規則在建置端（#rules）。
+const showInbox = ref(false), inboxItemId = ref(''), inboxSettings = ref(null), showRules = ref(false);
+const area = computed(() => showMembers.value ? 'members' : showRules.value ? 'rules' : showInbox.value ? 'inbox' : pageId.value || emptyPages.value ? 'pages' : showFlow.value ? 'flow' : 'data');
 const lastTableId = ref(''), lastPageId = ref('');
 watch(() => selectedTable.value?.id, id => { if (id) lastTableId.value = id; });
 watch(pageId, id => { if (id) lastPageId.value = id; });
-const areas = computed(() => [
+const areas = computed(() => usingView.value ? [
   { key: 'pages', label: '頁面' },
   ...(inboxSettings.value ? [{ key: 'inbox', label: '收件匣' }] : []),
   ...(canSeeTables() ? [{ key: 'data', label: '資料' }] : []),
-  ...(canManageSchema() && canSeeTables() ? [{ key: 'flow', label: '流程' }] : []),
+] : [
+  { key: 'pages', label: '頁面' },
+  { key: 'data', label: '資料' },
+  { key: 'flow', label: '流程' },
   ...(membersEntry.value ? [{ key: 'members', label: '成員' }] : []),
+  ...(inboxSettings.value ? [{ key: 'rules', label: '說法規則' }] : []),
 ]);
+const pageHash = id => `#${usingView.value ? 'page' : 'edit-page'}-${id}`;
 function restoreHash() {
-  history.replaceState(null, '', showMembers.value ? '#members' : showInbox.value ? (inboxItemId.value ? `#inbox-${inboxItemId.value}` : '#inbox') : pageId.value ? `#page-${pageId.value}` : showRelations.value ? '#relations'
+  history.replaceState(null, '', showMembers.value ? '#members' : showRules.value ? '#rules' : showInbox.value ? (inboxItemId.value ? `#inbox-${inboxItemId.value}` : '#inbox') : pageId.value ? pageHash(pageId.value) : showRelations.value ? '#relations'
     : selectedTable.value ? `#${showFlow.value ? 'flow' : 'table'}-${selectedTable.value.id}` : location.pathname);
+}
+// 進入建置：「管理」先到資料；「編輯這一頁」直接編輯那一頁。
+async function enterBuild(target = 'data', id = '') {
+  if (!canBuild()) return;
+  sidebarOpen.value = false;
+  if (!await canLeaveView()) { restoreHash(); return; }
+  store.building = true;
+  if (target === 'page' && id) { showPage(id); return; }
+  await openArea(target);
+}
+// 回到使用：停在同一頁（是自己的頁面時），否則照進入規則到自己的第一頁。
+async function leaveBuild() {
+  sidebarOpen.value = false;
+  if (!await canLeaveView()) { restoreHash(); return; }
+  const current = pageId.value;
+  store.previewRoleId = ''; store.building = false;
+  await loadPages().catch(() => {});
+  const groups = groupPages(store.pages, store.myJobRoles.map(role => role.id));
+  if (current && [...groups.mine, ...groups.shared].some(page => page.id === current)) showPage(current);
+  else firstPage();
 }
 async function openArea(key) {
   sidebarOpen.value = false;
   if (key === area.value && !(key === 'data' && showRelations.value)) return;
   if (key === 'pages') {
-    const target = store.pages.find(page => page.id === lastPageId.value) || landingPage(pageGroups.value);
+    const target = store.pages.find(page => page.id === lastPageId.value) || landingPage(pageGroups.value) || (usingView.value ? null : store.pages[0]);
     if (target) await openPage(target.id);
     else if (await canLeaveView()) { leaveAll(); history.replaceState(null, '', location.pathname); pageId.value = ''; showMembers.value = false; showFlow.value = false; emptyPages.value = true; }
     return;
   }
   if (key === 'members') { await openMembers(); return; }
   if (key === 'inbox') { await openInbox(); return; }
+  if (key === 'rules') { await openRules(); return; }
   const tableId = store.tables.some(t => t.id === (selectedTable.value?.id || lastTableId.value)) ? selectedTable.value?.id || lastTableId.value : store.tables[0]?.id;
   if (key === 'flow') { if (tableId) await openFlow(tableId); else await goHome(); return; }
   if (tableId) await selectTable(tableId); else await goHome();
 }
-function leaveAll() { selectedTable.value = null; showRelations.value = false; showFlow.value = false; showMembers.value = false; showInbox.value = false; emptyPages.value = false; }
+function leaveAll() { selectedTable.value = null; showRelations.value = false; showFlow.value = false; showMembers.value = false; showInbox.value = false; showRules.value = false; emptyPages.value = false; }
+async function openRules() {
+  sidebarOpen.value = false;
+  if (!canBuild() || showRules.value) return;
+  if (!await canLeaveView()) { restoreHash(); return; }
+  if (!inboxSettings.value) await loadInbox();
+  if (!inboxSettings.value) { firstPage(); return; }
+  store.building = true;
+  leaveAll(); pageId.value = ''; showRules.value = true;
+  history.replaceState(null, '', '#rules');
+}
 async function loadInbox() {
   try { inboxSettings.value = (await api('/api/inbox/settings')).settings; } catch { inboxSettings.value = null; }
 }
@@ -129,6 +171,7 @@ async function openInbox(itemId = '') {
   if (!showInbox.value && !await canLeaveView()) { restoreHash(); return; }
   if (!inboxSettings.value) await loadInbox();
   if (!inboxSettings.value) { firstPage(); return; }
+  if (!store.previewRoleId) store.building = false;
   leaveAll(); pageId.value = ''; showInbox.value = true; inboxItemId.value = itemId;
   history.replaceState(null, '', itemId ? `#inbox-${itemId}` : '#inbox');
 }
@@ -137,14 +180,16 @@ const inboxIdFromHash = () => location.hash.startsWith('#inbox-') ? location.has
 const emptyPages = ref(false);
 async function openMembers() {
   sidebarOpen.value = false;
-  if (showMembers.value) return;
+  if (showMembers.value || !canBuild()) return;
   if (!await canLeaveView()) { restoreHash(); return; }
+  store.building = true;
   leaveAll(); pageId.value = ''; showMembers.value = true;
   history.replaceState(null, '', '#members');
 }
 async function openFlow(tableId) {
-  if (!canManageSchema()) return;
+  if (!canBuild()) return;
   if (!(showFlow.value && selectedTable.value?.id === tableId) && !await canLeaveView()) { restoreHash(); return; }
+  store.building = true;
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
   showRelations.value = false; showMembers.value = false; pageId.value = ''; showFlow.value = true; emptyPages.value = false;
@@ -182,16 +227,18 @@ const profile = { name: '', email: '' };
 function tableIdFromHash() {
   return location.hash.startsWith('#table-') ? location.hash.slice(7) : '';
 }
+// #page-{id}：使用端的頁面；#edit-page-{id}：建置端編輯這一頁（管理者）。
 function pageIdFromHash() {
-  return location.hash.startsWith('#page-') ? location.hash.slice(6) : '';
+  return location.hash.startsWith('#page-') ? location.hash.slice(6) : location.hash.startsWith('#edit-page-') ? location.hash.slice(11) : '';
 }
 
 async function selectTable(tableId, updateHash = true) {
-  if (!canSeeTables()) { firstPage(); return; }
+  if (!canSeeTables() && !canBuild()) { firstPage(); return; }
   if ((selectedTable.value?.id !== tableId || showDashboard.value) && !await canLeaveView()) {
     restoreHash();
     return;
   }
+  if (!canSeeTables()) store.building = true;
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
   showRelations.value = false; pageId.value = ''; showFlow.value = false; showMembers.value = false; emptyPages.value = false;
@@ -200,12 +247,13 @@ async function selectTable(tableId, updateHash = true) {
 }
 
 async function openRelations(focusId = '') {
-  if (!canSeeTables()) { firstPage(); return; }
+  if (!canSeeTables() && !canBuild()) { firstPage(); return; }
   const from = selectedTable.value?.id;
   if (!showRelations.value && !await canLeaveView()) {
     restoreHash();
     return;
   }
+  if (!canSeeTables()) store.building = true;
   relationFocus.value = typeof focusId === 'string' && focusId ? focusId : (showRelations.value ? '' : from || '');
   if (!showRelations.value) selectedTable.value = null;
   showRelations.value = true; pageId.value = ''; showFlow.value = false; showMembers.value = false; emptyPages.value = false;
@@ -215,17 +263,18 @@ async function openRelations(focusId = '') {
 
 function showPage(id) {
   leaveAll(); pageId.value = id;
-  history.replaceState(null, '', `#page-${id}`);
+  history.replaceState(null, '', pageHash(id));
 }
 // 側欄分區：我的頁面、共用、其他職務（只有管理者）。預覽時當成只有那個職務。
 const viewerRoleIds = computed(() => store.previewRoleId ? [store.previewRoleId] : store.myJobRoles.map(role => role.id));
 const pageGroups = computed(() => groupPages(store.pages, viewerRoleIds.value));
 const canArrangePages = computed(() => canManageSchema());
 const membersEntry = computed(() => canManageSchema() && (store.authEnabled || !!store.user?.id));
+// 使用端只列自己的頁面（我的頁面、共用）；建置端另列其他職務的頁面，並可新增、拖拉排序。
 const pageSections = computed(() => [
   { key: 'mine', title: '我的頁面', pages: pageGroups.value.mine },
   { key: 'shared', title: '共用', pages: pageGroups.value.shared, add: true },
-  { key: 'others', title: '其他職務', pages: pageGroups.value.others, roles: true },
+  ...(usingView.value ? [] : [{ key: 'others', title: '其他職務', pages: pageGroups.value.others, roles: true }]),
 ].filter(section => section.pages.length || (section.add && canArrangePages.value)));
 const pageRoleNames = page => (page.roleIds || []).map(id => store.jobRoles.find(role => role.id === id)?.name).filter(Boolean).join('、');
 // 成員（或預覽中）沒有任何頁面時，主畫面寫一行說明。
@@ -234,7 +283,9 @@ function firstPage() {
   const first = landingPage(pageGroups.value);
   if (first) { showPage(first.id); return; }
   leaveAll(); pageId.value = '';
-  // 成員沒有頁面時停在「頁面」區說明；管理者回到資料表首頁（從建表開始）。
+  // 工作區還沒有任何頁面時，管理者直接到建置的資料表首頁（從建表或範本開始）；
+  // 其他情況（成員、或管理者的職務沒有頁面）停在「頁面」區說明。
+  if (canBuild() && !store.pages.length) store.building = true;
   if (!canManageSchema()) emptyPages.value = true;
   history.replaceState(null, '', location.pathname);
 }
@@ -307,6 +358,7 @@ async function startPreview(roleId) {
   store.previewRoleId = roleId || '';
   try { await loadPages(); } catch (error) { showToast(error.message, 'error'); store.previewRoleId = ''; await loadPages().catch(() => {}); return; }
   if (store.previewRoleId || !store.pages.some(page => page.id === pageId.value)) firstPage();
+  else showPage(pageId.value);
 }
 
 // 從關聯圖操作某張表的結構：先讀最新結構作為面板對象，畫面仍停在關聯圖。
@@ -360,12 +412,15 @@ async function goHome() {
   history.replaceState(null, '', location.pathname);
 }
 
-// 依網址決定畫面：#page-、舊的 #dashboard（第一個頁面）、#relations、#table-；看不到資料表的人一律回到頁面。
+// 依網址決定畫面：#page-（使用）、#edit-page-（建置）、舊的 #dashboard（第一個頁面）、#relations、#table-；看不到資料表的人一律回到頁面。
+// 建置端的網址（#edit-page-、#table-、#relations、#flow-、#members、#rules）只有管理者會進到建置。
 async function route() {
+  store.building = canBuild() && /^#(edit-page-|table-|relations|flow-|members|rules)/.test(location.hash);
   const page = pageIdFromHash();
   if (page) { showPage(page); return; }
   if (location.hash === '#dashboard') { firstPage(); return; }
   if (location.hash === '#members' && membersEntry.value) { leaveAll(); pageId.value = ''; showMembers.value = true; return; }
+  if (location.hash === '#rules' && store.building && inboxSettings.value) { leaveAll(); pageId.value = ''; showRules.value = true; return; }
   if ((location.hash === '#inbox' || location.hash.startsWith('#inbox-')) && inboxSettings.value) { await openInbox(inboxIdFromHash()); return; }
   if (location.hash.startsWith('#flow-') && canManageSchema()) {
     const target = location.hash.slice(6);
@@ -430,6 +485,7 @@ async function initialize() {
       // 免登入：後端決定身分（沒帶測試身分就是管理者）；讀不到時當作本機管理者。
       // 驗證環境可切換工作區：沿用上次選的，已經進不去（例如被刪除）就回到預設工作區。
       store.multiWorkspace = Boolean(config.workspaces);
+      store.demoIdentities = Boolean(config.demoIdentities);
       if (store.multiWorkspace) useWorkspace(localStorage.getItem(WORKSPACE_STORAGE_KEY));
       try {
         await refreshSignedInUser();
@@ -532,6 +588,26 @@ async function logout() {
     workspaceRef.value?.allowViewUnload(false);
     showToast(error.message, 'error');
   }
+}
+
+// 驗證環境（5090，免登入）的示範身分：老闆＝預設身分（管理者），業務、倉管是這個工作區的可編輯成員（職務出貨、倉管）。
+// 切換＝設定 X-Test-User Cookie 後重新整理，後端照那個人的真實權限回應。正式環境（登入模式）沒有這個選單，後端也不接受。
+const demoIdentities = [
+  { key: 'boss', label: '老闆（管理者）', userId: '' },
+  { key: 'sales', label: '業務（可編輯、出貨）', userId: 'demo-sales' },
+  { key: 'warehouse', label: '倉管（可編輯、倉管）', userId: 'demo-warehouse' },
+];
+const currentDemo = computed(() => demoIdentities.find(item => item.userId && item.userId === store.user?.id)?.key || 'boss');
+async function switchDemo(event) {
+  const target = demoIdentities.find(item => item.key === event.target.value);
+  if (!target || target.key === currentDemo.value || !await canLeaveView()) { event.target.value = currentDemo.value; return; }
+  try {
+    if (target.userId && isAdmin()) await api('/api/demo/identities', { method: 'POST' });
+  } catch (error) { showToast(error.message, 'error'); event.target.value = currentDemo.value; return; }
+  document.cookie = target.userId ? `X-Test-User=${target.userId}; path=/; SameSite=Strict` : 'X-Test-User=; path=/; max-age=0; SameSite=Strict';
+  workspaceRef.value?.allowViewUnload(true);
+  dashboardRef.value?.allowUnload(true);
+  location.assign('/');
 }
 
 async function switchWorkspace(id) {
@@ -918,7 +994,18 @@ async function openField(mode, targetId = '') {
 
 function onHash() {
   const page = pageIdFromHash();
-  if (page) { openPage(page); return; }
+  if (page) {
+    const editing = location.hash.startsWith('#edit-page-') && canBuild();
+    if (!store.previewRoleId && editing !== store.building) {
+      if (editing) enterBuild('page', page);
+      else { store.building = false; showPage(page); }
+      return;
+    }
+    openPage(page); return;
+  }
+  if (location.hash === '#rules') { openRules(); return; }
+  if (location.hash === '#members') { openMembers(); return; }
+
   if (location.hash === '#dashboard') { openPage(store.pages[0]?.id); return; }
   if (location.hash === '#relations') { if (!showRelations.value) openRelations(); return; }
   if (location.hash === '#inbox' || location.hash.startsWith('#inbox-')) { detailTarget.value = null; openInbox(inboxIdFromHash()); return; }
@@ -946,7 +1033,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     <p class="text-secondary">正在確認登入狀態…</p>
   </div>
 
-  <div v-else class="app-shell" :class="{ 'with-pages': area === 'pages' }">
+  <div v-else class="app-shell" :class="{ 'with-pages': area === 'pages', building: !usingView }">
     <header class="appbar">
       <button v-if="area === 'pages'" class="mobile-menu" aria-label="開啟頁面清單" type="button" @click="sidebarOpen = !sidebarOpen"><AppIcon name="menu" :size="20" /></button>
       <a class="brand" href="/" @click.prevent="openArea('pages')"><span class="brand-mark">T</span><span class="brand-name">TableMint</span></a>
@@ -956,11 +1043,21 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         @create="dialog = 'workspace'"
         @delete="deleteWorkspace"
         @deleted="dialog = 'deleted-workspaces'" />
+      <span v-if="!usingView" class="build-badge">管理</span>
       <nav v-if="areas.length > 1" class="area-tabs" aria-label="區域">
         <button v-for="item in areas" :key="item.key" type="button" class="area-tab" :class="{ active: area === item.key }"
           :aria-current="area === item.key ? 'page' : undefined" @click="openArea(item.key)">{{ item.label }}</button>
       </nav>
       <div class="topbar-actions">
+        <label v-if="store.demoIdentities" class="demo-identity" title="驗證環境才有：切換示範身分，看到的是那個人的真實權限">
+          <span>示範身分</span>
+          <select class="form-select form-select-sm" :value="currentDemo" @change="switchDemo">
+            <option v-for="item in demoIdentities" :key="item.key" :value="item.key">{{ item.label }}</option>
+          </select>
+        </label>
+
+        <button v-if="canBuild() && !store.building" class="btn btn-sm btn-outline-secondary build-toggle" type="button" title="資料表、流程與規則、成員與職務、頁面編輯" @click="enterBuild()"><AppIcon name="sliders" /> 管理</button>
+        <button v-else-if="canBuild()" class="btn btn-sm btn-mint build-toggle" type="button" @click="leaveBuild"><AppIcon name="check" /> 離開管理</button>
         <button class="appbar-help" type="button" @click="helpOpen = true"><AppIcon name="help" /> <span>使用說明</span></button>
         <div v-if="store.user?.id" class="user-chip" :title="userRoleText">
           <span class="user-avatar">{{ userName.trim().charAt(0).toUpperCase() }}</span>
@@ -979,7 +1076,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         </div>
         <nav class="table-list page-list" :aria-label="section.title">
           <a v-for="page in section.pages" :key="page.id" class="table-link" :class="{ active: page.id === pageId, 'drop-before': dropTarget === page.id }"
-            :aria-current="page.id === pageId ? 'page' : undefined" :href="`#page-${page.id}`" :draggable="canArrangePages"
+            :aria-current="page.id === pageId ? 'page' : undefined" :href="pageHash(page.id)" :draggable="canArrangePages"
             :title="canArrangePages ? '拖拉可排順序' : undefined" @click.prevent="openPage(page.id)"
             @dragstart="dragPageStart(page, $event)" @dragend="draggingPage = ''; dropTarget = ''"
             @dragover.prevent="dropTarget = draggingPage ? page.id : ''" @dragleave="dropTarget = ''" @drop.prevent="dropPage(page, $event)"
@@ -997,14 +1094,24 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
       </div>
       <template v-if="area === 'pages'">
         <h1 v-if="showDashboard" class="area-title">{{ pageTitle }}</h1>
+        <div v-else-if="!canManageSchema() && canBuild()" class="home-panel dash-empty">
+          <p>你的職務還沒有頁面。</p>
+          <button type="button" class="btn btn-outline-secondary" @click="enterBuild('pages')">到管理設定頁面</button>
+        </div>
         <div v-else-if="!canManageSchema()" class="home-panel dash-empty"><p>還沒有你的頁面，請管理者設定。</p></div>
         <div v-else class="home-panel dash-empty">
           <p>還沒有頁面。頁面是給倉管、出貨這些角色每天打開的畫面。</p>
           <button type="button" class="btn btn-mint" @click="createPage"><AppIcon name="plus" /> 新增頁面</button>
         </div>
         <DashboardPage v-if="showDashboard" ref="dashboardRef" :page-id="pageId" :preview-role-id="store.previewRoleId"
-          @saved="onPageSaved" @deleted="onPageDeleted" @open-record="openLinkedRecord" @preview="startPreview" @open-members="openMembers" />
+          @saved="onPageSaved" @deleted="onPageDeleted" @open-record="openLinkedRecord" @preview="startPreview" @open-members="openMembers"
+          @edit="enterBuild('page', pageId)" @done="leaveBuild" />
       </template>
+      <template v-else-if="area === 'rules'">
+        <h1 class="area-title">說法規則</h1>
+        <InboxArea :settings="inboxSettings" mode="rules" @select="openInbox($event)" @open-record="openLinkedRecord" />
+      </template>
+
       <template v-else-if="area === 'inbox'">
         <h1 class="area-title">收件匣</h1>
         <InboxArea :settings="inboxSettings" :item-id="inboxItemId" @select="openInbox($event)" @open-record="openLinkedRecord" />

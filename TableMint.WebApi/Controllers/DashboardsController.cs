@@ -48,7 +48,13 @@ public sealed class DashboardsController(DashboardManagement dashboards) : Contr
     public async Task<IActionResult> ListRecords(Guid id, Guid widgetId, ListBlockRequest request, CancellationToken token) =>
         Ok(await dashboards.QueryListAsync(id, widgetId, request, token));
 
+    /// <summary>唯讀摘要上的按鈕（例如「標為已出貨」）：照保存的設定改那一筆，需要可編輯資料的權限。</summary>
+    [HttpPost("{id:guid}/widgets/{widgetId:guid}/actions/{actionId:guid}"), Authorize(Policy = AuthorizationPolicies.EditRecords)]
+    public async Task<IActionResult> RunAction(Guid id, Guid widgetId, Guid actionId, RunBlockActionRequest request, CancellationToken token) =>
+        Ok(await dashboards.RunActionAsync(id, widgetId, actionId, request, token));
+
     /// <summary>編輯中的區塊預覽（還沒保存）。</summary>
+
     [HttpPost("data"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     public async Task<IActionResult> Data(DashboardDataRequest request, CancellationToken token) =>
         Ok(await dashboards.ComputeAsync(request, token));

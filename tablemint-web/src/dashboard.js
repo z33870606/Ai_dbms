@@ -87,9 +87,52 @@ export function newWidget(type, table) {
     id: newId(), type, title: '', tableId: table?.id || '', filters: [], metric: 'count', valueFieldId: null,
     groupFieldId: type === 'bar' ? (groupFields(table).find(f => f.type === 'singleSelect') || groupFields(table)[0])?.id || null : null,
     size: type === 'kpi' ? 'small' : type === 'bar' ? 'medium' : 'medium',
-    sorts: [], visibleFieldIds: type === 'list' ? listColumns(null, table).map(f => f.id) : [],
+    sorts: [], visibleFieldIds: ['list', 'detail'].includes(type) ? listColumns(null, table).map(f => f.id) : [],
     followWidgetId: null, followFieldId: null, alert: false, linkedColumns: [],
+    // 新的明細預設是唯讀摘要（只顯示選定欄位，要改再點「修改」）。
+    detailMode: type === 'detail' ? 'summary' : null, labels: [], highlights: [], actions: [],
   };
+}
+
+// ---- 欄名、標色、按鈕（使用端只放工作需要的東西）----
+export const MAX_HIGHLIGHTS = 5;
+export const MAX_ACTIONS = 3;
+export const MAX_LABEL = 40;
+export const MAX_ACTION_LABEL = 20;
+const numericColumnTypes = ['number', 'formula'];
+
+/** 區塊上一欄的 Key（同後端）：本表欄位是欄位 Id，連結帶來的欄位是「連結欄 Id/對方欄位 Id」。 */
+export const columnKey = entry => entry.linked ? entry.linked.key : entry.field.id;
+/** 欄的預設名稱：本表欄位名稱，連結帶來的寫「商品 › 現有庫存」。 */
+export const defaultColumnLabel = entry => entry.linked ? entry.linked.label : entry.field.label;
+/** 欄名：有改短就用改的，否則用預設名稱。 */
+export function columnLabel(widget, entry) {
+  const key = columnKey(entry);
+  return (widget?.labels || []).find(label => label.key === key)?.label || defaultColumnLabel(entry);
+}
+/** 可以拿來標色的欄（數字或計算欄）。 */
+export const numericEntries = entries => entries.filter(entry => numericColumnTypes.includes(entry.field.type));
+
+/**
+ * 標色：values 是這一列每欄的數字（Key → 數字；空白或不是數字就是 null）。
+ * 回傳要標色的欄 Key。空白不當成 0（同檢視的醒目顯示）。
+ */
+export function flaggedColumns(highlights, values) {
+  const flagged = new Set();
+  const number = key => { const value = values[key]; return typeof value === 'number' && Number.isFinite(value) ? value : null; };
+  for (const rule of highlights || []) {
+    const left = number(rule.key);
+    const right = rule.compareKey ? number(rule.compareKey) : (rule.threshold == null ? null : Number(rule.threshold));
+    if (left == null || right == null || !Number.isFinite(right)) continue;
+    if (rule.operator === 'gt' ? left > right : rule.operator === 'lt' && left < right) flagged.add(rule.key);
+  }
+  return flagged;
+}
+
+/** 標色規則寫成一句，例如「數量 大於 庫存」。 */
+export function highlightText(rule, entries, widget) {
+  const name = key => { const entry = entries.find(e => columnKey(e) === key); return entry ? columnLabel(widget, entry) : '已刪除的欄'; };
+  return `${name(rule.key)} ${rule.operator === 'gt' ? '大於' : '小於'} ${rule.compareKey ? name(rule.compareKey) : rule.threshold}`;
 }
 
 // 使用者沒有自己取標題時，依設定產生短標題，例如「維修工單筆數」「各負責技師的維修費用加總」。
@@ -108,7 +151,7 @@ export function suggestTitle(widget, table) {
 }
 
 // 編輯中的元件轉成 API 格式；有問題時丟出可直接顯示的中文訊息。後端仍會再完整驗證一次。
-export function widgetPayload(widget, table) {
+export function widgetPayload(widget, table, tables = []) {
   if (!table) throw new Error('請選擇資料表');
   const title = (widget.title || '').trim() || suggestTitle(widget, table);
   if (title.length > 100) throw new Error('標題最多 100 字');
@@ -126,11 +169,18 @@ export function widgetPayload(widget, table) {
   });
   if (filters.length > 20) throw new Error('篩選條件最多 20 項');
   const follow = { followWidgetId: widget.followWidgetId || null, followFieldId: null };
+  const active = (table.fields || []).filter(f => f.isActive);
   if (widget.type === 'detail') {
     if (!follow.followWidgetId) throw new Error('明細要跟著一個清單');
     // 跟著選的那筆連到的資料（例如品項的商品）：連結欄在對方清單那張表上，由後端再驗證指向這張表。
     follow.followFieldId = widget.followFieldId || null;
-    return { id: widget.id, type: 'detail', title, tableId: table.id, filters: [], metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts: null, visibleFieldIds: null, ...follow };
+    const summary = widget.detailMode === 'summary';
+    const visibleFieldIds = summary ? (widget.visibleFieldIds || []).filter(id => active.some(f => f.id === id)) : null;
+    if (summary && !visibleFieldIds.length) throw new Error('唯讀摘要至少顯示一個欄位');
+    const entries = summary ? visibleFieldIds.map(id => ({ key: id, field: active.find(f => f.id === id) })) : [];
+    return { id: widget.id, type: 'detail', title, tableId: table.id, filters: [], metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts: null,
+      visibleFieldIds, ...follow, detailMode: summary ? 'summary' : 'form',
+      labels: summary ? labelsPayload(widget.labels, entries) : null, actions: summary ? actionsPayload(widget.actions, table) : null };
   }
   if (widget.type === 'list') {
     if (follow.followWidgetId) {
@@ -139,13 +189,14 @@ export function widgetPayload(widget, table) {
     }
     const sorts = (widget.sorts || []).filter(s => fields.some(f => f.id === s.fieldId)).map(s => ({ fieldId: s.fieldId, direction: s.direction === 'desc' ? 'desc' : 'asc' }));
     if (new Set(sorts.map(s => s.fieldId)).size !== sorts.length) throw new Error('同一欄只能排序一次');
-    const active = (table.fields || []).filter(f => f.isActive);
     const visibleFieldIds = (widget.visibleFieldIds || []).filter(id => active.some(f => f.id === id));
     if (!visibleFieldIds.length) throw new Error('清單至少顯示一個欄位');
     const linkedColumns = (widget.linkedColumns || []).map(c => ({ linkFieldId: c.linkFieldId, fieldId: c.fieldId }));
     if (linkedColumns.length > MAX_LINKED_COLUMNS) throw new Error(`連結帶來的欄位最多 ${MAX_LINKED_COLUMNS} 個`);
+    const entries = listEntries({ ...widget, visibleFieldIds, linkedColumns }, table, tables);
     return { id: widget.id, type: 'list', title, tableId: table.id, filters, metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts, visibleFieldIds, ...follow,
-      linkedColumns: linkedColumns.length ? linkedColumns : null };
+      linkedColumns: linkedColumns.length ? linkedColumns : null,
+      labels: labelsPayload(widget.labels, entries), highlights: highlightsPayload(widget.highlights, entries) };
   }
   let valueFieldId = null, groupFieldId = null;
   if (widget.metric !== 'count') {
@@ -160,7 +211,48 @@ export function widgetPayload(widget, table) {
     alert: widget.type === 'kpi' && widget.alert ? true : null };
 }
 
+// 欄名：只留還在區塊上的欄，空白＝用原名。
+function labelsPayload(labels, entries) {
+  const keys = new Set(entries.map(columnKey));
+  const kept = (labels || []).map(l => ({ key: l.key, label: String(l.label || '').trim() })).filter(l => l.label && keys.has(l.key));
+  if (kept.some(l => l.label.length > MAX_LABEL)) throw new Error(`欄名最多 ${MAX_LABEL} 字`);
+  return kept.length ? kept : null;
+}
+// 標色：比較的欄要在區塊上而且是數字；和數字比時要填數字。
+function highlightsPayload(highlights, entries) {
+  const numeric = new Set(numericEntries(entries).map(columnKey));
+  const rules = (highlights || []).filter(r => r.key);
+  if (rules.length > MAX_HIGHLIGHTS) throw new Error(`標色最多 ${MAX_HIGHLIGHTS} 條`);
+  const kept = rules.map(rule => {
+    if (!numeric.has(rule.key)) throw new Error('標色要選數字欄');
+    const operator = rule.operator === 'lt' ? 'lt' : 'gt';
+    if (rule.compareKey) {
+      if (!numeric.has(rule.compareKey) || rule.compareKey === rule.key) throw new Error('標色要和另一個數字欄比');
+      return { key: rule.key, operator, threshold: null, compareKey: rule.compareKey };
+    }
+    if (rule.threshold === '' || rule.threshold == null || !Number.isFinite(Number(rule.threshold))) throw new Error('標色的比較值請填數字');
+    return { key: rule.key, operator, threshold: Number(rule.threshold), compareKey: null };
+  });
+  return kept.length ? kept : null;
+}
+/** 按鈕可以改的欄：這張表啟用中的單選欄。 */
+export const actionFields = table => (table?.fields || []).filter(f => f.isActive && f.type === 'singleSelect');
+function actionsPayload(actions, table) {
+  const list = actions || [];
+  if (list.length > MAX_ACTIONS) throw new Error(`按鈕最多 ${MAX_ACTIONS} 個`);
+  const kept = list.map(action => {
+    const label = String(action.label || '').trim();
+    if (!label || label.length > MAX_ACTION_LABEL) throw new Error(`按鈕文字要 1 到 ${MAX_ACTION_LABEL} 字`);
+    const field = actionFields(table).find(f => f.id === action.fieldId);
+    if (!field) throw new Error(`「${label}」請選要改的欄位`);
+    if (!field.options?.some(o => o.isActive && o.value === action.value)) throw new Error(`「${label}」請選要改成什麼`);
+    return { id: action.id || newId(), label, fieldId: field.id, value: action.value };
+  });
+  return kept.length ? kept : null;
+}
+
 // 已保存元件指向的表或欄位被刪掉時，畫面上先說清楚，不送出會失敗的設定。
+
 export function widgetProblem(widget, tables) {
   const table = tables.find(t => t.id === widget.tableId);
   if (!table) return '資料表已刪除或無法讀取';

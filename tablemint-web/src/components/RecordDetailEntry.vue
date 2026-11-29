@@ -7,7 +7,8 @@ import RecordHistory from './RecordHistory.vue';
 import FormLayoutDesigner from './FormLayoutDesigner.vue';
 import { ruleFilledChanges, ruleFilledText } from '../ruleChanges';
 
-const props = defineProps({ target: { type: Object, required: true } });
+// simple：頁面上使用時的精簡版（見 RecordForm）；不顯示路徑與調整版面。
+const props = defineProps({ target: { type: Object, required: true }, simple: { type: Boolean, default: false } });
 const emit = defineEmits(['close', 'open-source', 'changed', 'titled']);
 const table = ref(null), record = ref(null), form = ref(null);
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
@@ -96,7 +97,8 @@ onMounted(load);
   <div class="record-detail-entry" :aria-busy="loading || busy">
     <p v-if="loading" role="status">正在讀取資料…</p>
     <template v-else>
-      <p v-if="table" class="text-secondary record-path">{{ table.name }} › {{ record ? recordLabel(table, record) : '新增' }}<span v-if="!canEditRecords()"> · 唯讀</span>
+      <p v-if="table && simple && !canEditRecords()" class="text-secondary small mb-2">唯讀</p>
+      <p v-if="table && !simple" class="text-secondary record-path">{{ table.name }} › {{ record ? recordLabel(table, record) : '新增' }}<span v-if="!canEditRecords()"> · 唯讀</span>
         <button v-if="canManageSchema()" type="button" class="btn btn-sm btn-link ms-auto" :aria-pressed="layoutMode" @click="layoutMode ? closeLayout() : (layoutMode = true)">{{ layoutMode ? '回到表單' : '調整版面' }}</button></p>
       <FormLayoutDesigner v-if="table && layoutMode" ref="layout" :table="table" @saved="layoutSaved" />
       <template v-if="!layoutMode">
@@ -113,7 +115,8 @@ onMounted(load);
         <ul><li v-for="(failure, index) in failures" :key="index">{{ Object.values(failure.data).join(' · ') }}：{{ failure.error }}</li></ul>
         <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="retryChildren">重試未儲存的子表格資料</button>
       </section>
-      <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy"
+      <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy" :simple="simple"
+
         @save="save" @synced="synced" @schema-changed="table = $event" @open-source="emit('open-source', $event)" @close="emit('close')" />
       <RecordHistory v-if="table && record" :table="table" :record="record" />
       </template>

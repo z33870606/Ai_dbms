@@ -5,7 +5,8 @@ import { confirmAction, store } from '../store';
 import { operators, operatorNames } from '../viewQuery';
 import LinkPicker from './LinkPicker.vue';
 import {
-  chartTypes, detailLinks, filterFields, followLinks, groupFields, linkedChoices, linkedColumnDefs, listColumns, MAX_LINKED_COLUMNS, newWidget, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
+  actionFields, chartTypes, columnKey, defaultColumnLabel, detailLinks, filterFields, followLinks, groupFields, linkedChoices, linkedColumnDefs, listColumns, listEntries,
+  MAX_ACTION_LABEL, MAX_ACTIONS, MAX_HIGHLIGHTS, MAX_LABEL, MAX_LINKED_COLUMNS, newId, newWidget, numericEntries, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
 } from '../dashboard';
 import SidePanel from './SidePanel.vue';
 import DashboardWidget from './DashboardWidget.vue';
@@ -21,6 +22,8 @@ const emit = defineEmits(['apply', 'close']);
 const copy = props.widget ? JSON.parse(JSON.stringify(props.widget)) : null;
 const initial = copy
   ? { ...copy, filters: copy.filters || [], sorts: copy.sorts || [], visibleFieldIds: copy.visibleFieldIds || [], followWidgetId: copy.followWidgetId || null, followFieldId: copy.followFieldId || null, alert: !!copy.alert,
+    detailMode: copy.type === 'detail' ? copy.detailMode || 'form' : null, labels: copy.labels || [],
+    highlights: (copy.highlights || []).map(h => ({ ...h, threshold: h.threshold ?? '' })), actions: copy.actions || [],
     // 已刪除的連結欄或對方欄位不留在草稿裡（畫面上也勾不掉它）。
     linkedColumns: linkedColumnDefs(copy, store.tables.find(t => t.id === copy.tableId), store.tables).map(d => ({ linkFieldId: d.link.id, fieldId: d.field.id })) }
   : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
@@ -47,7 +50,32 @@ const followed = computed(() => props.widgets.find(w => w.id === draft.value.fol
 const followedTable = computed(() => store.tables.find(t => t.id === followed.value?.tableId) || null);
 const links = computed(() => followLinks(table.value, followed.value?.tableId));
 const forPayload = computed(() => ({ ...draft.value, followTableId: followed.value?.tableId }));
-const check = computed(() => { try { return { payload: widgetPayload(forPayload.value, table.value) }; } catch (error) { return { error: error.message }; } });
+const check = computed(() => { try { return { payload: widgetPayload(forPayload.value, table.value, store.tables) }; } catch (error) { return { error: error.message }; } });
+// 這個區塊目前顯示的欄（欄名可以改短；清單的數字欄可以標色）。
+const summary = computed(() => draft.value.type === 'detail' && draft.value.detailMode === 'summary');
+const shownEntries = computed(() => {
+  if (draft.value.type === 'list') return listEntries(draft.value, table.value, store.tables);
+  if (summary.value) return (draft.value.visibleFieldIds || []).map(id => activeFields.value.find(f => f.id === id)).filter(Boolean).map(field => ({ key: field.id, field }));
+  return [];
+});
+const numberEntries = computed(() => numericEntries(shownEntries.value));
+const labelOf = key => (draft.value.labels || []).find(l => l.key === key)?.label || '';
+function setLabel(key, value) {
+  const rest = (draft.value.labels || []).filter(l => l.key !== key);
+  draft.value.labels = value ? [...rest, { key, label: value }] : rest;
+}
+function addHighlight() {
+  const [first, second] = numberEntries.value;
+  draft.value.highlights = [...(draft.value.highlights || []), { key: columnKey(first), operator: 'gt', compareKey: second ? columnKey(second) : null, threshold: second ? '' : 0 }];
+}
+function setCompare(rule, value) { if (value === '') { rule.compareKey = null; rule.threshold = 0; } else { rule.compareKey = value; rule.threshold = ''; } }
+const selectFields = computed(() => actionFields(table.value));
+const optionsOf = fieldId => (selectFields.value.find(f => f.id === fieldId)?.options || []).filter(o => o.isActive);
+function addAction() {
+  const field = selectFields.value[0];
+  draft.value.actions = [...(draft.value.actions || []), { id: newId(), label: '', fieldId: field?.id || '', value: optionsOf(field?.id)[0]?.value || '' }];
+}
+function changeActionField(action) { action.value = optionsOf(action.fieldId)[0]?.value || ''; }
 const preview = ref(null), previewBusy = ref(false), previewError = ref('');
 let seq = 0, timer;
 
@@ -57,6 +85,7 @@ function changeTable() {
   draft.value.visibleFieldIds = draft.value.type === 'list' ? listColumns(null, table.value).map(f => f.id) : [];
   draft.value.followFieldId = links.value[0]?.id || null;
   draft.value.linkedColumns = [];
+  draft.value.labels = []; draft.value.highlights = []; draft.value.actions = [];
   if (draft.value.metric !== 'count' && !numeric.value.length) draft.value.metric = 'count';
   loadViews();
 }
@@ -68,7 +97,16 @@ function changeType(type) {
   if (type === 'list' && !draft.value.visibleFieldIds?.length) draft.value.visibleFieldIds = fresh.visibleFieldIds;
   if (chartTypes.includes(type)) { draft.value.followWidgetId = null; draft.value.followFieldId = null; draft.value.sorts = []; }
   else draft.value.metric = 'count';
-  if (type === 'detail') { draft.value.filters = []; draft.value.sorts = []; draft.value.followFieldId = null; draft.value.linkedColumns = []; if (!draft.value.followWidgetId && lists.value.length) changeFollow(lists.value[0].id); else if (followed.value) draft.value.tableId = followed.value.tableId; }
+  if (type === 'detail') {
+    draft.value.filters = []; draft.value.sorts = []; draft.value.followFieldId = null; draft.value.linkedColumns = []; draft.value.highlights = [];
+    draft.value.detailMode = draft.value.detailMode || 'summary';
+    if (!draft.value.followWidgetId && lists.value.length) changeFollow(lists.value[0].id); else if (followed.value) { draft.value.tableId = followed.value.tableId; resetDetailFields(); }
+  } else { draft.value.detailMode = null; draft.value.actions = []; }
+}
+// 明細換了要顯示的表：摘要的欄位回到預設（前幾個欄位），欄名與按鈕清掉。
+function resetDetailFields() {
+  draft.value.visibleFieldIds = listColumns(null, table.value).map(f => f.id);
+  draft.value.labels = []; draft.value.actions = [];
 }
 function changeFollow(id) {
   draft.value.followWidgetId = id || null;
@@ -76,6 +114,7 @@ function changeFollow(id) {
     // 換清單時先回到「選的那筆」；要看那筆連到的資料再從下面選。
     if (followed.value) draft.value.tableId = followed.value.tableId;
     draft.value.followFieldId = null;
+    resetDetailFields();
     return;
   }
   draft.value.followFieldId = id ? links.value[0]?.id || null : null;
@@ -86,6 +125,7 @@ function changeDetailTarget(linkId) {
   const link = detailTargets.value.find(f => f.id === linkId);
   draft.value.followFieldId = link?.id || null;
   draft.value.tableId = link ? link.linkedTableId : followed.value?.tableId || draft.value.tableId;
+  resetDetailFields();
 }
 // 清單：連結帶來的欄位（不必先在資料表加帶入欄）。
 const linkChoices = computed(() => linkedChoices(table.value, store.tables));
@@ -98,10 +138,10 @@ function changeMetric() {
   if (draft.value.metric === 'count') draft.value.valueFieldId = null;
   else if (!numeric.value.some(f => f.id === draft.value.valueFieldId)) draft.value.valueFieldId = numeric.value[0]?.id || null;
 }
+// 勾選保留原本的順序（例如範本排好的撿貨單），新勾的接在最後；已刪除的欄位順便拿掉。
 function toggleColumn(id, on) {
-  const chosen = new Set(draft.value.visibleFieldIds || []);
-  if (on) chosen.add(id); else chosen.delete(id);
-  draft.value.visibleFieldIds = activeFields.value.filter(f => chosen.has(f.id)).map(f => f.id);
+  const kept = (draft.value.visibleFieldIds || []).filter(item => item !== id && activeFields.value.some(f => f.id === item));
+  draft.value.visibleFieldIds = on ? [...kept, id] : kept;
 }
 
 // 清單可以從這張表的共用檢視帶入篩選、排序與顯示欄位，之後仍可再改。
@@ -173,6 +213,30 @@ defineExpose({ requestClose });
             <option v-for="f in detailTargets" :key="f.id" :value="f.id">選的那筆的「{{ f.label }}」（{{ store.tables.find(t => t.id === f.linkedTableId)?.name || '' }}）</option>
           </select>
         </label>
+        <fieldset v-if="lists.length" class="dash-editor-type">
+          <legend>顯示方式</legend>
+          <label for="dash-detail-summary"><input id="dash-detail-summary" v-model="draft.detailMode" type="radio" name="dash-detail-mode" value="summary"> 唯讀摘要（只顯示選定欄位，要改再點「修改」）</label>
+          <label for="dash-detail-form"><input id="dash-detail-form" v-model="draft.detailMode" type="radio" name="dash-detail-mode" value="form"> 表單（直接修改）</label>
+        </fieldset>
+        <template v-if="summary">
+          <fieldset class="dash-editor-columns">
+            <legend>顯示欄位</legend>
+            <label v-for="f in activeFields" :key="f.id" class="required-check">
+              <input type="checkbox" :checked="draft.visibleFieldIds?.includes(f.id)" @change="toggleColumn(f.id, $event.target.checked)"> <span>{{ f.label }}</span>
+            </label>
+          </fieldset>
+          <fieldset class="dash-editor-filters">
+            <legend>按鈕</legend>
+            <div v-for="(action, i) in draft.actions" :key="action.id" class="d-flex gap-2 mb-2">
+              <input v-model="action.label" class="form-control" :maxlength="MAX_ACTION_LABEL" aria-label="按鈕文字" placeholder="例如：標為已出貨">
+              <select v-model="action.fieldId" class="form-select" aria-label="改哪個欄位" @change="changeActionField(action)"><option v-for="f in selectFields" :key="f.id" :value="f.id">{{ f.label }}</option></select>
+              <select v-model="action.value" class="form-select" aria-label="改成"><option v-for="o in optionsOf(action.fieldId)" :key="o.value" :value="o.value">改成「{{ o.label }}」</option></select>
+              <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個按鈕`" @click="draft.actions.splice(i, 1)">移除</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!selectFields.length || draft.actions.length >= MAX_ACTIONS" @click="addAction">＋ 按鈕</button>
+            <p v-if="!selectFields.length" class="small text-secondary mb-0 mt-1">按鈕會把這筆的單選欄改成某個選項（例如狀態改成已出貨）；這張表沒有單選欄。</p>
+          </fieldset>
+        </template>
       </template>
 
       <template v-else>
@@ -266,8 +330,36 @@ defineExpose({ requestClose });
                 @change="toggleLinked(choice.link.id, f.id, $event.target.checked)"> <span>{{ f.label }}</span>
             </label>
           </fieldset>
+          <fieldset class="dash-editor-filters">
+            <legend>標色</legend>
+            <div v-for="(rule, i) in draft.highlights" :key="i" class="d-flex gap-2 mb-2 align-items-center">
+              <select v-model="rule.key" class="form-select" aria-label="哪一欄"><option v-for="e in numberEntries" :key="columnKey(e)" :value="columnKey(e)">{{ labelOf(columnKey(e)) || defaultColumnLabel(e) }}</option></select>
+              <select v-model="rule.operator" class="form-select w-auto" aria-label="比較方式"><option value="gt">大於</option><option value="lt">小於</option></select>
+              <select class="form-select" aria-label="和什麼比" :value="rule.compareKey || ''" @change="setCompare(rule, $event.target.value)">
+                <option value="">數字</option>
+                <option v-for="e in numberEntries.filter(e => columnKey(e) !== rule.key)" :key="columnKey(e)" :value="columnKey(e)">{{ labelOf(columnKey(e)) || defaultColumnLabel(e) }}</option>
+              </select>
+              <input v-if="!rule.compareKey" v-model="rule.threshold" class="form-control" type="number" aria-label="比較值">
+              <span class="text-nowrap small text-danger">標紅</span>
+              <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 條標色`" @click="draft.highlights.splice(i, 1)">移除</button>
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!numberEntries.length || draft.highlights.length >= MAX_HIGHLIGHTS" @click="addHighlight">＋ 標色</button>
+            <p v-if="!numberEntries.length" class="small text-secondary mb-0 mt-1">先顯示數字欄（例如數量、庫存）才能標色。</p>
+          </fieldset>
         </template>
       </template>
+
+      <fieldset v-if="shownEntries.length" class="dash-editor-filters">
+        <legend>欄名（可改短）</legend>
+        <div class="dash-editor-labels">
+          <label v-for="e in shownEntries" :key="columnKey(e)" class="dash-label-row">
+            <span>{{ defaultColumnLabel(e) }}</span>
+            <input class="form-control form-control-sm" :maxlength="MAX_LABEL" :value="labelOf(columnKey(e))" :placeholder="defaultColumnLabel(e)"
+              :aria-label="`「${defaultColumnLabel(e)}」的欄名`" @input="setLabel(columnKey(e), $event.target.value)">
+          </label>
+        </div>
+      </fieldset>
+
 
       <div class="dash-editor-row">
         <label class="form-field dash-editor-title">標題

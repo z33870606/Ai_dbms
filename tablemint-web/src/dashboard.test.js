@@ -137,3 +137,50 @@ test('a detail can follow the record that the selected row links to', () => {
   // 連結帶來的欄位被刪掉：清單照常顯示其他欄，不擋整個區塊。
   assert.equal(widgetProblem({ type: 'list', tableId: 'l', linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-gone' }] }, allTables), '');
 });
+
+// ---- 頁面只放工作需要的東西：欄名改短、標色、唯讀摘要與按鈕 ----
+test('a list shows short column names and flags rows where a number is above another column', async () => {
+  const { columnLabel, flaggedColumns, listEntries, highlightText } = await import('./dashboard.js');
+  const widget = { visibleFieldIds: ['l-product', 'l-qty'], linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-stock' }],
+    labels: [{ key: 'l-product/p-stock', label: '庫存' }] };
+  const entries = listEntries(widget, lines, allTables);
+  assert.deepEqual(entries.map(e => columnLabel(widget, e)), ['商品', '庫存', '數量']);
+  const rule = { key: 'l-qty', operator: 'gt', compareKey: 'l-product/p-stock' };
+  assert.equal(highlightText(rule, entries, widget), '數量 大於 庫存');
+  assert.deepEqual([...flaggedColumns([rule], { 'l-qty': 3, 'l-product/p-stock': 2 })], ['l-qty']);
+  assert.equal(flaggedColumns([rule], { 'l-qty': 2, 'l-product/p-stock': 2 }).size, 0);
+  // 空白不當成 0（同檢視的醒目顯示）；也可以和固定數字比。
+  assert.equal(flaggedColumns([rule], { 'l-qty': 3, 'l-product/p-stock': null }).size, 0);
+  assert.equal(flaggedColumns([{ key: 'l-qty', operator: 'lt', threshold: 1 }], { 'l-qty': 0 }).size, 1);
+});
+
+test('list labels and highlights are cleaned before saving', () => {
+  const list = { ...newWidget('list', lines), visibleFieldIds: ['l-product', 'l-qty'], linkedColumns: [{ linkFieldId: 'l-product', fieldId: 'p-stock' }],
+    labels: [{ key: 'l-product/p-stock', label: ' 庫存 ' }, { key: 'l-qty', label: '' }, { key: 'gone', label: '不見' }],
+    highlights: [{ key: 'l-qty', operator: 'gt', compareKey: 'l-product/p-stock', threshold: '' }] };
+  const payload = widgetPayload(list, lines, allTables);
+  assert.deepEqual(payload.labels, [{ key: 'l-product/p-stock', label: '庫存' }]);
+  assert.deepEqual(payload.highlights, [{ key: 'l-qty', operator: 'gt', threshold: null, compareKey: 'l-product/p-stock' }]);
+  assert.throws(() => widgetPayload({ ...list, highlights: [{ key: 'l-product', operator: 'gt', threshold: 1 }] }, lines, allTables), /數字欄/);
+  assert.throws(() => widgetPayload({ ...list, highlights: [{ key: 'l-qty', operator: 'gt', threshold: 'x' }] }, lines, allTables), /請填數字/);
+  assert.throws(() => widgetPayload({ ...list, labels: [{ key: 'l-qty', label: '長'.repeat(41) }] }, lines, allTables), /最多 40/);
+});
+
+test('a new detail is a read-only summary with chosen fields and optional buttons', () => {
+  const orders = { id: 'o', name: '出貨單', fields: [
+    { id: 'o-no', label: '單號', type: 'text', isActive: true },
+    { id: 'o-status', label: '狀態', type: 'singleSelect', isActive: true, options: [{ value: 'pending', label: '待出貨', isActive: true }, { value: 'shipped', label: '已出貨', isActive: true }] },
+  ] };
+  const detail = { ...newWidget('detail', orders), followWidgetId: 'w-list' };
+  assert.equal(detail.detailMode, 'summary');
+  const action = { id: 'a1', label: ' 標為已出貨 ', fieldId: 'o-status', value: 'shipped' };
+  const payload = widgetPayload({ ...detail, actions: [action] }, orders);
+  assert.deepEqual([payload.detailMode, payload.visibleFieldIds], ['summary', ['o-no', 'o-status']]);
+  assert.deepEqual(payload.actions, [{ id: 'a1', label: '標為已出貨', fieldId: 'o-status', value: 'shipped' }]);
+  assert.throws(() => widgetPayload({ ...detail, visibleFieldIds: [] }, orders), /至少顯示一個欄位/);
+  assert.throws(() => widgetPayload({ ...detail, actions: [{ ...action, fieldId: 'o-no' }] }, orders), /要改的欄位/);
+  assert.throws(() => widgetPayload({ ...detail, actions: [{ ...action, label: '' }] }, orders), /按鈕文字/);
+  // 表單模式不帶欄位與按鈕。
+  const form = widgetPayload({ ...detail, detailMode: 'form', actions: [action] }, orders);
+  assert.deepEqual([form.detailMode, form.visibleFieldIds, form.actions], ['form', null, null]);
+});
