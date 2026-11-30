@@ -17,7 +17,7 @@ public static partial class TemplateCatalog
         var received = new TemplateFilter("po_status", "eq", "received");
         var pending = new TemplateFilter("ship_status", "eq", "pending");
         var poPending = new TemplateFilter("po_status", "eq", "pending");
-        // 缺貨（暫定定義，等使用者確認）＝這一行商品的可出貨是負的（全部未出的單加起來比現有庫存多），畫面寫「庫存不夠出」；
+        // 缺貨（2026-12-01 確認）＝這一行商品的可出貨是負的（全部未出的單加起來比現有庫存多），畫面寫「庫存不夠出」；
         // 出貨頁的標紅是另一件事：這一行數量比現有庫存多。
         var short_ = new TemplateFilter("product_available", "lt", 0);
         return new(
@@ -41,6 +41,8 @@ public static partial class TemplateCatalog
                     Lookup("lead_days", "交期天數", "main_supplier", "lead_days"),
                     Of(Int("opening_stock", "期初庫存")),
                     Of(Int("safety_days", "安全天數")),
+                    // 最高庫存（手填，2026-12-01）：補貨補到這個量。範例資料＝模擬時的叫貨點＋每次叫貨量。
+                    Of(Int("max_stock", "最高庫存")),
                     Rollup("received_total", "已入庫合計", "purchase_lines", "product_id", "quantity", new(Filters: [received])),
                     Rollup("shipped_total", "已出貨合計", "lines", "product_id", "quantity", new(Filters: [shipped])),
                     Rollup("pending_total", "已訂未出", "lines", "product_id", "quantity", new(Filters: [pending])),
@@ -56,11 +58,14 @@ public static partial class TemplateCatalog
                     Formula("reorder_point", "建議最低庫存", "ROUND({daily_usage} * {lead_days} + {safety_stock}, 0)"),
                     Formula("shortage", "缺口", "{reorder_point} - {on_hand}"),
                     Formula("days_left", "還能撐幾天", "IF({daily_usage} > 0, ROUND({on_hand} / {daily_usage}, 0), BLANK())"),
+                    // 建議訂購（2026-12-01 確認）＝最高 − 現有 − 已叫未到，小於 0 時給 0；扣掉已叫未到才不會重複請購。
+                    Formula("suggest_order", "建議訂購", "IF({max_stock} - {on_hand} - {on_order} > 0, {max_stock} - {on_hand} - {on_order}, 0)"),
                 ],
                 // 明細先放倉管要看的數字，再放「建議最低庫存怎麼算」的依據；庫存怎麼算與其他收在預設收合的群組。
-                ["product_name", "on_hand", "available", "reorder_point", "days_left",
+                ["product_name", "on_hand", "available", "reorder_point", "suggest_order", "days_left",
+                    "# 建議訂購怎麼算", "max_stock", "on_order",
                     "# 建議最低庫存怎麼算", "daily_usage", "lead_days", "safety_stock", "safety_days", "ship_qty_90", "ship_count_90", "main_supplier",
-                    "#- 庫存怎麼算", "opening_stock", "received_total", "shipped_total", "adjust_total", "pending_total", "on_order",
+                    "#- 庫存怎麼算", "opening_stock", "received_total", "shipped_total", "adjust_total", "pending_total",
                     "#- 其他", "aliases", "unit_price", "avg_cost", "shortage"]),
                 new("customers", "客戶",
                 [
@@ -115,7 +120,7 @@ public static partial class TemplateCatalog
                     Lookup("po_status", "進貨狀態", "purchase_id", "status"),
                     Lookup("po_expected", "預計到貨日", "purchase_id", "expected_date"),
                 ]),
-                // 暫定（等使用者確認）：倉管在「快沒了」按「請購」建一筆（數量先帶缺口），採購再依請購單開進貨單。
+                // 倉管在「快沒了」按「請購」建一筆（數量帶建議訂購），採購再依請購單開進貨單。
                 new("requests", "請購單",
                 [
                     Link("product_id", "商品", "products"),
@@ -124,7 +129,7 @@ public static partial class TemplateCatalog
                     Of(Select("status", "狀態", true, ("open", "待處理"), ("ordered", "已下單"))),
                     Of(Text("note", "備註", max: 200)),
                 ]),
-                // 暫定（等使用者確認）：盤點或報廢的差異，數量可正可負，算進現有庫存。按「調整庫存」建一筆再填數量。
+                // 盤點或報廢的差異（2026-12-01 確認）：數量可正可負，算進現有庫存。按「調整庫存」建一筆再填數量。
                 new("adjustments", "庫存調整",
                 [
                     Link("product_id", "商品", "products"),
@@ -164,11 +169,11 @@ public static partial class TemplateCatalog
                         Labels: new Dictionary<string, string> { ["product_name"] = "商品", ["reorder_point"] = "最低庫存", ["days_left"] = "還能撐（天）" },
                         Empty: "沒有低於最低庫存的商品"),
                     new("products", "detail", "來龍去脈", Size: "small", Follow: "restock", Summary: true,
-                        Columns: ["product_name", "on_hand", "pending_total", "on_order", "reorder_point", "days_left", "main_supplier", "lead_days"],
+                        Columns: ["product_name", "on_hand", "pending_total", "on_order", "reorder_point", "suggest_order", "days_left", "main_supplier"],
                         Labels: new Dictionary<string, string> { ["product_name"] = "商品", ["pending_total"] = "在等它的出貨", ["on_order"] = "已叫未到", ["reorder_point"] = "最低庫存" },
                         Actions:
                         [
-                            new("請購", Create: new("requests", [new("product_id", "record"), new("quantity", "field", From: "shortage"), new("requested_on", "today"), new("status", "value", "open")])),
+                            new("請購", Create: new("requests", [new("product_id", "record"), new("quantity", "field", From: "suggest_order"), new("requested_on", "today"), new("status", "value", "open")])),
                             new("調整庫存", Create: new("adjustments", [new("product_id", "record"), new("adjusted_on", "today"), new("reason", "value", "盤點調整")])),
                         ]),
                     new("lines", "list", "最近出貨（含待出貨）", Size: "medium", Follow: "restock", FollowField: "product_id", Newest: true,
@@ -366,10 +371,10 @@ public static partial class TemplateCatalog
                 ("supplier_name", supplier.Name), ("phone", supplier.Phone), ("lead_days", supplier.Lead))));
             rows.AddRange(products.Select(product => Row("products", product.Ref,
                 ("product_name", product.Name), ("aliases", product.Aliases), ("unit_price", product.Price), ("main_supplier", Ref("suppliers", product.Supplier)),
-                ("opening_stock", product.Opening), ("safety_days", 7))));
+                ("opening_stock", product.Opening), ("safety_days", 7), ("max_stock", product.ReorderLevel + product.OrderQty))));
             // B4 影印紙不在模擬歷史裡（沒有出貨紀錄，列在資料不足）；和 A4 一樣常被叫「白紙」，用來示範收件匣的歧義。
             rows.Add(Row("products", "b4", ("product_name", "B4 影印紙（箱）"), ("aliases", "白紙、影印紙、B4"), ("unit_price", 780),
-                ("main_supplier", Ref("suppliers", "paper_co")), ("opening_stock", 30), ("safety_days", 7)));
+                ("main_supplier", Ref("suppliers", "paper_co")), ("opening_stock", 30), ("safety_days", 7), ("max_stock", 40)));
             rows.AddRange(customers.Select(customer => Row("customers", customer.Ref,
                 ("name", customer.Name), ("phone", customer.Phone), ("address", customer.Address))));
 

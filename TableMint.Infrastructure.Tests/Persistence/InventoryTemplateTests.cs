@@ -24,9 +24,9 @@ public sealed class InventoryTemplateTests
         var tables = await Tables(db, tenant).ListAsync();
         Assert.Equal(["供應商", "出貨單", "出貨明細", "商品", "客戶", "庫存調整", "請購單", "進貨單", "進貨明細"], tables.Select(t => t.Name).Order(StringComparer.Ordinal));
         var products = tables.Single(t => t.Name == "商品");
-        Assert.Equal(["product_name", "aliases", "unit_price", "main_supplier", "lead_days", "opening_stock", "safety_days",
+        Assert.Equal(["product_name", "aliases", "unit_price", "main_supplier", "lead_days", "opening_stock", "safety_days", "max_stock",
                 "received_total", "shipped_total", "pending_total", "ship_qty_90", "ship_count_90", "avg_cost", "on_order", "adjust_total",
-                "on_hand", "available", "daily_usage", "safety_stock", "reorder_point", "shortage", "days_left"],
+                "on_hand", "available", "daily_usage", "safety_stock", "reorder_point", "shortage", "days_left", "suggest_order"],
             products.Fields.Select(f => f.FieldKey));
         Assert.Equal(90, products.Fields.Single(f => f.FieldKey == "ship_qty_90").Rollup!.PeriodDays);
         Assert.Equal("avg", products.Fields.Single(f => f.FieldKey == "avg_cost").Rollup!.Function);
@@ -228,8 +228,13 @@ public sealed class InventoryTemplateTests
         Assert.Equal("待出貨", recent.Items[0].Lookups!["ship_status"]);
         var context = warehouse.Widgets.Single(w => w.Title == "來龍去脈");
         Assert.Equal(["請購", "調整庫存"], context.Actions!.Select(a => a.Label));
+        // 請購數量＝建議訂購＝最高 − 現有 − 已叫未到（便利貼有一張今天要到的 30 個，要扣掉，才不會重複請購）。
+        Assert.Equal(30, N(sticky, "on_order"));
+        var suggested = N(sticky, "max_stock") - N(sticky, "on_hand") - N(sticky, "on_order");
+        Assert.True(suggested > 0);
+        Assert.Equal(suggested, N(sticky, "suggest_order"));
         var request = await asWarehouse.RunActionAsync(warehouse.Id, context.Id, context.Actions![0].Id, new(sticky.Id, sticky.Version), default);
-        Assert.Equal((tables["請購單"].Id, N(sticky, "shortage"), "open"), (request.TableId, N(request, "quantity"), request.Data.GetProperty("status").GetString()));
+        Assert.Equal((tables["請購單"].Id, suggested, "open"), (request.TableId, N(request, "quantity"), request.Data.GetProperty("status").GetString()));
         var adjustment = await asWarehouse.RunActionAsync(warehouse.Id, context.Id, context.Actions![1].Id, new(sticky.Id, sticky.Version), default);
         await records.UpdateAsync(tables["庫存調整"].Id, adjustment.Id, new(J(new { quantity = -2 }), adjustment.Version));
         Assert.Equal(N(sticky, "on_hand") - 2, N(await Product("便利貼"), "on_hand"));
@@ -244,5 +249,11 @@ public sealed class InventoryTemplateTests
         Assert.Equal(before + 30, N(await Product("便利貼"), "on_hand"));
         Assert.Equal(0L, (await CardsAsync(asWarehouse, warehouse))["今天要進"]!.Value);
         Assert.Equal(1L, (await CardsAsync(asSales, sales))["缺貨要跟客戶說"]!.Value);
+
+        // 入庫後已叫未到歸 0，建議訂購＝最高 − 現有；庫存調整到超過最高時給 0，不會是負數。
+        var stocked = await Product("便利貼");
+        Assert.Equal((0m, N(stocked, "max_stock") - N(stocked, "on_hand")), (N(stocked, "on_order"), N(stocked, "suggest_order")));
+        await records.CreateAsync(tables["庫存調整"].Id, new(J(new { product_id = sticky.Id, quantity = 500, adjusted_on = Today() })));
+        Assert.Equal(0m, N(await Product("便利貼"), "suggest_order"));
     }
 }
