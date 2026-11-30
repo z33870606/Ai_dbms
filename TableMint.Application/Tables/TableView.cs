@@ -12,4 +12,5 @@ public sealed record TableView(
     Guid? DisplayFieldId = null,
     IReadOnlyList<TableMint.Domain.Tables.FormLayoutItem>? FormLayout = null,
     bool ApprovalEnabled = false,
-    IReadOnlyList<Guid>? HiddenTotalFieldIds = null);
+    IReadOnlyList<Guid>? HiddenTotalFieldIds = null,
+    IReadOnlyList<Guid>? SummaryFieldIds = null);

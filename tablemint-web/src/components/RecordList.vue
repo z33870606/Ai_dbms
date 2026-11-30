@@ -7,6 +7,7 @@ import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, displ
 import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
 import { fieldSource } from '../fieldSource';
+import { cellText, summaryFields, toggleSummary } from '../dataArea';
 import DataGrid from './DataGrid.vue';
 import GridFormulaBar from './GridFormulaBar.vue';
 import GridSourceBar from './GridSourceBar.vue';
@@ -16,11 +17,14 @@ import SidePanel from './SidePanel.vue';
 import RecycleBin from './RecycleBin.vue';
 import RecordImportPanel from './RecordImportPanel.vue';
 
+// mode：list＝清單＋表單的左欄（名稱加摘要欄位，點一筆在右欄打開）；grid＝寬表格（整批編輯、匯出）。
 const props = defineProps({
   table: { type: Object, required: true },
+  mode: { type: String, default: 'grid' },
+  selectedId: { type: String, default: '' },
 });
 const emit = defineEmits(['create', 'edit', 'changed', 'open-link', 'add-field', 'add-detail', 'add-link', 'field-menu', 'table-updated', 'open-dashboard',
-  'delete-field', 'set-display', 'reorder-fields']);
+  'delete-field', 'set-display', 'reorder-fields', 'select', 'loaded', 'mode']);
 
 const page = ref(1);
 const pageSize = 50;
@@ -51,6 +55,7 @@ function openGroup(field) {
   groupStart.value = numeric ? { sumId: field.id, groupId: firstGroup?.id || '' } : { sumId: '', groupId: field?.id || firstGroup?.id || '' };
 }
 watch(() => props.table.id, () => { groupStart.value = null; });
+watch(() => props.mode, mode => { if (mode === 'grid') loadTotals(); });
 // 只換了欄位順序或顯示欄位時不重讀資料（拖拉表頭不會閃一下「正在讀取」）。
 function applyView(definition) {
   const query = d => JSON.stringify(d ? { ...d, visibleFieldIds: undefined } : null);
@@ -277,10 +282,27 @@ async function toggleTotal(field) {
   }
 }
 const isTotalField = field => totalFields.value.some(item => item.id === field.id);
+// 清單的摘要欄位（名稱後面最多 4 欄）：管理者在欄名選單「顯示在清單」切換，存在資料表上，所有人看到的都一樣。
+const summary = computed(() => summaryFields(props.table));
+const summaryIds = computed(() => props.table.summaryFieldIds?.length ? props.table.summaryFieldIds : summary.value.map(field => field.id));
+async function toggleSummaryField(field) {
+  const next = toggleSummary(props.table, field.id);
+  if (!next) { showToast('清單最多顯示 4 個摘要欄位，先拿掉一個。', 'error'); return; }
+  try {
+    const table = await api(`/api/tables/${props.table.id}`, { method: 'PATCH', body: { expectedVersion: props.table.version, summaryFieldIds: next } });
+    emit('table-updated', table);
+    showToast(next.includes(field.id) ? `「${field.label}」顯示在清單` : `「${field.label}」不顯示在清單`);
+  } catch (caught) {
+    if (caught.status === 409) { emit('table-updated', await api(`/api/tables/${props.table.id}`)); showToast('資料表剛被改過，已重新載入，請再試一次。', 'error'); }
+    else showToast(caught.message, 'error');
+  }
+}
+const numericType = field => ['number', 'formula'].includes(field.type);
 let totalsSeq = 0;
 async function loadTotals() {
   const seq = ++totalsSeq;
-  if (!totalFields.value.length) { totals.value = null; return; }
+  // 清單模式不顯示合計列，不必算。
+  if (!totalFields.value.length || props.mode !== 'grid') { totals.value = null; return; }
   const definition = reportDefinition.value;
   try {
     const result = await api(`/api/tables/${props.table.id}/reports/totals`, {
@@ -332,6 +354,7 @@ async function load() {
     if (seq !== loadSeq) return;
     items.value = result.items;
     total.value = result.totalCount;
+    emit('loaded', result.items.map(record => record.id));
     selectedIds.value = keepSelected(selectedIds.value, result.items.map(record => record.id));
     loadTotals();
     await resolveLinks(result.items);
@@ -470,7 +493,11 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         </label>
       </template>
       <template #tools>
-        <button class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
+        <div class="btn-group mode-toggle" role="group" aria-label="顯示方式">
+          <button class="btn btn-outline-secondary" type="button" :class="{ active: mode === 'list' }" :aria-pressed="mode === 'list'" @click="emit('mode', 'list')">清單</button>
+          <button class="btn btn-outline-secondary" type="button" :class="{ active: mode === 'grid' }" :aria-pressed="mode === 'grid'" title="寬表格：整批編輯、匯出" @click="emit('mode', 'grid')">表格</button>
+        </div>
+        <button v-if="mode === 'grid'" class="btn btn-outline-secondary" type="button" @click="openGroup(null)">分組統計</button>
       </template>
       <template #actions>
         <template v-if="selectedIds.length">
@@ -498,7 +525,19 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
     </div>
     <template v-else>
       <p v-if="loading" class="px-3 pt-2 mb-0 small text-secondary" role="status">正在更新資料…</p>
-      <p v-if="!items.length" class="grid-hint">{{ search || viewDefinition?.filters?.length ? '沒有符合的資料。' : '還沒有資料，可從下方新增列開始。' }}</p>
+      <p v-if="!items.length" class="grid-hint">{{ search || viewDefinition?.filters?.length ? '沒有符合的資料。' : mode === 'list' ? '還沒有資料，按「＋ 新增」開始。' : '還沒有資料，可從下方新增列開始。' }}</p>
+      <div v-if="mode === 'list' && items.length" class="record-pick" role="listbox" :aria-label="`${table.name}清單`"
+        :style="{ '--summary-count': summary.length }">
+        <div class="record-pick-head" aria-hidden="true">
+          <span>{{ nameField?.label || '名稱' }}</span><span v-for="field in summary" :key="field.id" :class="{ num: numericType(field) }">{{ field.label }}</span>
+        </div>
+        <button v-for="record in items" :key="record.id" type="button" role="option" class="record-pick-row" :class="{ active: record.id === selectedId }"
+          :aria-selected="record.id === selectedId" @click="emit('select', record)">
+          <span class="record-pick-name">{{ recordLabel(table, record, labels) }}</span>
+          <span v-for="field in summary" :key="field.id" class="record-pick-cell" :class="{ num: numericType(field) }">{{ cellText(field, record, labels) }}</span>
+        </button>
+      </div>
+      <template v-if="mode === 'grid'">
       <GridFormulaBar
         v-if="calc"
         ref="calcBar"
@@ -562,6 +601,8 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
         @filter="viewPanel?.filterBy($event.id)"
         @group="openGroup"
         :hidden-totals="hiddenTotals"
+        :summary-ids="summaryIds"
+        @toggle-summary="toggleSummaryField"
         :can-reorder="true"
         @reorder="reorderColumn"
         @hide-field="viewPanel?.hideField($event.id)"
@@ -579,6 +620,7 @@ defineExpose({ startCalc, openRecycle: () => { recycleOpen.value = true; }, open
             @click="inspectTotal(field)">{{ numberText(totals.sums[field.id], field) }}</button>
         </template>
       </DataGrid>
+      </template>
       <div class="d-flex justify-content-between align-items-center px-3 py-2">
         <small class="text-secondary">共 {{ total }} 筆</small>
         <div class="btn-group btn-group-sm">

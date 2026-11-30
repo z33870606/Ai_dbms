@@ -9,7 +9,7 @@ import { ruleFilledChanges, ruleFilledText } from '../ruleChanges';
 
 // simple：頁面上使用時的精簡版（見 RecordForm）；不顯示路徑與調整版面。
 const props = defineProps({ target: { type: Object, required: true }, simple: { type: Boolean, default: false } });
-const emit = defineEmits(['close', 'open-source', 'changed', 'titled']);
+const emit = defineEmits(['close', 'open-source', 'changed', 'titled', 'saved']);
 const table = ref(null), record = ref(null), form = ref(null);
 const loading = ref(true), busy = ref(false), error = ref(''), notice = ref('');
 const conflict = ref(false), failures = ref([]);
@@ -64,6 +64,8 @@ async function save(payload, reapply = false) {
     record.value = saved;
     form.value?.acceptSaved(saved);
     conflict.value = false; pendingData = null;
+    // 新增的那筆存好後，資料區的清單要選到它；標題（麵包屑）換成它的名稱。
+    emit('saved', saved); emit('titled', recordLabel(table.value, saved));
     const retained = failures.value;
     await saveChildren(payload.childDrafts || []);
     failures.value = [...retained, ...failures.value];

@@ -57,6 +57,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
         table.RestoreFormLayout(row.FormLayout?.Deserialize<FormLayoutItem[]>());
         table.RestoreApproval(row.ApprovalEnabled);
         table.RestoreHiddenTotals(row.HiddenTotalFieldIds);
+        table.RestoreSummaryFields(row.SummaryFieldIds);
         return table;
     }
 
@@ -94,6 +95,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                 table.RestoreFormLayout(row.FormLayout?.Deserialize<FormLayoutItem[]>());
         table.RestoreApproval(row.ApprovalEnabled);
         table.RestoreHiddenTotals(row.HiddenTotalFieldIds);
+        table.RestoreSummaryFields(row.SummaryFieldIds);
                 return table;
             })
             .ToArray();
@@ -131,7 +133,8 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
                     .SetProperty(stored => stored.DisplayFieldId, table.DisplayFieldId)
                     .SetProperty(stored => stored.FormLayout, LayoutJson(table))
                     .SetProperty(stored => stored.ApprovalEnabled, table.ApprovalEnabled)
-                    .SetProperty(stored => stored.HiddenTotalFieldIds, table.HiddenTotalFieldIds.ToArray()),
+                    .SetProperty(stored => stored.HiddenTotalFieldIds, table.HiddenTotalFieldIds.ToArray())
+                    .SetProperty(stored => stored.SummaryFieldIds, table.SummaryFieldIds.ToArray()),
                 cancellationToken);
 
         if (affected == 0)
@@ -219,6 +222,7 @@ public sealed class PostgresTableRepository(AppDbContext dbContext)
             FormLayout = LayoutJson(table),
             ApprovalEnabled = table.ApprovalEnabled,
             HiddenTotalFieldIds = table.HiddenTotalFieldIds.ToArray(),
+            SummaryFieldIds = table.SummaryFieldIds.ToArray(),
         };
 
     private static JsonElement? LayoutJson(Table table) => table.FormLayout is null

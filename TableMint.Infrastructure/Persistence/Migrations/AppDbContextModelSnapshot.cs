@@ -274,6 +274,10 @@ namespace TableMint.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("uuid[]");
 
+                    b.Property<Guid[]>("SummaryFieldIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(200)

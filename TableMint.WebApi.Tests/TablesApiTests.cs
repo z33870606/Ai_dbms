@@ -1085,6 +1085,13 @@ public sealed class TablesApiTests
         var addField = await editor.PostAsJsonAsync($"/api/tables/{customer.TableId}/fields", new { fieldKey = "memo", label = "備註", type = "text", required = false, expectedVersion = schema.GetProperty("version").GetInt32() });
         Assert.Equal(HttpStatusCode.Forbidden, addField.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await editor.PatchAsJsonAsync($"/api/tables/{customer.TableId}", new { name = "改名", expectedVersion = schema.GetProperty("version").GetInt32() })).StatusCode);
+        // 清單的摘要欄位是資料表設定：可編輯的人被拒絕，管理者可以。
+        var firstField = schema.GetProperty("fields")[0].GetProperty("id").GetGuid();
+        var summary = new { summaryFieldIds = new[] { firstField }, expectedVersion = schema.GetProperty("version").GetInt32() };
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.PatchAsJsonAsync($"/api/tables/{customer.TableId}", summary)).StatusCode);
+        var summarySaved = await alice.PatchAsJsonAsync($"/api/tables/{customer.TableId}", summary);
+        Assert.Equal(HttpStatusCode.OK, summarySaved.StatusCode);
+        Assert.Equal(firstField, (await summarySaved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("summaryFieldIds")[0].GetGuid());
     }
 
     [Fact]

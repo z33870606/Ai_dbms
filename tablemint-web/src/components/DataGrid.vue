@@ -46,6 +46,8 @@ const props = defineProps({
   sortState: { type: Object, default: null },
   // 底部不顯示合計的欄位（資料表設定，管理者可在表頭選單切換）。
   hiddenTotals: { type: Array, default: () => [] },
+  // 資料區清單（清單＋表單左欄）顯示的摘要欄位；管理者在欄名選單切換。
+  summaryIds: { type: Array, default: () => [] },
   // 主格線最後的「▤ 子表格」欄：[{ table, linkField, sources: [{ id, label, count?, existing? }] }]。
   detailColumns: { type: Array, default: () => [] },
   // 主格線可以拖拉表頭調整欄位順序。
@@ -56,7 +58,7 @@ const props = defineProps({
   // 名稱欄（別的表連過來時顯示這欄）：表頭標 ★，不能隱藏。
   nameFieldId: { type: String, default: '' },
 });
-const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group', 'toggle-select', 'toggle-select-all', 'hide-field', 'set-name', 'delete-field']);
+const emit = defineEmits(['open', 'delete', 'record-saved', 'created', 'reload', 'open-link', 'add-field', 'field-menu', 'toggle-link', 'add-calc', 'add-detail', 'add-link', 'toggle-total', 'add-rollup', 'reorder', 'calc-pick', 'calc-edit', 'inspect', 'sort', 'filter', 'group', 'toggle-select', 'toggle-select-all', 'hide-field', 'set-name', 'delete-field', 'toggle-summary']);
 const selectableIds = computed(() => props.records.filter(canDeleteRecord).map(record => record.id));
 const allSelected = computed(() => selectableIds.value.length > 0 && selectableIds.value.every(id => props.selectedIds.includes(id)));
 const addMenu = ref(false);
@@ -114,6 +116,7 @@ function chooseColumn(action) {
   else if (action === 'filter') emit('filter', field);
   else if (action === 'group') emit('group', field);
   else if (action === 'total') emit('toggle-total', field);
+  else if (action === 'summary') emit('toggle-summary', field);
   else if (action === 'hide') emit('hide-field', field);
   else if (action === 'name') emit('set-name', field);
   else if (action === 'delete') emit('delete-field', field);
@@ -803,6 +806,7 @@ function cellClass(row, col) {
         <hr class="grid-menu-sep">
         <button type="button" role="menuitem" @click="chooseColumn('settings')"><AppIcon name="pencil" :size="14" /> {{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定（名稱、類型、規則）' }}</button>
         <button v-if="canBeName(columnMenu.field)" type="button" role="menuitem" @click="chooseColumn('name')"><AppIcon name="star" :size="14" /> 設為名稱欄<small>別的表連到這裡時顯示這欄</small></button>
+        <button v-if="columnMenu.field.id !== nameFieldId" type="button" role="menuitem" @click="chooseColumn('summary')"><AppIcon name="check" :size="14" /> {{ summaryIds.includes(columnMenu.field.id) ? '不顯示在清單' : '顯示在清單' }}<small>清單＋表單的左欄，名稱後面最多 4 欄</small></button>
         <button v-if="['number', 'formula'].includes(columnMenu.field.type)" type="button" role="menuitem" @click="chooseColumn('total')">{{ hiddenTotals.includes(columnMenu.field.id) ? '顯示合計' : '不顯示合計' }}</button>
         <button type="button" role="menuitem" class="text-danger" @click="chooseColumn('delete')"><AppIcon name="trash" :size="14" /> 刪除欄位</button>
       </template>

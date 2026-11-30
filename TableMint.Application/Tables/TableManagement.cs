@@ -109,12 +109,16 @@ public sealed class TableManagement
         return tenantTables.Select(ToView).ToArray();
     }
 
+    /// <summary>資料區清單的摘要欄位上限（加上名稱欄共 5 欄）。</summary>
+    public const int MaxSummaryFields = 4;
+
     public async Task<TableView> UpdateAsync(
         Guid tableId,
         UpdateTableRequest request,
         CancellationToken cancellationToken = default)
     {
-        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField && request.ApprovalEnabled is null && request.HiddenTotalFieldIds is null)
+        if (request.Name is null && request.DisplayFieldId is null && !request.ClearDisplayField && request.ApprovalEnabled is null && request.HiddenTotalFieldIds is null
+            && request.SummaryFieldIds is null)
         {
             throw new RequestValidationException(
                 "empty_table_update",
@@ -147,6 +151,12 @@ public sealed class TableManagement
                 throw new RequestValidationException("invalid_hidden_totals", "Hidden totals must be active number or formula fields of this table.");
         }
 
+        if (request.SummaryFieldIds is { } summary)
+        {
+            if (summary.Count > MaxSummaryFields || summary.Distinct().Count() != summary.Count || summary.Any(id => !table.Fields.Any(field => field.Id == id && field.IsActive)))
+                throw new RequestValidationException("invalid_summary_fields", $"Summary fields must be at most {MaxSummaryFields} distinct active fields of this table.");
+        }
+
         var configure = request.Name is not null || request.DisplayFieldId is not null || request.ClearDisplayField;
         if (configure)
             table.Configure(
@@ -157,6 +167,7 @@ public sealed class TableManagement
             table.MarkChanged(clock.UtcNow);
         if (request.ApprovalEnabled is bool approval) table.RestoreApproval(approval);
         if (request.HiddenTotalFieldIds is { } hiddenTotals) table.RestoreHiddenTotals(hiddenTotals);
+        if (request.SummaryFieldIds is { } summaryFields) table.RestoreSummaryFields(summaryFields);
         await tables.UpdateAsync(table, cancellationToken);
 
         return ToView(table);
@@ -1449,7 +1460,8 @@ public sealed class TableManagement
             table.DisplayFieldId,
             table.FormLayout,
             table.ApprovalEnabled,
-            table.HiddenTotalFieldIds);
+            table.HiddenTotalFieldIds,
+            table.SummaryFieldIds);
 
     /// <returns>驗證過的請求；統計明細表的設定換成整理過的版本。</returns>
     private async Task<AddFieldRequest> EnsureFormulaAsync(

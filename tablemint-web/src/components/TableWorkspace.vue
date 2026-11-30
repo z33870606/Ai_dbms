@@ -1,17 +1,21 @@
 <script setup>
-import { ref } from 'vue';
-import { showToast } from '../store';
+import { computed, ref, watch } from 'vue';
+import { canEditRecords, confirmAction, showToast, store } from '../store';
 import { downloadWorkbook } from '../api';
+import { neighbour } from '../dataArea';
 import RecordList from './RecordList.vue';
+import RecordPane from './RecordPane.vue';
 
-// 「資料」區的一張表：左邊是這張表的檢視，中間是表格。不分模式——欄位的事在欄名選單，
-// 表的事（改名稱、匯入匯出、回收區、規則與簽核、刪除）在上方資料表分頁的 ▾ 選單。
+// 「資料」區的一張表（2026-11-29）：預設「清單＋表單」兩欄同時顯示、互不覆蓋——左欄清單（名稱加摘要欄位，篩選、排序、分頁在後端），
+// 右欄是選中那筆的表單（欄位群組、內嵌子表格、連過來的資料、修改紀錄），自己捲動、有上一筆下一筆；表單裡點連結在同一欄換成那一筆（麵包屑回去）。
+// 工具列可切成「表格」（寬表格，整批編輯與匯出）；在表格裡打開一筆會回到清單並選到它。窄螢幕清單與表單整頁切換。
+// 欄位的事在欄名選單（表格），表的事在左邊目錄的 ▾ 選單。
 const props = defineProps({
   table: { type: Object, required: true },
 });
-const emit = defineEmits(['set-display', 'create-record', 'edit-record', 'create-field', 'rename-field', 'delete-field', 'reorder-fields',
-  'records-changed', 'open-link', 'table-updated', 'open-dashboard']);
-const records = ref(null);
+const emit = defineEmits(['set-display', 'create-field', 'rename-field', 'delete-field', 'reorder-fields',
+  'records-changed', 'table-updated', 'open-dashboard']);
+const records = ref(null), pane = ref(null);
 const exporting = ref(false);
 async function exportTable() {
   if (exporting.value) return;
@@ -21,35 +25,96 @@ async function exportTable() {
   finally { exporting.value = false; }
 }
 
+// 清單或表格：記在這個瀏覽器（預設清單）。
+const MODE_KEY = 'tablemint.data-mode';
+function readMode() { try { return localStorage.getItem(MODE_KEY) === 'grid' ? 'grid' : 'list'; } catch { return 'list'; } }
+const mode = ref(readMode());
+async function setMode(next) {
+  if (next === mode.value) return;
+  if (next === 'grid' && !await leavePane()) return;
+  mode.value = next;
+  try { localStorage.setItem(MODE_KEY, next); } catch { /* 只影響這次畫面 */ }
+}
+
+// 右欄：target 換了就重新打開（第一層）；selectedId 是清單上反白的那筆（新增存好後換成新的那筆）。
+const target = ref(null), selectedId = ref(''), ids = ref([]);
+const previous = computed(() => neighbour(ids.value, selectedId.value, -1));
+const next = computed(() => neighbour(ids.value, selectedId.value, 1));
+watch(() => props.table.id, () => { target.value = null; selectedId.value = ''; });
+async function leavePane() {
+  if (pane.value?.isBusy()) { showToast('儲存中，請稍候。'); return false; }
+  return !pane.value?.hasDraft() || confirmAction('還沒儲存，確定離開？', '修改會放棄。', '不儲存，離開');
+}
+function show(recordId) { selectedId.value = recordId || ''; target.value = { tableId: props.table.id, recordId: recordId || null }; }
+async function select(record) {
+  if (record.id === selectedId.value && target.value?.recordId === record.id && pane.value?.depth() === 1) return;
+  if (!await leavePane()) return;
+  show(record.id);
+}
+async function createNew() {
+  if (!canEditRecords()) { showToast('你的帳號只有檢視權限', 'error'); return; }
+  if (!await leavePane()) return;
+  if (mode.value !== 'list') await setMode('list');
+  show('');
+}
+async function openFromGrid(record) {
+  await setMode('list');
+  show(record.id);
+}
+function closePane() { target.value = null; selectedId.value = ''; }
+// 從格線的連結格或其他地方打開一筆：右欄已有一筆就接在後面（麵包屑可以回去），否則直接打開。
+async function openTarget(item) {
+  if (mode.value !== 'list') await setMode('list');
+  if (target.value && pane.value) { pane.value.open(item); return; }
+  if (item.tableId === props.table.id) show(item.recordId);
+  else { selectedId.value = ''; target.value = item; }
+}
+function onSaved(record) { if (record.tableId === props.table.id) selectedId.value = record.id; records.value?.load(); }
+function onChanged() { store.linkedRevision += 1; records.value?.load(); emit('records-changed'); }
+
 defineExpose({
   reloadRecords: () => records.value?.load(),
-  hasViewDraft: () => !!records.value?.hasViewDraft(),
-  isBusy: () => false,
+  hasViewDraft: () => !!records.value?.hasViewDraft() || !!pane.value?.hasDraft(),
+  isBusy: () => !!pane.value?.isBusy(),
   allowViewUnload: value => records.value?.allowViewUnload(value),
   openImport: () => records.value?.openImport(),
   openRecycle: () => records.value?.openRecycle(),
+  openTarget,
   exportTable,
 });
 </script>
 
 <template>
-  <section class="data-layout" :aria-label="table.name">
-    <aside id="views-side" class="views-side" aria-label="檢視"></aside>
+  <section class="record-browser" :class="[`mode-${mode}`, { 'showing-record': mode === 'list' && target }]" :aria-label="table.name">
     <RecordList
       ref="records"
+      class="record-browser-list"
       :table="table"
-      @create="$emit('create-record')"
-      @edit="$emit('edit-record', $event)"
-      @changed="$emit('records-changed')"
-      @open-link="$emit('open-link', $event)"
-      @open-dashboard="$emit('open-dashboard', $event)"
-      @add-field="$emit('create-field')"
-      @add-detail="$emit('create-field', 'detail')"
-      @add-link="$emit('create-field', 'relation')"
-      @table-updated="$emit('table-updated', $event)"
-      @field-menu="$emit('rename-field', $event)"
-      @delete-field="$emit('delete-field', $event)"
-      @set-display="$emit('set-display', $event)"
-      @reorder-fields="$emit('reorder-fields', $event)" />
+      :mode="mode"
+      :selected-id="selectedId"
+      @mode="setMode"
+      @select="select"
+      @loaded="ids = $event"
+      @create="createNew"
+      @edit="openFromGrid"
+      @changed="emit('records-changed')"
+      @open-link="openTarget"
+      @open-dashboard="emit('open-dashboard', $event)"
+      @add-field="emit('create-field')"
+      @add-detail="emit('create-field', 'detail')"
+      @add-link="emit('create-field', 'relation')"
+      @table-updated="emit('table-updated', $event)"
+      @field-menu="emit('rename-field', $event)"
+      @delete-field="emit('delete-field', $event)"
+      @set-display="emit('set-display', $event)"
+      @reorder-fields="emit('reorder-fields', $event)" />
+    <div v-if="mode === 'list'" class="record-browser-pane panel-card">
+      <RecordPane v-if="target" ref="pane" :target="target" :previous="previous" :next="next" list-label="清單"
+        @back="closePane" @cancel="closePane" @move="show" @saved="onSaved" @changed="onChanged" />
+      <div v-else class="record-pane-empty">
+        <p>在左邊選一筆，這裡會顯示它的內容。</p>
+        <button v-if="canEditRecords()" type="button" class="btn btn-outline-secondary" @click="createNew">＋ 新增{{ table.name }}</button>
+      </div>
+    </div>
   </section>
 </template>

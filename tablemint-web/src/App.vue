@@ -27,7 +27,7 @@ import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
 import InboxArea from './components/InboxArea.vue';
 import ModalDialog from './components/ModalDialog.vue';
-import RecordDetailPanel from './components/RecordDetailPanel.vue';
+import RecordPane from './components/RecordPane.vue';
 import RelationGraph from './components/RelationGraph.vue';
 import CreatePanel from './components/CreatePanel.vue';
 import DashboardPage from './components/DashboardPage.vue';
@@ -950,9 +950,18 @@ async function createField(payload) {
   } catch (error) { schemaFailure(error); }
 }
 
-function openLinkedRecord(payload) {
-  if (payload?.tableId && payload?.recordId) detailTarget.value = payload;
+// 打開一筆（頁面、收件匣、表格的連結格）：單筆永遠只有一層，不疊側欄。
+// 在資料區就在右欄打開（麵包屑回去）；其他地方整頁換成那一筆，上方「← 回到…」回去。
+async function openLinkedRecord(payload) {
+  if (!payload?.tableId || !payload?.recordId) return;
+  if (area.value === 'data' && workspaceRef.value) { await workspaceRef.value.openTarget(payload); return; }
+  if (detailPanel.value?.isBusy()) { showToast('儲存中，請稍候。'); return; }
+  if (detailTarget.value && detailPanel.value) { detailPanel.value.open(payload); return; }
+  detailTarget.value = payload;
+  window.scrollTo({ top: 0 });
 }
+const recordBackLabel = computed(() => area.value === 'inbox' ? '回到收件匣' : area.value === 'rules' ? '回到說法規則'
+  : showDashboard.value ? `回到「${store.pages.find(page => page.id === pageId.value)?.name || '頁面'}」` : '回到上一頁');
 function onDetailChanged() {
   store.linkedRevision += 1;
   workspaceRef.value?.reloadRecords();
@@ -970,14 +979,6 @@ async function deleteTable() {
   } catch (error) {
     showToast(error.message, 'error');
   }
-}
-
-function openRecord(record = null) {
-  if (!record && !canEditRecords()) {
-    showToast('你的帳號只有檢視權限', 'error');
-    return;
-  }
-  detailTarget.value = { tableId: selectedTable.value.id, recordId: record?.id || null };
 }
 
 async function openField(mode, targetId = '') {
@@ -1093,6 +1094,9 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         <span>以「{{ previewRole.name }}」預覽</span>
         <button type="button" class="btn btn-sm btn-outline-secondary" @click="startPreview('')">結束預覽</button>
       </div>
+      <RecordPane v-if="detailTarget" ref="detailPanel" class="page-record panel-card" :target="detailTarget" :back-label="recordBackLabel"
+        @back="detailTarget = null" @cancel="detailTarget = null" @changed="onDetailChanged" />
+      <div v-show="!detailTarget" class="area-body">
       <template v-if="area === 'pages'">
         <h1 v-if="showDashboard" class="area-title">{{ pageTitle }}</h1>
         <div v-else-if="!canManageSchema() && canBuild()" class="home-panel dash-empty">
@@ -1122,12 +1126,13 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
         <MembersPanel />
       </template>
       <template v-else>
-        <template v-if="canSeeTables()">
+        <div v-if="canSeeTables()" class="data-shell">
           <TableTabs :tables="store.tables" :selected-id="selectedTable?.id || ''" :can-manage="canManageSchema()" :can-edit="canEditRecords()"
             :relations="showRelations" :show-relations="!showFlow" :mode="showFlow ? 'flow' : 'data'"
             @select="onTabSelect" @create="openCreation" @relations="openRelations()" @rename="renameTable"
             @import="workspaceRef?.openImport()" @export="workspaceRef?.exportTable()" @recycle="workspaceRef?.openRecycle()"
             @flow="openFlow(selectedTable.id)" @data="selectTable(selectedTable.id)" @delete="deleteTable" />
+          <div class="data-main">
           <RelationGraph v-if="showRelations" :focus-id="relationFocus" @open-table="selectTable" @create="openCreation"
             @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" @link-to="graphLinkTo" />
           <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" />
@@ -1141,17 +1146,16 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
             :table="selectedTable"
             @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event; loadTables()"
             @set-display="setDisplayField($event)"
-            @create-record="openRecord()"
-            @edit-record="openRecord"
             @create-field="openField"
-            @open-link="openLinkedRecord"
             @rename-field="openFieldSettings"
             @delete-field="deleteField"
             @reorder-fields="reorderFields"
             @open-dashboard="openPage($event)"
             @records-changed="hasRecords = true" />
-        </template>
+          </div>
+        </div>
       </template>
+      </div>
     </main>
   </div>
 
@@ -1202,7 +1206,6 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
   <HelpPanel v-if="helpOpen" @close="helpOpen = false" />
 
-  <RecordDetailPanel v-if="detailTarget" ref="detailPanel" :target="detailTarget" @changed="onDetailChanged" @close="detailTarget = null" />
 
   <ModalDialog v-if="dialog === 'deleted-workspaces'" title="已刪除的工作區" @close="dialog = null">
     <DeletedWorkspaces @changed="loadWorkspaces().then(() => { if (!store.deletedWorkspaces.length) dialog = null; })" />

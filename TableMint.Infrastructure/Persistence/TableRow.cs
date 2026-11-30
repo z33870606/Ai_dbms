@@ -25,4 +25,5 @@ internal sealed class TableRow
     public bool ApprovalEnabled { get; set; }
 
     public Guid[] HiddenTotalFieldIds { get; set; } = [];
+    public Guid[] SummaryFieldIds { get; set; } = [];
 }

@@ -59,6 +59,11 @@ public sealed class Table
 
     public void RestoreHiddenTotals(IEnumerable<Guid>? fieldIds) => HiddenTotalFieldIds = fieldIds?.Distinct().ToArray() ?? [];
 
+    /// <summary>資料區「清單＋表單」左欄清單在名稱欄後面顯示的摘要欄位（依順序）。空的＝自動挑必填、日期、單選。由管理者設定，所有人共用。</summary>
+    public IReadOnlyList<Guid> SummaryFieldIds { get; private set; } = [];
+
+    public void RestoreSummaryFields(IEnumerable<Guid>? fieldIds) => SummaryFieldIds = fieldIds?.Distinct().ToArray() ?? [];
+
     /// <summary>只改資料表設定（不改名稱、欄位）時遞增版本。</summary>
     public void MarkChanged(DateTimeOffset now)
     {
