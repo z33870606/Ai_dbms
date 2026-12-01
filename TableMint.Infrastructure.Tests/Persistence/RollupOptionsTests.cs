@@ -199,6 +199,9 @@ public sealed class RollupOptionsTests
             new("sum", [], qty, 30),
             new("sum", [], F(shop.Lines, "date"), 0),
             new("sum", [], F(shop.Lines, "date")),
+            new("sum", [new RollupCondition(qty, "gt", CompareFieldId: status)]),        // 和另一欄比只限數字欄
+            new("sum", [new RollupCondition(qty, "gt", J(1), CompareFieldId: qty)]),      // 不能和自己比、不能再帶值
+            new("sum", [new RollupCondition(qty, "contains", CompareFieldId: Guid.NewGuid())]),
         ];
         for (var i = 0; i < invalid.Length; i++)
         {
@@ -269,5 +272,33 @@ public sealed class RollupOptionsTests
         // 值沒變就不寫；背景服務列得到這個工作區。
         Assert.Equal(0, await recompute.RunAsync(tenant, default));
         Assert.Contains(tenant, await new PostgresDateDependentTenants(db).ListAsync(default));
+    }
+
+    [Fact]
+    public async Task A_condition_can_compare_two_number_fields_through_a_lookup_and_follows_the_product()
+    {
+        await using var db = Db();
+        var tenant = await Seed(db);
+        var shop = await CreateShopAsync(db, tenant);
+        var tables = Tables(db, tenant);
+        var products = await tables.AddFieldAsync(shop.Products.Id, AddFieldRequest.Number("stock", "現有庫存", false, shop.Products.Version, NumberMode.Integer));
+        var lines = await tables.AddFieldAsync(shop.Lines.Id, AddFieldRequest.Lookup("stock", "商品現有庫存", false, shop.Lines.Version, F(shop.Lines, "product"), F(products, "stock")));
+        // 單頭：數量比商品現有庫存多的明細有幾筆（出貨頁的「庫存不夠」）。
+        var over = new RollupOptions("sum", [new RollupCondition(F(lines, "qty"), "gt", CompareFieldId: F(lines, "stock"))]);
+        var orders = await tables.AddFieldAsync(shop.Orders.Id, AddFieldRequest.Formula("over", "庫存不夠", shop.Orders.Version,
+            rollupLinkFieldId: F(lines, "order"), rollupSourceFieldId: F(lines, "order"), rollup: over));
+        Assert.Equal(F(lines, "stock"), orders.Fields.Single(f => f.FieldKey == "over").Rollup!.Filters[0].CompareFieldId);
+
+        var records = Records(db, tenant);
+        var toner = await records.CreateAsync(shop.Products.Id, new(J(new { name = "碳粉匣", stock = 2 })));
+        var order = await records.CreateAsync(shop.Orders.Id, new(J(new { date = Day(0), status = "pending" })));
+        await records.CreateAsync(shop.Lines.Id, new(J(new { order = order.Id, product = toner.Id, qty = 3 })));
+        await records.CreateAsync(shop.Lines.Id, new(J(new { order = order.Id, product = toner.Id, qty = 1 })));
+        Assert.Equal(1m, await ValueAsync(db, tenant, shop.Orders.Id, order.Id, "over"));
+
+        // 商品進貨後庫存變 5：沒有明細改，單頭照樣跟著重算成 0。
+        var current = (await records.GetAsync(shop.Products.Id, toner.Id))!;
+        await records.UpdateAsync(shop.Products.Id, toner.Id, new(J(new { stock = 5 }), current.Version));
+        Assert.Equal(0m, await ValueAsync(db, tenant, shop.Orders.Id, order.Id, "over"));
     }
 }

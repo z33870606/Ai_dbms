@@ -15,10 +15,10 @@ const poLines = { id: 'pol', name: '進貨明細', fields: [link('pl-po', 'po', 
 test('the directory nests detail tables under their main table and groups shared tables as basic data', () => {
   const groups = dataDirectory([suppliers, products, customers, shipments, lines, purchases, poLines]);
   const show = group => group.rows.map(row => `${'-'.repeat(row.depth)}${row.table.name}`);
-  // 商品被出貨明細、進貨明細參照；供應商被商品、進貨單參照 → 基本資料。客戶只被出貨單參照 → 留在上面。
+  // 被別的表參照、本身不是明細 → 基本資料（客戶、商品、供應商）；出貨單只被自己的明細指回，留在上面。
   assert.deepEqual(groups.map(group => group.label), ['', '基本資料']);
-  assert.deepEqual(show(groups[0]), ['客戶', '出貨單', '-出貨明細', '進貨單', '-進貨明細']);
-  assert.deepEqual(show(groups[1]), ['供應商', '商品']);
+  assert.deepEqual(show(groups[0]), ['出貨單', '-出貨明細', '進貨單', '-進貨明細']);
+  assert.deepEqual(show(groups[1]), ['供應商', '商品', '客戶']);
   // 參照自己、停用的連結不算；沒有表時沒有任何分組。
   assert.deepEqual(dataDirectory([]), []);
   // 一進資料區先開第一張有明細表的主表（出貨單），不是基本資料或沒有明細的客戶。

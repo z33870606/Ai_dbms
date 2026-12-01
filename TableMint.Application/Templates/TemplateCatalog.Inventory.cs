@@ -67,7 +67,8 @@ public static partial class TemplateCatalog
                     "# 建議訂購怎麼算", "max_stock", "on_order",
                     "# 建議最低庫存怎麼算", "daily_usage", "lead_days", "safety_stock", "safety_days", "ship_qty_90", "ship_count_90", "main_supplier",
                     "#- 庫存怎麼算", "opening_stock", "received_total", "shipped_total", "adjust_total", "pending_total",
-                    "#- 其他", "aliases", "unit_price", "avg_cost", "shortage"]),
+                    "#- 其他", "aliases", "unit_price", "avg_cost", "shortage"],
+                HiddenTotals: ["unit_price", "avg_cost", "safety_days", "max_stock"]),
                 new("customers", "客戶",
                 [
                     Of(Text("name", "客戶名稱", true)),
@@ -84,6 +85,9 @@ public static partial class TemplateCatalog
                     Of(Select("status", "狀態", true, ("pending", "待出貨"), ("shipped", "已出貨"), ("cancelled", "已取消"))),
                     Rollup("item_count", "品項數", "lines", "shipment_id", "shipment_id"),
                     Rollup("short_items", "庫存不夠出的品項", "lines", "shipment_id", "shipment_id", new(Filters: [short_, pending])),
+                    // 出貨頁用的「庫存不夠」（2026-12-01）：這張待出貨單裡，數量比商品現有庫存多的品項數（實際拿不出來）。
+                    Rollup("over_items", "庫存不夠的品項", "lines", "shipment_id", "shipment_id",
+                        new(Filters: [new("quantity", "gt", Compare: "product_on_hand"), pending])),
                     Rollup("amount", "金額 (NT$)", "lines", "shipment_id", "amount"),
                 ]),
                 new("lines", "出貨明細",
@@ -96,8 +100,9 @@ public static partial class TemplateCatalog
                     Lookup("ship_status", "出貨狀態", "shipment_id", "status"),
                     Lookup("ship_date", "出貨日期", "shipment_id", "ship_date"),
                     Lookup("product_available", "商品可出貨", "product_id", "available"),
+                    Lookup("product_on_hand", "商品現有庫存", "product_id", "on_hand"),
                     Of(Text("note", "備註", max: 200)),
-                ]),
+                ], HiddenTotals: ["unit_price"]),
                 new("purchases", "進貨單",
                 [
                     Of(Text("po_no", "進貨單號", true, 40)),
@@ -118,7 +123,7 @@ public static partial class TemplateCatalog
                     Formula("subtotal", "小計 (NT$)", "{quantity} * {unit_cost}"),
                     Lookup("po_status", "進貨狀態", "purchase_id", "status"),
                     Lookup("po_expected", "預計到貨日", "purchase_id", "expected_date"),
-                ]),
+                ], HiddenTotals: ["unit_cost"]),
                 // 倉管在「快沒了」按「請購」建一筆（數量帶建議訂購），採購再依請購單開進貨單。
                 new("requests", "請購單",
                 [
@@ -198,13 +203,13 @@ public static partial class TemplateCatalog
                 new("出貨頁", ["出貨"],
                 [
                     new("shipments", "kpi", "要出貨", Filters: [new("ship_date", "lte", "today"), new("status", "eq", "pending")], Size: "quarter", Unit: "張要出（含逾期）"),
-                    new("shipments", "kpi", "庫存不夠出", Filters: [new("ship_date", "lte", "today"), new("status", "eq", "pending"), new("short_items", "gt", 0)], Size: "quarter", Alert: true, Unit: "張出不了"),
+                    new("shipments", "kpi", "庫存不夠", Filters: [new("ship_date", "lte", "today"), new("status", "eq", "pending"), new("over_items", "gt", 0)], Size: "quarter", Alert: true, Unit: "張有品項比現有庫存多"),
                     new("shipments", "kpi", "延遲", Filters: [new("ship_date", "lt", "today"), new("status", "eq", "pending")], Size: "quarter", Alert: true, Unit: "張過了出貨日"),
                     new("shipments", "kpi", "今天已出", Filters: [new("ship_date", "eq", "today"), new("status", "eq", "shipped")], Size: "quarter", Unit: "張今天出完"),
                     new("shipments", "list", "要出貨的單", Filters: [new("ship_date", "lte", "today"), new("status", "eq", "pending")], Size: "small", Key: "todo",
-                        Sorts: [new("ship_date"), new("ship_no")], Columns: ["ship_no", "customer_id", "ship_date", "short_items"],
-                        Labels: new Dictionary<string, string> { ["ship_no"] = "單號", ["ship_date"] = "日期", ["short_items"] = "不夠出" },
-                        Highlights: [new("ship_date", "lt", Today: true), new("short_items", "gt", 0)], Empty: "今天沒有要出的貨"),
+                        Sorts: [new("ship_date"), new("ship_no")], Columns: ["ship_no", "customer_id", "ship_date", "over_items"],
+                        Labels: new Dictionary<string, string> { ["ship_no"] = "單號", ["ship_date"] = "日期", ["over_items"] = "庫存不夠" },
+                        Highlights: [new("ship_date", "lt", Today: true), new("over_items", "gt", 0)], Empty: "今天沒有要出的貨"),
                     new("shipments", "detail", "撿貨單", Size: "wide", Follow: "todo", Summary: true,
                         Columns: ["customer_id", "customer_phone", "customer_address", "ship_date", "ship_no"],
                         Labels: new Dictionary<string, string> { ["customer_address"] = "地址", ["ship_no"] = "單號" },
@@ -212,8 +217,8 @@ public static partial class TemplateCatalog
                     new("shipments", "list", "今天已出貨", Filters: [new("ship_date", "eq", "today"), new("status", "eq", "shipped")], Size: "small",
                         Sorts: [new("ship_no")], Columns: ["ship_no", "customer_id"], Labels: new Dictionary<string, string> { ["ship_no"] = "單號" }),
                     new("lines", "list", "品項", Size: "wide", Key: "items", Follow: "todo", FollowField: "shipment_id",
-                        Columns: ["product_id", "quantity", "note"], Linked: [new("product_id", "on_hand")],
-                        Labels: new Dictionary<string, string> { ["product_id/on_hand"] = "庫存" },
+                        Columns: ["product_id", "quantity", "note"], Linked: [new("product_id", "on_hand"), new("product_id", "pending_total")],
+                        Labels: new Dictionary<string, string> { ["product_id/on_hand"] = "庫存", ["product_id/pending_total"] = "所有未出的單共要" },
                         Highlights: [new("quantity", "gt", Compare: "product_id/on_hand")]),
                 ]),
                 // 業務第一眼：收件匣有什麼要確認、哪些單缺貨或延遲（要先跟客戶說）。訂單進度缺貨的排前面，再依出貨日期（延遲的在前）。
@@ -226,7 +231,7 @@ public static partial class TemplateCatalog
                     new("shipments", "list", "訂單進度", Filters: [new("status", "eq", "pending")], Size: "wide", Key: "orders",
                         Sorts: [new("short_items", "desc"), new("ship_date")], Columns: ["ship_no", "customer_id", "ship_date", "item_count", "short_items"],
                         Labels: new Dictionary<string, string> { ["ship_no"] = "單號", ["ship_date"] = "出貨日", ["item_count"] = "品項", ["short_items"] = "不夠出" },
-                        Highlights: [new("short_items", "gt", 0)], Empty: "沒有未出貨的訂單"),
+                        Highlights: [new("short_items", "gt", 0), new("ship_date", "lt", Today: true)], Empty: "沒有未出貨的訂單"),
                     new("lines", "list", "這張單的品項", Size: "small", Follow: "orders", FollowField: "shipment_id",
                         Columns: ["product_id", "quantity"], Linked: [new("product_id", "available")],
                         Labels: new Dictionary<string, string> { ["product_id/available"] = "可出貨" },
@@ -244,7 +249,8 @@ public static partial class TemplateCatalog
                     new("", "kpi", "收件匣待確認", Size: "quarter", Source: "inbox", Alert: true, Unit: "則訊息還沒確認"),
                     new("shipments", "kpi", "延遲出貨", Filters: [new("status", "eq", "pending"), new("ship_date", "lt", "today")], Size: "quarter", Alert: true, Unit: "張過了出貨日"),
                     new("products", "kpi", "缺貨品項", Filters: [new("available", "lt", 0)], Size: "quarter", Alert: true, Unit: "項庫存不夠出（訂的比庫存多）"),
-                    new("shipments", "bar", "近 6 個月出貨金額", "sum", "amount", "ship_date", Filters: [new("status", "eq", "shipped"), new("ship_date", "gte", "monthStart-5")],
+                    new("shipments", "bar", "近 6 個月出貨金額（不含本月）", "sum", "amount", "ship_date",
+                        Filters: [new("status", "eq", "shipped"), new("ship_date", "gte", "monthStart-6"), new("ship_date", "lt", "monthStart")],
                         Size: "large", GroupBy: "month"),
                     new("shipments", "list", "庫存不夠出的單", Filters: [new("status", "eq", "pending"), new("short_items", "gt", 0)], Size: "small",
                         Sorts: [new("ship_date"), new("ship_no")], Columns: ["ship_no", "customer_id", "short_items"],
@@ -375,6 +381,45 @@ public static partial class TemplateCatalog
                 }
             }
 
+            // 更早的 60 天出貨（獨立的亂數，2026-12-01）：不管哪一天套用，「近 6 個月」都是完整的月份。
+            // 期初庫存加上這段出貨量，所以今天的庫存與近 90 天的數字和以前一樣。
+            const int Earlier = 60;
+            var early = new Lcg(20261201);
+            var openingExtra = products.ToDictionary(product => product.Ref, _ => 0);
+            var earlyLines = new List<(int Day, string Product, int Qty)>();
+            for (var day = 1 - Days - Earlier; day <= -Days; day++)
+            {
+                foreach (var product in products)
+                {
+                    if (early.Next() < product.Freq)
+                    {
+                        var qty = early.Between(product.QtyMin, product.QtyMax);
+                        earlyLines.Add((day, product.Ref, qty));
+                        openingExtra[product.Ref] += qty;
+                    }
+                }
+            }
+
+            // 專案訂單（辦公椅，另外進貨、當週出完）：亂數讓某幾週出貨特別少時補上，月報表才不會出現假的業績崩跌。
+            // 只動辦公椅自己，不影響其他商品的庫存與統計。
+            const int ChairPrice = 3200;
+            int PriceOf(string product) => product == "chair" ? ChairPrice : product == "b4" ? 780 : products.Single(item => item.Ref == product).Price;
+            var span = Days + Earlier;
+            var weekly = earlyLines.Concat(shipLines).GroupBy(line => (line.Day + span - 1) / 7)
+                .ToDictionary(group => group.Key, group => group.Sum(line => line.Qty * PriceOf(line.Product)));
+            var weeks = (span + 6) / 7;
+            var average = weekly.Values.Sum() / (decimal)weeks;
+            var projects = new List<(int Day, int Qty)>();
+            for (var week = 0; week < weeks; week++)
+            {
+                var day = week * 7 - (span - 1) + 3;
+                var deficit = average - weekly.GetValueOrDefault(week);
+                if (day > -3 || deficit <= 0) continue;
+                var qty = (int)Math.Ceiling(deficit / ChairPrice);
+                projects.Add((day, qty));
+                orders.Add((day - 13, day - 3, "office", "chair", qty));
+            }
+
             // 缺貨品項前幾天緊急進一點，最後剩下 Target（仍低於建議最低庫存）。
             foreach (var product in products.Where(product => stock[product.Ref] < product.Target))
             {
@@ -387,7 +432,9 @@ public static partial class TemplateCatalog
                 ("supplier_name", supplier.Name), ("phone", supplier.Phone), ("lead_days", supplier.Lead))));
             rows.AddRange(products.Select(product => Row("products", product.Ref,
                 ("product_name", product.Name), ("aliases", product.Aliases), ("unit_price", product.Price), ("main_supplier", Ref("suppliers", product.Supplier)),
-                ("opening_stock", product.Opening), ("safety_days", 7), ("max_stock", product.ReorderLevel + product.OrderQty))));
+                ("opening_stock", product.Opening + openingExtra[product.Ref]), ("safety_days", 7), ("max_stock", product.ReorderLevel + product.OrderQty))));
+            rows.Add(Row("products", "chair", ("product_name", "辦公椅"), ("aliases", "椅子"), ("unit_price", ChairPrice),
+                ("main_supplier", Ref("suppliers", "office")), ("opening_stock", 30), ("safety_days", 7), ("max_stock", 40)));
             // B4 影印紙不在模擬歷史裡（沒有出貨紀錄，列在資料不足）；和 A4 一樣常被叫「白紙」，用來示範收件匣的歧義。
             rows.Add(Row("products", "b4", ("product_name", "B4 影印紙（箱）"), ("aliases", "白紙、影印紙、B4"), ("unit_price", 780),
                 ("main_supplier", Ref("suppliers", "paper_co")), ("opening_stock", 30), ("safety_days", 7), ("max_stock", 40)));
@@ -396,7 +443,7 @@ public static partial class TemplateCatalog
 
             // 出貨：同一天的品項開成一張單（品項多時分兩張），客戶輪流。
             var shipmentNo = 0;
-            int Price(string product) => product == "b4" ? 780 : products.Single(item => item.Ref == product).Price;
+            int Price(string product) => PriceOf(product);
             void Shipment(int day, string status, params (string Product, int Qty)[] items)
             {
                 var id = $"s{++shipmentNo}";
@@ -406,7 +453,7 @@ public static partial class TemplateCatalog
                     ("shipment_id", Ref("shipments", id)), ("product_id", Ref("products", item.Product)), ("quantity", item.Qty), ("unit_price", Price(item.Product)))));
             }
 
-            foreach (var group in shipLines.GroupBy(line => line.Day).OrderBy(group => group.Key))
+            foreach (var group in earlyLines.Concat(shipLines).GroupBy(line => line.Day).OrderBy(group => group.Key))
             {
                 var items = group.Select(line => (line.Product, line.Qty)).ToArray();
                 if (items.Length >= 3)
@@ -441,6 +488,8 @@ public static partial class TemplateCatalog
             Order(3, "school", ("b4", 5), ("marker", 3));
             Order(4, "cafe", ("sticky", 6));
 
+            foreach (var (day, qty) in projects) Shipment(day, "shipped", ("chair", qty));
+
             // 進貨：同一天向同一家供應商下的單合成一張；日期是到貨日（還沒到的是預計到貨，狀態待到貨）。
             var purchaseNo = 0;
             var typoDone = false;
@@ -453,7 +502,7 @@ public static partial class TemplateCatalog
                     ("supplier_id", Ref("suppliers", group.Key.Supplier)), ("status", arrived ? "received" : "pending")));
                 foreach (var order in group)
                 {
-                    var cost = (int)Math.Round(products.Single(product => product.Ref == order.Product).Price * 0.6);
+                    var cost = (int)Math.Round(PriceOf(order.Product) * 0.6);
                     // 刻意留一筆打錯的進價（多打一個 0），之後可以用來展示找出異常。
                     if (!typoDone && arrived && order.Product == "sticky" && order.Day >= -90)
                     {

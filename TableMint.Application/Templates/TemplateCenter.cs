@@ -151,6 +151,14 @@ public sealed class TemplateCenter(
             created[key] = (await tables.GetAsync(created[key].Id, token))!;
 
         // 範本的表單版面走「調整版面」同一條驗證（TableManagement.UpdateFormLayoutAsync）。
+        // 範本指定不顯示合計的數字欄（例如單價）。
+        foreach (var table in template.Tables.Where(table => table.HiddenTotals is { Count: > 0 }))
+        {
+            var view = created[table.Key];
+            created[table.Key] = await tables.UpdateAsync(view.Id,
+                new UpdateTableRequest(null, view.Version, HiddenTotalFieldIds: table.HiddenTotals!.Select(key => Field(view, key).Id).ToArray()), token);
+        }
+
         foreach (var table in template.Tables.Where(table => table.Layout is { Count: > 0 }))
         {
             var view = created[table.Key];
@@ -221,7 +229,8 @@ public sealed class TemplateCenter(
             }
             // 統計條件用到「帶入另一張母表的計算欄」時（例如出貨單的缺貨品項＝明細帶入的商品可出貨 < 0），
             // 那張母表要等商品算完才準，所以再重算一次。
-            foreach (var table in template.Tables.Where(table => table.Fields.Any(field => field.Kind == TemplateFieldKind.Rollup && field.RollupOptions?.Filters?.Any(filter => LooksUpComputed(template, field.ChildTable!, filter.Field)) == true)))
+            foreach (var table in template.Tables.Where(table => table.Fields.Any(field => field.Kind == TemplateFieldKind.Rollup && field.RollupOptions?.Filters?.Any(filter => LooksUpComputed(template, field.ChildTable!, filter.Field)
+                || (filter.Compare is not null && LooksUpComputed(template, field.ChildTable!, filter.Compare))) == true)))
                 await tables.RecomputeAsync(created[table.Key].Id, token);
         }
 
@@ -359,7 +368,8 @@ public sealed class TemplateCenter(
     private static RollupOptions? RollupOptionsOf(TemplateRollup? options, TableView child) => options is null ? null : new(
         options.Function,
         (options.Filters ?? []).Select(filter => new RollupCondition(Field(child, filter.Field).Id, filter.Operator,
-            filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
+            filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value),
+            filter.Compare is null ? null : Field(child, filter.Compare).Id)).ToArray(),
         options.PeriodField is null ? null : Field(child, options.PeriodField).Id,
         options.PeriodDays);
 

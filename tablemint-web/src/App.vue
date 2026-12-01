@@ -115,7 +115,7 @@ const areas = computed(() => usingView.value ? [
 const pageHash = id => `#${usingView.value ? 'page' : 'edit-page'}-${id}`;
 function restoreHash() {
   history.replaceState(null, '', showMembers.value ? '#members' : showRules.value ? '#rules' : showInbox.value ? (inboxItemId.value ? `#inbox-${inboxItemId.value}` : '#inbox') : pageId.value ? pageHash(pageId.value) : showRelations.value ? '#relations'
-    : selectedTable.value ? `#${showFlow.value ? 'flow' : 'table'}-${selectedTable.value.id}` : location.pathname);
+    : selectedTable.value ? `#${showFlow.value ? 'flow' : 'table'}-${selectedTable.value.id}${!showFlow.value && routeRecordId.value ? `/${routeRecordId.value}` : ''}` : location.pathname);
 }
 // 進入管理（單一模式）：在頁面上按「管理」或「編輯這一頁」都直接編輯這一頁，其他地方按「管理」到頁面；回去只有「回到使用」。
 async function enterBuild(target = 'data', id = '') {
@@ -225,8 +225,19 @@ const userName = computed(() => store.user?.displayName || store.user?.email || 
 const userRoleText = computed(() => [roleNames[store.role] || store.role, ...store.myJobRoles.map(role => role.name)].join(' · '));
 const profile = { name: '', email: '' };
 
+// #table-{表 Id}，打開一筆時是 #table-{表 Id}/{那一筆的 Id}（2026-12-01：重新整理、上一頁都回得到那一筆）。
 function tableIdFromHash() {
-  return location.hash.startsWith('#table-') ? location.hash.slice(7) : '';
+  return location.hash.startsWith('#table-') ? location.hash.slice(7).split('/')[0] : '';
+}
+function recordIdFromHash() {
+  return location.hash.startsWith('#table-') ? location.hash.slice(7).split('/')[1] || '' : '';
+}
+// 資料區打開的那一筆（表單頁）：跟網址同步。打開一筆或回到清單都記成一步（pushState），瀏覽器上一頁就回得去。
+const routeRecordId = ref('');
+function onRecordShown(recordId) {
+  routeRecordId.value = recordId || '';
+  const hash = `#table-${selectedTable.value?.id}${recordId ? `/${recordId}` : ''}`;
+  if (selectedTable.value && location.hash !== hash) history.pushState(null, '', hash);
 }
 // #page-{id}：使用端的頁面；#edit-page-{id}：建置端編輯這一頁（管理者）。
 function pageIdFromHash() {
@@ -243,6 +254,7 @@ async function selectTable(tableId, updateHash = true) {
   selectedTable.value = await api(`/api/tables/${tableId}`);
   store.tableCache[tableId] = selectedTable.value;
   showRelations.value = false; pageId.value = ''; showFlow.value = false; showMembers.value = false; emptyPages.value = false;
+  routeRecordId.value = updateHash ? '' : recordIdFromHash();
   if (updateHash) history.replaceState(null, '', `#table-${tableId}`);
   sidebarOpen.value = false;
 }
@@ -1014,6 +1026,7 @@ function onHash() {
   if (location.hash === '#inbox' || location.hash.startsWith('#inbox-')) { detailTarget.value = null; openInbox(inboxIdFromHash()); return; }
   const id = tableIdFromHash();
   if (id && id !== selectedTable.value?.id) selectTable(id, false).catch(error => showToast(error.message, 'error'));
+  else if (id) routeRecordId.value = recordIdFromHash();
   if (!id) goHome();
 }
 
@@ -1145,6 +1158,8 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
             v-else
             ref="workspaceRef"
             :table="selectedTable"
+            :route-record-id="routeRecordId"
+            @record-shown="onRecordShown"
             @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event; loadTables()"
             @set-display="setDisplayField($event)"
             @create-field="openField"

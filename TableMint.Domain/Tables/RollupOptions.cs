@@ -34,8 +34,10 @@ public sealed record RollupOptions(
 
     public IEnumerable<Guid> FieldIds =>
         Filters.Select(filter => filter.FieldId)
+            .Concat(Filters.Select(filter => filter.CompareFieldId).OfType<Guid>())
             .Concat(PeriodFieldId is Guid period ? [period] : []);
 }
 
 /// <summary>統計明細表的一個條件；運算與值的規則同檢視篩選（eq、ne、gt、gte、lt、lte、contains、empty、notEmpty）。</summary>
-public sealed record RollupCondition(Guid FieldId, string Operator, JsonElement? Value = null);
+/// <param name="CompareFieldId">和明細表的另一個數字欄比（例如數量 &gt; 帶入的商品現有庫存）；有它就不填 Value，兩邊都要是數字。</param>
+public sealed record RollupCondition(Guid FieldId, string Operator, JsonElement? Value = null, Guid? CompareFieldId = null);

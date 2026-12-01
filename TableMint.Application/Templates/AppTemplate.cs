@@ -40,7 +40,9 @@ public sealed record TemplatePage(string Name, IReadOnlyList<string>? Roles, IRe
 /// <param name="Name">預設資料表名稱；與工作區衝突時整組加相同編號。</param>
 /// <param name="Fields">依顯示順序；連結目標必須是排在前面的表，加總欄位在所有表建立後才補上。</param>
 /// <param name="Layout">表單版面（同「調整版面」）：依序列出欄位代號；以「# 標題」開頭的是群組標題，「#- 標題」是預設收合的群組。沒列到的欄位接在最後。</param>
-public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields, IReadOnlyList<string>? Layout = null);
+/// <param name="HiddenTotals">格線底部不顯示合計的數字欄（例如單價，加起來沒有意義）。</param>
+public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields, IReadOnlyList<string>? Layout = null,
+    IReadOnlyList<string>? HiddenTotals = null);
 
 public enum TemplateFieldKind { Plain, Link, Lookup, Formula, Rollup }
 
@@ -84,7 +86,8 @@ public sealed record TemplateRollup(
     string? PeriodField = null,
     int? PeriodDays = null);
 
-public sealed record TemplateFilter(string Field, string Operator, object? Value = null);
+/// <param name="Compare">統計條件和明細表的另一個數字欄比（例如數量 &gt; 商品現有庫存）；有它就不填 Value。</param>
+public sealed record TemplateFilter(string Field, string Operator, object? Value = null, string? Compare = null);
 public sealed record TemplateSort(string Field, string Direction = "asc");
 public sealed record TemplateFormat(string Field, string Operator, decimal Threshold);
 

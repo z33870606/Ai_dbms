@@ -8,7 +8,8 @@ export const MAX_SUMMARY_FIELDS = 8;
 export const AUTO_SUMMARY_FIELDS = 7;
 
 /**
- * 樹狀目錄的分組：明細表（isDetail 連結）縮排在主表底下；被兩張以上的表參照、本身不是明細的表歸進「基本資料」。
+ * 樹狀目錄的分組：明細表（isDetail 連結）縮排在主表底下；被別的表參照（明細指回主表的連結不算）、本身不是明細的表
+ * 歸進「基本資料」（2026-12-01，例如客戶、商品、供應商）。
  * 分組完全由連結判斷，不需要設定。回傳 [{ key, label, rows: [{ table, depth }] }]，空的組不回傳。
  */
 export function dataDirectory(tables) {
@@ -17,15 +18,15 @@ export function dataDirectory(tables) {
   const referrers = new Map();
   for (const table of list) {
     for (const field of table.fields || []) {
-      if (!field.isActive || field.type !== 'link' || !field.linkedTableId || field.linkedTableId === table.id) continue;
+      if (!field.isActive || field.type !== 'link' || field.isDetail || !field.linkedTableId || field.linkedTableId === table.id) continue;
       referrers.set(field.linkedTableId, new Set([...(referrers.get(field.linkedTableId) || []), table.id]));
     }
   }
-  // 依最上層的表分段：最上層被兩張以上的表參照就整段（含它的明細）歸進基本資料。
+  // 依最上層的表分段：最上層被別的表參照就整段（含它的明細）歸進基本資料。
   const main = [], basics = [];
   let target = main;
   for (const row of rows) {
-    if (row.depth === 0) target = (referrers.get(row.table.id)?.size || 0) >= 2 ? basics : main;
+    if (row.depth === 0) target = (referrers.get(row.table.id)?.size || 0) >= 1 ? basics : main;
     target.push(row);
   }
   return [

@@ -80,14 +80,15 @@ public sealed class InventoryTemplateTests
         // 右邊是選中那張的撿貨單（唯讀摘要＋「標為已出貨」）與品項（庫存從商品表帶來，數量比庫存多的標紅）；沒有建議最低庫存與商品明細。
         var lines = tables.Single(t => t.Name == "出貨明細");
         var shipments = tables.Single(t => t.Name == "出貨單");
-        Assert.Equal(["要出貨", "庫存不夠出", "延遲", "今天已出", "要出貨的單", "撿貨單", "今天已出貨", "品項"], shippingPage.Widgets.Select(w => w.Title));
+        Assert.Equal(["要出貨", "庫存不夠", "延遲", "今天已出", "要出貨的單", "撿貨單", "今天已出貨", "品項"], shippingPage.Widgets.Select(w => w.Title));
         var todo = shippingPage.Widgets[4];
         var pick = shippingPage.Widgets[5];
         var items = shippingPage.Widgets[7];
         var product = lines.Fields.Single(f => f.FieldKey == "product_id").Id;
         var onHand = products.Fields.Single(f => f.FieldKey == "on_hand").Id;
-        Assert.Equal([new LinkedColumn(product, onHand)], items.LinkedColumns);
-        Assert.Equal([new ColumnLabel($"{product:D}/{onHand:D}", "庫存")], items.Labels);
+        var pendingTotal = products.Fields.Single(f => f.FieldKey == "pending_total").Id;
+        Assert.Equal([new LinkedColumn(product, onHand), new LinkedColumn(product, pendingTotal)], items.LinkedColumns);
+        Assert.Equal([new ColumnLabel($"{product:D}/{onHand:D}", "庫存"), new ColumnLabel($"{product:D}/{pendingTotal:D}", "所有未出的單共要")], items.Labels);
         Assert.Equal([new ListHighlight(lines.Fields.Single(f => f.FieldKey == "quantity").Id.ToString("D"), "gt", null, $"{product:D}/{onHand:D}")], items.Highlights);
         Assert.Equal(("summary", todo.Id), (pick.DetailMode, pick.FollowWidgetId!.Value));
         var markShipped = Assert.Single(pick.Actions!);
@@ -189,13 +190,19 @@ public sealed class InventoryTemplateTests
         Assert.Equal(DashboardManagement.InboxSource, sales.Widgets[0].Source);
         var progress = await asSales.QueryListAsync(sales.Id, sales.Widgets.Single(w => w.Title == "訂單進度").Id, new(), default);
         Assert.Equal([2m, 1m, 0m], progress.Items.Take(3).Select(r => r.Data.GetProperty("short_items").GetDecimal()));
-        Assert.Equal(2, progress.Flags!.Count);
+        // 標紅：兩張缺貨的單，加上延遲的那張（出貨日早於今天）。
+        Assert.Equal(3, progress.Flags!.Count);
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asSales.ComputePageAsync(pages["老闆頁"].Id, default))).Code);
 
         // 出貨頁：四張卡；要出貨的單逾期的日期與庫存不夠出標紅。
         var asShipper = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["出貨"]));
         var shippingCards = await CardsAsync(asShipper, pages["出貨頁"]);
-        Assert.Equal((3L, 1L, 1L, 2L), (shippingCards["要出貨"]!.Value, shippingCards["庫存不夠出"]!.Value, shippingCards["延遲"]!.Value, shippingCards["今天已出"]!.Value));
+        Assert.Equal((3L, 1L, 1L, 2L), (shippingCards["要出貨"]!.Value, shippingCards["庫存不夠"]!.Value, shippingCards["延遲"]!.Value, shippingCards["今天已出"]!.Value));
+        // 出貨頁的「庫存不夠」＝數量比現有庫存多：今天第二張單碳粉匣 3 > 2 算，便利貼 4 ≤ 6 不算（雖然可出貨是負的，業務頁算缺貨）。
+        var todaySecond = (await asShipper.QueryListAsync(pages["出貨頁"].Id, pages["出貨頁"].Widgets.Single(w => w.Title == "要出貨的單").Id, new(), default)).Items
+            .Single(r => N(r, "short_items") == 2);
+        Assert.Equal(1m, N(todaySecond, "over_items"));
+        Assert.Contains(tables["出貨明細"].Fields.Single(f => f.FieldKey == "unit_price").Id, tables["出貨明細"].HiddenTotalFieldIds!);
         var todo = pages["出貨頁"].Widgets.Single(w => w.Title == "要出貨的單");
         var todoFlags = (await asShipper.QueryListAsync(pages["出貨頁"].Id, todo.Id, new(), default)).Flags!;
         Assert.Equal(2, todoFlags.Count);
@@ -221,14 +228,16 @@ public sealed class InventoryTemplateTests
         var bossCards = await CardsAsync(asBoss, boss);
         Assert.Equal((1L, 2L), (bossCards["延遲出貨"]!.Value, bossCards["缺貨品項"]!.Value));
         Assert.Equal(2, (await asBoss.QueryListAsync(boss.Id, boss.Widgets.Single(w => w.Title == "庫存不夠出的單").Id, new(), default)).TotalCount);
-        // 近 6 個月出貨金額：依月份由舊到新，6 組，本月那組等於本月出貨金額。
+        // 近 6 個月出貨金額（不含本月）：依月份由舊到新，6 個完整的月份，最後是上個月；每個月都不會比平均少一半以上（模擬資料補過）。
         var trend = boss.Widgets.Single(w => w.Type == "bar");
         Assert.Equal("month", trend.GroupBy);
         var months = bossNumbers.Single(n => n.WidgetId == trend.Id).Groups!;
         Assert.Equal(6, months.Count);
         Assert.Equal(months.Select(g => g.Key).Order(StringComparer.Ordinal), months.Select(g => g.Key));
-        Assert.Equal(expected, months[^1].Value);
-        Assert.Equal(monthStart[..7], months[^1].Key);
+        var lastMonth = DateOnly.ParseExact(monthStart, "yyyy-MM-dd", CultureInfo.InvariantCulture).AddMonths(-1).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        Assert.Equal(lastMonth, months[^1].Key);
+        var monthAverage = months.Average(g => g.Value!.Value);
+        Assert.All(months, g => Assert.True(g.Value > monthAverage * 0.6m, $"{g.Key} {g.Value} / {monthAverage}"));
 
         // 倉管：今天要進 1、今天要出 3（含逾期）、快沒了 3、逾期未到 1。
         var asWarehouse = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["倉管"]));

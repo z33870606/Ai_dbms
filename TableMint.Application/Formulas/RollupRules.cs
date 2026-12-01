@@ -53,6 +53,19 @@ public static class RollupRules
 
             var target = Resolve(child, tenantTables, filter.FieldId)
                 ?? throw Invalid("Rollup condition field must be an active field of the child table.");
+            if (filter.CompareFieldId is Guid compareId)
+            {
+                // 兩個數字欄互相比（例如數量 > 帶入的商品現有庫存），同一列的兩個值都要有。
+                var other = Resolve(child, tenantTables, compareId)
+                    ?? throw Invalid("Rollup comparison field must be an active field of the child table.");
+                if (!Numeric(target) || !Numeric(other) || compareId == filter.FieldId)
+                    throw Invalid("A rollup comparison needs two different number fields.");
+                if (filter.Operator is not ("eq" or "ne" or "gt" or "gte" or "lt" or "lte") || filter.Value is { ValueKind: not JsonValueKind.Null })
+                    throw Invalid("A rollup comparison uses eq, ne, gt, gte, lt or lte without a value.");
+                normalized.Add(filter with { Value = null });
+                continue;
+            }
+
             normalized.Add(filter with { Value = ValidateValue(target, filter.Operator, filter.Value) });
         }
 
@@ -110,10 +123,11 @@ public static class RollupRules
         }
 
         var resolved = options.Filters
-            .Select(filter => (Filter: filter, Target: Resolve(child, tenantTables, filter.FieldId)))
+            .Select(filter => (Filter: filter, Target: Resolve(child, tenantTables, filter.FieldId),
+                Other: filter.CompareFieldId is Guid compareId ? Resolve(child, tenantTables, compareId) : null))
             .ToArray();
         var period = options.PeriodFieldId is Guid periodId ? Resolve(child, tenantTables, periodId) : null;
-        var targets = resolved.Select(item => item.Target).Append(period).Where(target => target?.Via is not null).ToArray();
+        var targets = resolved.SelectMany(item => new[] { item.Target, item.Other }).Append(period).Where(target => target?.Via is not null).ToArray();
         var linked = new Dictionary<(Guid TableId, Guid RecordId), Record>();
         foreach (var group in targets.GroupBy(target => target!.Via!.Id))
         {
@@ -145,8 +159,20 @@ public static class RollupRules
             : null;
         return items.Where(item =>
         {
-            foreach (var (filter, target) in resolved)
+            foreach (var (filter, target, other) in resolved)
             {
+                if (filter.CompareFieldId is not null)
+                {
+                    // 兩個數字欄互相比：任一邊沒有數字就不算。
+                    if (target?.Read(item, linked) is not { ValueKind: JsonValueKind.Number } left || other?.Read(item, linked) is not { ValueKind: JsonValueKind.Number } right ||
+                        !left.TryGetDecimal(out var a) || !right.TryGetDecimal(out var b) || !Compare(a.CompareTo(b), filter.Operator))
+                    {
+                        return false;
+                    }
+
+                    continue;
+                }
+
                 if (!Matches(target is null ? null : target.Read(item, linked), target, filter, todayText))
                 {
                     return false;
@@ -214,6 +240,8 @@ public static class RollupRules
             ? text.Contains(wanted, StringComparison.OrdinalIgnoreCase)
             : Compare(string.CompareOrdinal(text, wanted), filter.Operator);
     }
+
+    private static bool Numeric(Target target) => target.Type is FieldType.Number or FieldType.Formula;
 
     private static bool Compare(int order, string op) => op switch
     {
