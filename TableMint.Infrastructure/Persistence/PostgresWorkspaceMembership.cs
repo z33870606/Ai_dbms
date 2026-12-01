@@ -32,7 +32,9 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
         Guid workspaceId,
         string role,
         string createdByUserId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? note = null,
+        IReadOnlyList<Guid>? jobRoleIds = null)
     {
         EnsureValidRole(role);
         var token = Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(TokenBytes));
@@ -46,11 +48,13 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
             CreatedByUserId = createdByUserId,
             CreatedAt = now,
             ExpiresAt = now + WorkspaceRoles.InvitationLifetime,
+            Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
+            JobRoleIds = (jobRoleIds ?? []).Distinct().ToArray(),
         };
         dbContext.WorkspaceInvitations.Add(row);
         await dbContext.SaveChangesAsync(cancellationToken);
 
-        return new WorkspaceInvitation(row.Id, workspaceId, role, row.ExpiresAt, token);
+        return new WorkspaceInvitation(row.Id, workspaceId, role, row.ExpiresAt, token, row.Note, row.JobRoleIds);
     }
 
     public async Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(
@@ -61,7 +65,7 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
         return await dbContext.WorkspaceInvitations.AsNoTracking()
             .Where(row => row.WorkspaceId == workspaceId && row.AcceptedAt == null && row.ExpiresAt > now)
             .OrderBy(row => row.CreatedAt)
-            .Select(row => new PendingInvitation(row.Id, row.Role, row.CreatedAt, row.ExpiresAt))
+            .Select(row => new PendingInvitation(row.Id, row.Role, row.CreatedAt, row.ExpiresAt, row.Note, row.JobRoleIds))
             .ToListAsync(cancellationToken);
     }
 
@@ -125,6 +129,16 @@ public sealed class PostgresWorkspaceMembership(AppDbContext dbContext, IClock c
             DisplayName = NormalizeDisplayName(displayName),
             JoinedAt = now,
         });
+        // 邀請一起帶的職務：同一個交易指派，只給這個工作區還存在的職務（邀請之後被刪的略過）。
+        if (invitation.JobRoleIds.Length > 0)
+        {
+            var alive = await dbContext.JobRoles.AsNoTracking()
+                .Where(role => role.TenantId == invitation.WorkspaceId && invitation.JobRoleIds.Contains(role.Id))
+                .Select(role => role.Id)
+                .ToListAsync(cancellationToken);
+            foreach (var jobRoleId in alive)
+                dbContext.MemberJobRoles.Add(new MemberJobRoleRow { WorkspaceId = invitation.WorkspaceId, UserId = userId, JobRoleId = jobRoleId });
+        }
         try
         {
             await dbContext.SaveChangesAsync(cancellationToken);

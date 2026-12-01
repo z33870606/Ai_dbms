@@ -58,20 +58,48 @@ public sealed class WorkspaceMembersController(
         CancellationToken cancellationToken)
     {
         await RequireAccessAsync(workspaceId, adminOnly: true, cancellationToken);
+        var (note, roles) = await ValidateInvitationAsync(workspaceId, request.Note, request.JobRoleIds, cancellationToken);
         var invitation = await membership.CreateInvitationAsync(
             workspaceId,
             RequireRole(request.Role),
             UserId(),
-            cancellationToken);
-        return StatusCode(
-            StatusCodes.Status201Created,
-            new InvitationView(
-                invitation.Id,
-                invitation.WorkspaceId,
-                invitation.Role,
-                invitation.ExpiresAt,
-                invitation.Token));
+            cancellationToken,
+            note,
+            roles);
+        return StatusCode(StatusCodes.Status201Created, ToView(invitation));
     }
+
+    /// <summary>重新產生：原來的連結作廢，用同樣的權限等級、備註與職務產生新的連結（例如對方說連結弄丟了）。</summary>
+    [HttpPost("api/workspaces/{workspaceId:guid}/invitations/{invitationId:guid}/renew")]
+    [ProducesResponseType<InvitationView>(StatusCodes.Status201Created)]
+    public async Task<ActionResult<InvitationView>> RenewInvitation(
+        Guid workspaceId,
+        Guid invitationId,
+        CancellationToken cancellationToken)
+    {
+        await RequireAccessAsync(workspaceId, adminOnly: true, cancellationToken);
+        var pending = (await membership.ListInvitationsAsync(workspaceId, cancellationToken)).SingleOrDefault(item => item.Id == invitationId)
+            ?? throw new NotFoundException("invitation_not_found", "Invitation was not found.");
+        var (note, roles) = await ValidateInvitationAsync(workspaceId, pending.Note, pending.JobRoleIds, cancellationToken, dropMissing: true);
+        await membership.RevokeInvitationAsync(workspaceId, invitationId, cancellationToken);
+        var invitation = await membership.CreateInvitationAsync(workspaceId, pending.Role, UserId(), cancellationToken, note, roles);
+        return StatusCode(StatusCodes.Status201Created, ToView(invitation));
+    }
+
+    // 備註最多 60 字；職務必須是這個工作區的（重新產生時，之後被刪的職務直接略過）。
+    private async Task<(string? Note, IReadOnlyList<Guid> Roles)> ValidateInvitationAsync(Guid workspaceId, string? note, IReadOnlyList<Guid>? jobRoleIds,
+        CancellationToken cancellationToken, bool dropMissing = false)
+    {
+        var text = note?.Trim();
+        if (text?.Length > 60) throw new RequestValidationException("invalid_invitation", "An invitation note can have at most 60 characters.");
+        var known = (await jobRoles.ListAsync(workspaceId, cancellationToken)).Select(role => role.Id).ToHashSet();
+        var ids = (jobRoleIds ?? []).Distinct().ToArray();
+        if (!dropMissing && ids.Any(id => !known.Contains(id))) throw new NotFoundException("job_role_not_found", "Job role was not found.");
+        return (string.IsNullOrEmpty(text) ? null : text, ids.Where(known.Contains).ToArray());
+    }
+
+    private static InvitationView ToView(WorkspaceInvitation invitation) =>
+        new(invitation.Id, invitation.WorkspaceId, invitation.Role, invitation.ExpiresAt, invitation.Token, invitation.Note, invitation.JobRoleIds ?? []);
 
     [HttpGet("api/workspaces/{workspaceId:guid}/invitations")]
     [ProducesResponseType<IReadOnlyList<PendingInvitation>>(StatusCodes.Status200OK)]
@@ -221,4 +249,6 @@ public sealed record InvitationView(
     Guid WorkspaceId,
     string Role,
     DateTimeOffset ExpiresAt,
-    string Token);
+    string Token,
+    string? Note = null,
+    IReadOnlyList<Guid>? JobRoleIds = null);

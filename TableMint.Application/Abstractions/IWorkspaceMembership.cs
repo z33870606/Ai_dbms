@@ -8,14 +8,17 @@ public interface IWorkspaceMembership
 
     /// <summary>
     /// 建立一次性邀請。回傳的 Token 只在此時出現一次，資料庫只保存雜湊。
+    /// <paramref name="note"/> 是給管理者看的備註名稱（例如「小陳」）；<paramref name="jobRoleIds"/> 是加入時一起給的職務（呼叫端先檢查屬於這個工作區）。
     /// </summary>
     Task<WorkspaceInvitation> CreateInvitationAsync(
         Guid workspaceId,
         string role,
         string createdByUserId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        string? note = null,
+        IReadOnlyList<Guid>? jobRoleIds = null);
 
-    /// <summary>還沒被接受、也還沒過期的邀請（不含 Token，連結只在建立時出現一次）。</summary>
+    /// <summary>還沒被接受、也還沒過期的邀請（不含 Token，連結只在建立時出現一次），附備註與職務。</summary>
     Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(
         Guid workspaceId,
         CancellationToken cancellationToken);
@@ -64,13 +67,17 @@ public sealed record WorkspaceInvitation(
     Guid WorkspaceId,
     string Role,
     DateTimeOffset ExpiresAt,
-    string Token);
+    string Token,
+    string? Note = null,
+    IReadOnlyList<Guid>? JobRoleIds = null);
 
 public sealed record PendingInvitation(
     Guid Id,
     string Role,
     DateTimeOffset CreatedAt,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    string? Note = null,
+    IReadOnlyList<Guid>? JobRoleIds = null);
 
 public static class WorkspaceRoles
 {

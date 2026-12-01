@@ -291,7 +291,7 @@ DELETE /api/job-roles/{id}?expectedVersion=         有頁面只給這個職務�
 PUT    /api/workspaces/{id}/members/{userId}/job-roles   { jobRoleIds } 整組取代（限該工作區管理者）
 ```
 
-另有 `/api/workspaces`（GET 列出、POST 建立、DELETE `/{id}` 刪除、GET `/deleted` 自己是管理者的已刪除工作區、POST `/{id}/restore` 還原、POST `/{id}/purge` `{ name }` 永久刪除；後四者以路由上的工作區判斷，不是成員 404、不是管理者 403）、`/api/workspaces/{id}/members`（列出時含 `jobRoleIds`；PUT 改角色、DELETE 移除）、`/api/workspaces/{id}/invitations`（POST 建立、GET 列出未用且未過期、DELETE `/{invitationId}` 作廢；皆限管理者）、`/api/invitations/accept`、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
+另有 `/api/workspaces`（GET 列出、POST 建立、DELETE `/{id}` 刪除、GET `/deleted` 自己是管理者的已刪除工作區、POST `/{id}/restore` 還原、POST `/{id}/purge` `{ name }` 永久刪除；後四者以路由上的工作區判斷，不是成員 404、不是管理者 403）、`/api/workspaces/{id}/members`（列出時含 `jobRoleIds`；PUT 改角色、DELETE 移除）、`/api/workspaces/{id}/invitations`（POST 建立〔`role`、`note` 備註名稱最多 60 字、`jobRoleIds` 加入後的職務，必須是這個工作區的，否則 404 `job_role_not_found`〕、GET 列出未用且未過期〔含備註與職務，不含 Token〕、DELETE `/{invitationId}` 作廢、POST `/{invitationId}/renew` 作廢後用同樣的權限、備註與職務產生新連結〔之後被刪的職務略過〕；皆限管理者）、`/api/invitations/accept`（加入時在同一個交易指派邀請帶的職務，只給還存在的）、`/api/imports/xlsx`（讀 Excel 並建議欄位）、`/api/tables/import`（依建議建表並寫入）、`/api/templates`、`/api/templates/{key}/apply`（應用範本）、`/api/demo/orders`（訂單範本種子資料）。錯誤格式為 `application/problem+json`，帶穩定的 `code`；400 參數或結構錯誤、404 不存在、409 版本衝突或會讓既有資料失效、422 資料不符合欄位規則。
 
 ## 9. 工作台模組
 
@@ -309,7 +309,7 @@ PUT    /api/workspaces/{id}/members/{userId}/job-roles   { jobRoleIds } 整組�
 | 共用面板 | `SidePanel`、`SchemaPanel` | 側邊容器、焦點、關閉與草稿保護 |
 | 關聯圖 | `RelationGraph`；純邏輯 `relationGraph.js` | 由資料表清單推出連結、分層版面、SVG 連線、選取與詳情 |
 | 流程 | `AutomationPanel`、`ApprovalPanel`；純邏輯 `flowDiagram.js` | 儲存處理順序、規則「當→如果→就」卡片與交互提示、簽核狀態說明、規則編輯與紀錄 |
-| 成員 | `MembersPanel`（上方「成員」區，兩欄：成員與職務卡片，職務卡寫出「看得到」哪些頁面〔限定給它的頁面＋共用頁面〕與人數；下方邀請） | 工作區成員與職務：三種權限等級、移除、邀請連結產生／列出／作廢；職務新增、改名、「也能開資料表」、刪除，成員旁的職務按鈕指派（`ModalDialog` 以標題 aria-labelledby 命名）。免登入且有身分時從側欄底部「成員與職務」開啟 |
+| 成員 | `MembersPanel`（上方「成員」區，兩欄：成員與職務卡片，職務卡寫出「看得到」哪些頁面〔限定給它的頁面＋共用頁面〕與人數；下方邀請） | 工作區成員與職務：三種權限等級、移除、邀請連結產生（備註名稱、職務，提示貼到 LINE）／列出（顯示備註與職務）／重新產生／作廢；職務新增、改名、「也能開資料表」、刪除，成員旁的職務按鈕指派（`ModalDialog` 以標題 aria-labelledby 命名）。免登入且有身分時從側欄底部「成員與職務」開啟 |
 | 頁面 | `DashboardPage`、`DashboardWidget`、`ListBlock`、`DetailBlock`、`DetailSummary`、`DashboardWidgetEditor`；純邏輯 `dashboard.js`、`dashboardSave.js` | 側欄「頁面」清單（`App.loadPages`、`#page-{id}`；使用端只列我的頁面與共用）、區塊與連動、誰看得到、以職務預覽（建置端）、明細摘要與按鈕、清單欄名與標色 |
 | 歷程與復原 | `RecordHistory`、`RecycleBin`；純邏輯 `history.js`、`historyLabels.js` | 單筆修改紀錄（含簽核事件）、回收區列表與還原、白話失敗原因 |
 

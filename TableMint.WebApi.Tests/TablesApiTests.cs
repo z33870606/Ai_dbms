@@ -1095,6 +1095,52 @@ public sealed class TablesApiTests
     }
 
     [Fact]
+    public async Task Only_admins_invite_with_job_roles_and_a_note_and_can_renew_the_link()
+    {
+        await using var factory = new WorkspaceApiFactory();
+        using var alice = factory.CreateClient();
+        using var editor = factory.CreateClient();
+        alice.DefaultRequestHeaders.Add("X-Test-User", "alice");
+        editor.DefaultRequestHeaders.Add("X-Test-User", "editor-ed");
+        await FirstWorkspaceIdAsync(editor);
+        var workspaceId = await FirstWorkspaceIdAsync(alice);
+        alice.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        var first = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "editor" });
+        var firstToken = (await first.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await editor.PostAsJsonAsync("/api/invitations/accept", new { token = firstToken })).StatusCode);
+        editor.DefaultRequestHeaders.Add("X-Workspace-Id", workspaceId.ToString());
+        var shipping = (await (await alice.PostAsJsonAsync("/api/job-roles", new { name = "出貨" })).Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        // 可編輯的人不能邀請（也就不能藉邀請給人職務）；不是這個工作區的職務被拒絕；備註最多 60 字。
+        var body = new { role = "editor", note = "小陳", jobRoleIds = new[] { shipping } };
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", body)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "editor", jobRoleIds = new[] { Guid.NewGuid() } })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", new { role = "editor", note = new string('長', 61) })).StatusCode);
+
+        // 管理者可以：待接受清單看得到備註與職務。
+        var created = await alice.PostAsJsonAsync($"/api/workspaces/{workspaceId}/invitations", body);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var invitation = await created.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("小陳", invitation.GetProperty("note").GetString());
+        var pending = (await alice.GetFromJsonAsync<JsonElement>($"/api/workspaces/{workspaceId}/invitations")).EnumerateArray()
+            .Single(item => item.GetProperty("id").GetGuid() == invitation.GetProperty("id").GetGuid());
+        Assert.Equal(shipping, pending.GetProperty("jobRoleIds")[0].GetGuid());
+
+        // 重新產生：只有管理者；舊連結作廢，新連結帶同樣的備註與職務。
+        var renewUrl = $"/api/workspaces/{workspaceId}/invitations/{invitation.GetProperty("id").GetGuid()}/renew";
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.PostAsync(renewUrl, null)).StatusCode);
+        var renewed = await alice.PostAsync(renewUrl, null);
+        Assert.Equal(HttpStatusCode.Created, renewed.StatusCode);
+        var fresh = await renewed.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(("小陳", shipping), (fresh.GetProperty("note").GetString(), fresh.GetProperty("jobRoleIds")[0].GetGuid()));
+        Assert.NotEqual(invitation.GetProperty("token").GetString(), fresh.GetProperty("token").GetString());
+        using var late = factory.CreateClient();
+        late.DefaultRequestHeaders.Add("X-Test-User", "late-lee");
+        Assert.Equal(HttpStatusCode.NotFound, (await late.PostAsJsonAsync("/api/invitations/accept", new { token = invitation.GetProperty("token").GetString() })).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await alice.PostAsync(renewUrl, null)).StatusCode);
+    }
+
+    [Fact]
     public async Task Demo_identities_are_real_members_and_only_admins_can_add_them_in_the_verify_mode()
     {
         await using var factory = new WorkspaceApiFactory();
@@ -2488,7 +2534,7 @@ public sealed class TablesApiTests
     private sealed class InMemoryWorkspaceProvisioner : IWorkspaceProvisioner, IWorkspaceMembership
     {
         private readonly Dictionary<string, List<WorkspaceAccess>> workspaces = [];
-        private readonly Dictionary<string, (Guid WorkspaceId, string Role, bool Used)> invitations = [];
+        private readonly Dictionary<string, (Guid WorkspaceId, string Role, bool Used, Guid Id, string? Note, IReadOnlyList<Guid> JobRoleIds)> invitations = [];
         private readonly Dictionary<string, string?> displayNames = [];
 
         public Task<IReadOnlyList<WorkspaceMember>> ListMembersAsync(
@@ -2506,21 +2552,30 @@ public sealed class TablesApiTests
                     .ToArray());
 
         public Task<IReadOnlyList<PendingInvitation>> ListInvitationsAsync(Guid workspaceId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<PendingInvitation>>([]);
+            Task.FromResult<IReadOnlyList<PendingInvitation>>(invitations.Values.Where(item => item.WorkspaceId == workspaceId && !item.Used)
+                .Select(item => new PendingInvitation(item.Id, item.Role, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddDays(7), item.Note, item.JobRoleIds)).ToArray());
 
-        public Task RevokeInvitationAsync(Guid workspaceId, Guid invitationId, CancellationToken cancellationToken) =>
-            Task.CompletedTask;
+        public Task RevokeInvitationAsync(Guid workspaceId, Guid invitationId, CancellationToken cancellationToken)
+        {
+            var token = invitations.SingleOrDefault(pair => pair.Value.Id == invitationId && pair.Value.WorkspaceId == workspaceId && !pair.Value.Used).Key
+                ?? throw new NotFoundException("invitation_not_found", "Invitation was not found.");
+            invitations.Remove(token);
+            return Task.CompletedTask;
+        }
 
         public Task<WorkspaceInvitation> CreateInvitationAsync(
             Guid workspaceId,
             string role,
             string createdByUserId,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            string? note = null,
+            IReadOnlyList<Guid>? jobRoleIds = null)
         {
             var token = Guid.NewGuid().ToString("N");
-            invitations.Add(token, (workspaceId, role, false));
+            var id = Guid.NewGuid();
+            invitations.Add(token, (workspaceId, role, false, id, note, jobRoleIds ?? []));
             return Task.FromResult(new WorkspaceInvitation(
-                Guid.NewGuid(), workspaceId, role, DateTimeOffset.UtcNow.AddDays(7), token));
+                id, workspaceId, role, DateTimeOffset.UtcNow.AddDays(7), token, note, jobRoleIds ?? []));
         }
 
         public Task<WorkspaceAccess> AcceptInvitationAsync(

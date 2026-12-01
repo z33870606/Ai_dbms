@@ -146,6 +146,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
             builder.Property(invitation => invitation.TokenHash).HasMaxLength(64);
             builder.Property(invitation => invitation.CreatedByUserId).HasMaxLength(200);
             builder.Property(invitation => invitation.AcceptedByUserId).HasMaxLength(200);
+            builder.Property(invitation => invitation.Note).HasMaxLength(60);
             builder.HasIndex(invitation => invitation.TokenHash).IsUnique();
             builder.HasIndex(invitation => invitation.WorkspaceId);
             builder.HasOne<WorkspaceRow>()

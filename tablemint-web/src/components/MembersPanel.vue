@@ -13,7 +13,12 @@ const loading = ref(true), loadError = ref(''), busy = ref(false), message = ref
 const role = ref('editor');
 const newRoleName = ref('');
 const jobRoleName = id => store.jobRoles.find(item => item.id === id)?.name;
-const invite = ref(null); // { url, role, expiresAt }
+const invite = ref(null); // { url, role, expiresAt, note, jobRoleIds }
+// 邀請時一起寫備註名稱（例如「小陳」）與職務，加入後直接看得到自己的頁面（2026-12-01）。
+const inviteNote = ref(''), inviteJobs = ref([]);
+const toggleInviteJob = id => { inviteJobs.value = inviteJobs.value.includes(id) ? inviteJobs.value.filter(item => item !== id) : [...inviteJobs.value, id]; };
+const inviteText = item => [roleNames[item.role], ...(item.jobRoleIds || []).map(jobRoleName).filter(Boolean)].join('・');
+const linkOf = invitation => `${location.origin}/?invite=${invitation.token}`;
 const isAdmin = computed(() => canManageSchema());
 const me = computed(() => store.user?.id);
 const dateText = value => new Date(value).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' });
@@ -107,8 +112,19 @@ function remove(member) {
 
 function createInvite() {
   run(async () => {
-    const invitation = await api(`/api/workspaces/${store.currentWorkspaceId}/invitations`, { method: 'POST', body: { role: role.value } });
-    invite.value = { url: `${location.origin}/?invite=${invitation.token}`, role: invitation.role, expiresAt: invitation.expiresAt };
+    const invitation = await api(`/api/workspaces/${store.currentWorkspaceId}/invitations`, { method: 'POST',
+      body: { role: role.value, note: inviteNote.value.trim() || null, jobRoleIds: inviteJobs.value } });
+    invite.value = { ...invitation, url: linkOf(invitation) };
+    inviteNote.value = ''; inviteJobs.value = [];
+    await load();
+  });
+}
+// 重新產生：原來的連結作廢，用同樣的權限、備註與職務產生新的（例如對方說連結弄丟了）。
+function renew(invitation) {
+  run(async () => {
+    const fresh = await api(`/api/workspaces/${store.currentWorkspaceId}/invitations/${invitation.id}/renew`, { method: 'POST' });
+    invite.value = { ...fresh, url: linkOf(fresh) };
+    showToast('已重新產生連結，舊的連結不能用了');
     await load();
   });
 }
@@ -188,22 +204,29 @@ onMounted(load);
       <section v-if="isAdmin" class="members-card mt-3" aria-label="邀請">
         <h2 class="members-card-title">邀請新成員</h2>
         <div class="d-flex gap-2 align-items-center flex-wrap">
+          <input v-model="inviteNote" class="form-control w-auto" maxlength="60" placeholder="備註名稱，例如：小陳" aria-label="備註名稱">
           <select v-model="role" class="form-select w-auto" aria-label="邀請的角色">
             <option v-for="item in roles" :key="item" :value="item">{{ roleNames[item] }}（{{ roleHints[item] }}）</option>
           </select>
+          <div v-if="store.jobRoles.length" class="member-jobs" role="group" aria-label="加入後的職務">
+            <button v-for="item in store.jobRoles" :key="item.id" type="button" class="job-chip" :class="{ on: inviteJobs.includes(item.id) }"
+              :aria-pressed="String(inviteJobs.includes(item.id))" :disabled="busy" @click="toggleInviteJob(item.id)">{{ item.name }}</button>
+          </div>
           <button class="btn btn-mint" type="button" :disabled="busy" @click="createInvite">產生邀請連結</button>
         </div>
         <div v-if="invite" class="mt-2">
+          <p class="mb-1"><b>複製連結，貼到 LINE 給{{ invite.note || '他' }}</b>：打開就會加入，直接看到自己的頁面。</p>
           <div class="input-group">
             <input class="form-control" :value="invite.url" readonly aria-label="邀請連結">
             <button class="btn btn-outline-secondary" type="button" @click="copyLink">複製</button>
           </div>
-          <small class="text-secondary">{{ roleNames[invite.role] }}，{{ dateText(invite.expiresAt) }} 前有效，用一次就失效。</small>
+          <small class="text-secondary">{{ inviteText(invite) }}，{{ dateText(invite.expiresAt) }} 前有效，用一次就失效。</small>
         </div>
-        <ul v-if="invitations.length" class="member-list mt-2" aria-label="還沒用的邀請">
+        <ul v-if="invitations.length" class="member-list mt-2" aria-label="還沒接受的邀請">
           <li v-for="item in invitations" :key="item.id">
-            <span class="member-name">邀請連結<small>{{ dateText(item.createdAt) }} 產生，{{ dateText(item.expiresAt) }} 到期</small></span>
-            <span class="small">{{ roleNames[item.role] }}</span>
+            <span class="member-name">{{ item.note || '（沒有備註）' }}<small>{{ dateText(item.createdAt) }} 產生，{{ dateText(item.expiresAt) }} 到期</small></span>
+            <span class="small">{{ inviteText(item) }}</span>
+            <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="busy" @click="renew(item)">重新產生</button>
             <button class="btn btn-sm btn-outline-secondary" type="button" :disabled="busy" @click="revoke(item)">作廢</button>
           </li>
         </ul>

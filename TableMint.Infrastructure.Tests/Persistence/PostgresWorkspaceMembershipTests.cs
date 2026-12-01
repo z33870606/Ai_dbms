@@ -39,6 +39,30 @@ public sealed class PostgresWorkspaceMembershipTests
     }
 
     [Fact]
+    public async Task An_invitation_carries_a_note_and_job_roles_that_are_given_on_joining()
+    {
+        var clock = new MutableClock(DateTimeOffset.UtcNow);
+        var (alice, bob) = (NewUserId(), NewUserId());
+        await using var context = await CreateMigratedContextAsync();
+        var workspace = await new PostgresWorkspaceProvisioner(context).CreateAsync(alice, "職務邀請", default);
+        var roles = new TableMint.Application.JobRoles.JobRoleManagement(new PostgresJobRoleRepository(context), new FixedTenant(workspace.WorkspaceId));
+        var shipping = await roles.SaveAsync(null, new("出貨"), default);
+        var gone = await roles.SaveAsync(null, new("臨時"), default);
+        var membership = new PostgresWorkspaceMembership(context, clock);
+
+        var invitation = await membership.CreateInvitationAsync(workspace.WorkspaceId, WorkspaceRoles.Editor, alice, default, "  小陳 ", [shipping.Id, gone.Id]);
+        var pending = Assert.Single(await membership.ListInvitationsAsync(workspace.WorkspaceId, default));
+        Assert.Equal(("小陳", 2), (pending.Note, pending.JobRoleIds!.Count));
+
+        // 邀請之後被刪的職務略過；其餘在加入時一起指派。
+        await roles.DeleteAsync(gone.Id, gone.Version, default);
+        await membership.AcceptInvitationAsync(invitation.Token, bob, "Bob", default);
+        Assert.Equal([shipping.Id], await new PostgresJobRoleRepository(context).GetMemberRolesAsync(workspace.WorkspaceId, bob, default));
+    }
+
+    private sealed record FixedTenant(Guid TenantId) : ITenantContext;
+
+    [Fact]
     public async Task Pending_invitations_are_listed_and_a_revoked_link_no_longer_works()
     {
         var clock = new MutableClock(DateTimeOffset.UtcNow);
@@ -48,7 +72,8 @@ public sealed class PostgresWorkspaceMembershipTests
         var other = await new PostgresWorkspaceProvisioner(context).CreateAsync(bob, "別的工作區", default);
         var membership = new PostgresWorkspaceMembership(context, clock);
         var keep = await membership.CreateInvitationAsync(workspace.WorkspaceId, WorkspaceRoles.Viewer, alice, default);
-        var revoke = await membership.CreateInvitationAsync(workspace.WorkspaceId, WorkspaceRoles.Editor, alice, default);
+        clock.UtcNow += TimeSpan.FromSeconds(1); // 清單依建立時間排序；同一刻建立的兩筆順序不固定
+        var revoke =await membership.CreateInvitationAsync(workspace.WorkspaceId, WorkspaceRoles.Editor, alice, default);
 
         var pending = await membership.ListInvitationsAsync(workspace.WorkspaceId, default);
         Assert.Equal([keep.Id, revoke.Id], pending.Select(item => item.Id));
