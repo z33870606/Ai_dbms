@@ -335,9 +335,9 @@ public sealed class TemplateCenter(
                 widget.Type == "detail" ? (widget.Summary ? "summary" : "form") : null,
                 widget.Labels?.Select(label => new ColumnLabel(ColumnKey(table, label.Key), label.Value)).ToArray(),
                 widget.Highlights?.Select(rule => new ListHighlight(ColumnKey(table, rule.Column), rule.Operator, rule.Threshold,
-                    rule.Compare is null ? null : ColumnKey(table, rule.Compare))).ToArray(),
+                    rule.Compare is null ? null : ColumnKey(table, rule.Compare), rule.Today ? true : null)).ToArray(),
                 widget.Actions?.Select(action => Action(table, action)).ToArray(),
-                Unit: widget.Unit, NewestFirst: widget.Newest ? true : null, EmptyText: widget.Empty);
+                Unit: widget.Unit, NewestFirst: widget.Newest ? true : null, EmptyText: widget.Empty, GroupBy: widget.GroupBy, RowLimit: widget.Limit);
         }).ToArray();
 
     }

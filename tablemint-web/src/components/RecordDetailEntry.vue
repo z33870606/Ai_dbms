@@ -1,7 +1,8 @@
 <script setup>
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
-import { canEditRecords, canManageSchema, confirmAction, getTable, loadTables, recordLabel, store } from '../store';
+import { canEditRecords, canManageSchema, confirmAction, displayFieldOf, getTable, loadTables, recordLabel, store } from '../store';
+import { fetchRecordNames } from '../linkNames';
 import RecordForm from './RecordForm.vue';
 import RecordHistory from './RecordHistory.vue';
 import FormLayoutDesigner from './FormLayoutDesigner.vue';
@@ -28,9 +29,23 @@ async function load() {
   try {
     const [schema, row] = await Promise.all([getTable(props.target.tableId), props.target.recordId ? api(`${path()}/${props.target.recordId}`) : null]);
     table.value = schema; record.value = row;
-    emit('titled', row ? recordLabel(schema, row) : '新增');
+    emit('titled', row ? await titleOf(schema, row) : '新增');
+    if (row && props.target.created) notice.value = '已建立，可以直接修改；改完按「儲存變更」。';
   } catch (caught) { error.value = caught.message; }
   finally { loading.value = false; }
+}
+// 標題：名稱欄；沒有名稱欄的表（例如請購單、出貨明細）用連到的資料名稱，例如「便利貼」，不顯示一串 Id。
+async function titleOf(schema, row) {
+  const links = (schema.fields || []).filter(field => field.isActive && field.type === 'link' && row.data?.[field.fieldKey]);
+  if (displayFieldOf(schema) && row.data?.[displayFieldOf(schema).fieldKey]) return recordLabel(schema, row);
+  const labels = {};
+  try {
+    for (const field of links) {
+      const names = await fetchRecordNames(field.linkedTableId, [row.data[field.fieldKey]]);
+      for (const [id, label] of Object.entries(names)) labels[`${field.fieldKey}:${id}`] = label;
+    }
+  } catch { /* 讀不到名稱時照舊 */ }
+  return recordLabel(schema, row, labels);
 }
 async function saveChildren(drafts) {
   const failed = [];
@@ -65,7 +80,7 @@ async function save(payload, reapply = false) {
     form.value?.acceptSaved(saved);
     conflict.value = false; pendingData = null;
     // 新增的那筆存好後，資料區的清單要選到它；標題（麵包屑）換成它的名稱。
-    emit('saved', saved); emit('titled', recordLabel(table.value, saved));
+    emit('saved', saved); emit('titled', await titleOf(table.value, saved));
     const retained = failures.value;
     await saveChildren(payload.childDrafts || []);
     failures.value = [...retained, ...failures.value];

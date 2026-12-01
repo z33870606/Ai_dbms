@@ -201,3 +201,26 @@ test('a create button sends the target table and mapped values', () => {
   assert.throws(broken([{ fieldId: 'l-qty', source: 'field', sourceFieldId: '' }]), /哪個欄位帶入/);
   assert.throws(broken([{ fieldId: 'l-qty', source: 'value' }, { fieldId: 'l-qty', source: 'today' }]), /只能帶入一次/);
 });
+
+// ---- 修正批：清單先列幾筆、日期和今天比、長條圖依月份 ----
+test('a list keeps its first-rows limit and a date column can be compared with today', () => {
+  const dated = { id: 'd', name: '出貨單', fields: [
+    { id: 'd-no', label: '單號', type: 'text', isActive: true },
+    { id: 'd-date', label: '出貨日期', type: 'date', isActive: true },
+  ] };
+  const list = { ...newWidget('list', dated), visibleFieldIds: ['d-no', 'd-date'], rowLimit: '5',
+    highlights: [{ key: 'd-date', operator: 'lt', compareKey: null, threshold: '' }] };
+  const payload = widgetPayload(list, dated, [dated]);
+  assert.equal(payload.rowLimit, 5);
+  assert.deepEqual(payload.highlights, [{ key: 'd-date', operator: 'lt', threshold: null, compareKey: null, today: true }]);
+  assert.equal(widgetPayload({ ...list, rowLimit: '50' }, dated, [dated]).rowLimit, null);
+  const bar = { ...newWidget('bar', dated), groupFieldId: 'd-date', groupBy: 'month' };
+  assert.equal(widgetPayload(bar, dated, [dated]).groupBy, 'month');
+  assert.equal(widgetPayload({ ...bar, type: 'kpi' }, dated, [dated]).groupBy ?? null, null);
+});
+
+test('month groups keep their time order and are all shown', () => {
+  const groups = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((key, i) => ({ key, count: 1, value: 100 - i }));
+  const chart = chartRows(groups, { type: 'date' }, 'sum', 3, null, true);
+  assert.deepEqual(chart.rows.map(r => r.label), ['2026 年 7 月', '2026 年 8 月', '2026 年 9 月', '2026 年 10 月', '2026 年 11 月', '2026 年 12 月']);
+});

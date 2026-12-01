@@ -74,10 +74,11 @@ public static class ViewQueryRules
                 var text = value.Value.GetString()!;
                 // 日期條件可存「today」：每次查詢時換成台灣時間的今天，頁面上的「今天的出貨單」才會每天自動換。
                 if (field.Type == FieldType.Date && text == TodayValue) text = FormRules.Today(DateTimeOffset.UtcNow).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                if (field.Type == FieldType.Date && text == MonthStartValue)
+                // 「本月 1 日」，或往前 N 個月的 1 日（monthStart-5＝近 6 個月，頁面的趨勢圖）。
+                if (field.Type == FieldType.Date && MonthsBack(text) is int back)
                 {
                     var today = FormRules.Today(DateTimeOffset.UtcNow);
-                    text = new DateOnly(today.Year, today.Month, 1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                    text = new DateOnly(today.Year, today.Month, 1).AddMonths(-back).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                 }
                 if (field.Type == FieldType.Date && !DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)) throw Invalid("Expected an ISO date.");
                 if (field.Type == FieldType.Link)
@@ -118,6 +119,13 @@ public static class ViewQueryRules
                 .Where(o => o.Label.Contains(text, StringComparison.OrdinalIgnoreCase)).Select(o => o.Value).ToArray()))
             .Where(m => m.Values.Count > 0).ToArray();
         return new QuerySearch(text, keys, selects);
+    }
+
+    private static int? MonthsBack(string text)
+    {
+        if (text == MonthStartValue) return 0;
+        return text.StartsWith(MonthStartValue + "-", StringComparison.Ordinal) && int.TryParse(text[(MonthStartValue.Length + 1)..], NumberStyles.None, CultureInfo.InvariantCulture, out var back) && back is >= 1 and <= 24
+            ? back : null;
     }
 
     private static FieldDefinition Field(Table table, Guid id) =>

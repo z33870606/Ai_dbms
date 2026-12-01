@@ -86,3 +86,11 @@ export function neighbour(ids, id, step) {
   if (index < 0) return '';
   return ids[index + step] || '';
 }
+
+/** 資料區一進去先開的表：上面那組（不是基本資料）裡第一張有明細表的主表（例如出貨單）；沒有就第一張。 */
+export function firstMainTable(tables) {
+  const groups = dataDirectory(tables);
+  const rows = groups.find(group => group.key === 'main')?.rows || groups[0]?.rows || [];
+  const withChildren = rows.find((row, index) => row.depth === 0 && rows[index + 1]?.depth > 0);
+  return (withChildren || rows[0])?.table || null;
+}

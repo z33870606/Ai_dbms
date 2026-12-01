@@ -27,7 +27,7 @@ const initial = copy
     detailMode: copy.type === 'detail' ? copy.detailMode || 'form' : null, labels: copy.labels || [],
     highlights: (copy.highlights || []).map(h => ({ ...h, threshold: h.threshold ?? '' })),
     actions: (copy.actions || []).map(a => a.kind === 'create' ? { ...a, create: { tableId: a.create?.tableId || '', values: (a.create?.values || []).map(m => ({ value: '', sourceFieldId: '', ...m })) } } : a),
-    source: copy.source || null, unit: copy.unit || '', newestFirst: !!copy.newestFirst, emptyText: copy.emptyText || '',
+    source: copy.source || null, unit: copy.unit || '', newestFirst: !!copy.newestFirst, emptyText: copy.emptyText || '', rowLimit: copy.rowLimit || '', groupBy: copy.groupBy || null,
     // 已刪除的連結欄或對方欄位不留在草稿裡（畫面上也勾不掉它）。
     linkedColumns: linkedColumnDefs(copy, store.tables.find(t => t.id === copy.tableId), store.tables).map(d => ({ linkFieldId: d.link.id, fieldId: d.field.id })) }
   : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
@@ -63,6 +63,9 @@ const shownEntries = computed(() => {
   return [];
 });
 const numberEntries = computed(() => numericEntries(shownEntries.value));
+// 標色可以選數字欄，或日期欄（和今天比）。
+const ruleEntries = computed(() => [...numberEntries.value, ...shownEntries.value.filter(entry => entry.field.type === 'date')]);
+const isDateKey = key => shownEntries.value.some(entry => columnKey(entry) === key && entry.field.type === 'date');
 const labelOf = key => (draft.value.labels || []).find(l => l.key === key)?.label || '';
 function setLabel(key, value) {
   const rest = (draft.value.labels || []).filter(l => l.key !== key);
@@ -70,7 +73,9 @@ function setLabel(key, value) {
 }
 function addHighlight() {
   const [first, second] = numberEntries.value;
-  draft.value.highlights = [...(draft.value.highlights || []), { key: columnKey(first), operator: 'gt', compareKey: second ? columnKey(second) : null, threshold: second ? '' : 0 }];
+  const rule = first ? { key: columnKey(first), operator: 'gt', compareKey: second ? columnKey(second) : null, threshold: second ? '' : 0 }
+    : { key: columnKey(ruleEntries.value[0]), operator: 'lt', compareKey: null, threshold: '' };
+  draft.value.highlights = [...(draft.value.highlights || []), rule];
 }
 function setCompare(rule, value) { if (value === '') { rule.compareKey = null; rule.threshold = 0; } else { rule.compareKey = value; rule.threshold = ''; } }
 const selectFields = computed(() => actionFields(table.value));
@@ -288,6 +293,8 @@ defineExpose({ requestClose });
               <option v-for="f in groups" :key="f.id" :value="f.id">{{ f.label }}</option>
             </select>
           </label>
+          <label v-if="draft.type === 'bar' && groups.find(f => f.id === draft.groupFieldId)?.type === 'date'" class="required-check align-self-end">
+            <input type="checkbox" :checked="draft.groupBy === 'month'" @change="draft.groupBy = $event.target.checked ? 'month' : null"> <span>依月份（趨勢）</span></label>
         </div>
         <p v-if="draft.type === 'bar' && table && !groups.length" class="small text-danger mb-0">這張表沒有可分組的欄位。</p>
         <div v-if="draft.type === 'kpi'" class="dash-editor-row">
@@ -345,6 +352,9 @@ defineExpose({ requestClose });
             </div>
             <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || draft.sorts.length >= 3" @click="draft.sorts.push({ fieldId: fields[0].id, direction: 'asc' })">＋ 排序</button>
             <label class="required-check mt-2"><input v-model="draft.newestFirst" type="checkbox"> <span>其餘依建立時間，新的排前面（例如「最近出貨」）</span></label>
+            <label class="form-field mt-2">先只列幾筆（1–20，旁邊有「看全部」；空白＝每頁 20 筆）
+              <input v-model="draft.rowLimit" class="form-control" type="number" min="1" max="20" placeholder="例如：5">
+            </label>
             <label class="form-field mt-2">沒有資料時顯示
               <input v-model="draft.emptyText" class="form-control" :maxlength="MAX_LABEL" placeholder="例如：今天沒有要進的貨（沒填＝沒有符合條件的資料）">
             </label>
@@ -366,17 +376,18 @@ defineExpose({ requestClose });
           <fieldset class="dash-editor-filters">
             <legend>標色</legend>
             <div v-for="(rule, i) in draft.highlights" :key="i" class="d-flex gap-2 mb-2 align-items-center">
-              <select v-model="rule.key" class="form-select" aria-label="哪一欄"><option v-for="e in numberEntries" :key="columnKey(e)" :value="columnKey(e)">{{ labelOf(columnKey(e)) || defaultColumnLabel(e) }}</option></select>
-              <select v-model="rule.operator" class="form-select w-auto" aria-label="比較方式"><option value="gt">大於</option><option value="lt">小於</option></select>
-              <select class="form-select" aria-label="和什麼比" :value="rule.compareKey || ''" @change="setCompare(rule, $event.target.value)">
+              <select v-model="rule.key" class="form-select" aria-label="哪一欄"><option v-for="e in ruleEntries" :key="columnKey(e)" :value="columnKey(e)">{{ labelOf(columnKey(e)) || defaultColumnLabel(e) }}</option></select>
+              <select v-model="rule.operator" class="form-select w-auto" aria-label="比較方式"><option value="gt">{{ isDateKey(rule.key) ? '晚於' : '大於' }}</option><option value="lt">{{ isDateKey(rule.key) ? '早於' : '小於' }}</option></select>
+              <span v-if="isDateKey(rule.key)" class="text-nowrap">今天</span>
+              <select v-else class="form-select" aria-label="和什麼比" :value="rule.compareKey || ''" @change="setCompare(rule, $event.target.value)">
                 <option value="">數字</option>
                 <option v-for="e in numberEntries.filter(e => columnKey(e) !== rule.key)" :key="columnKey(e)" :value="columnKey(e)">{{ labelOf(columnKey(e)) || defaultColumnLabel(e) }}</option>
               </select>
-              <input v-if="!rule.compareKey" v-model="rule.threshold" class="form-control" type="number" aria-label="比較值">
+              <input v-if="!rule.compareKey && !isDateKey(rule.key)" v-model="rule.threshold" class="form-control" type="number" aria-label="比較值">
               <span class="text-nowrap small text-danger">標紅</span>
               <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 條標色`" @click="draft.highlights.splice(i, 1)">移除</button>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!numberEntries.length || draft.highlights.length >= MAX_HIGHLIGHTS" @click="addHighlight">＋ 標色</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!ruleEntries.length || draft.highlights.length >= MAX_HIGHLIGHTS" @click="addHighlight">＋ 標色</button>
             <p v-if="!numberEntries.length" class="small text-secondary mb-0 mt-1">先顯示數字欄（例如數量、庫存）才能標色。</p>
             <p v-else-if="draft.highlights.length" class="small text-secondary mb-0 mt-1">存好後才會標紅（預覽不顯示）。</p>
           </fieldset>

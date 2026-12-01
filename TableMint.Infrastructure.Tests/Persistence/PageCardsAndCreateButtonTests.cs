@@ -228,4 +228,39 @@ public sealed class PageCardsAndCreateButtonTests
         var request = await records.CreateAsync(f.Requests.Id, new(J(new { qty = 1, status = "open", product = paper.Id })));
         Assert.Equal("-2", (await records.GetAsync(f.Requests.Id, request.Id))!.Lookups["product_left"]);
     }
+
+    [Fact]
+    public async Task Month_grouping_first_rows_and_today_highlights_are_checked_on_the_server()
+    {
+        await using var db = Db();
+        var f = await SeedAsync(db);
+        var pages = Pages(db, f.Tenant);
+        async Task Rejected(DashboardWidget widget) => Assert.Equal("invalid_dashboard_widget",
+            (await Assert.ThrowsAsync<RequestValidationException>(() => pages.SaveAsync(null, new("頁", [widget]), default))).Code);
+        var list = new DashboardWidget(Guid.NewGuid(), "list", "請購", f.Requests.Id, null, "count",
+            VisibleFieldIds: [F(f.Requests, "qty"), F(f.Requests, "asked_on")]);
+        var bar = new DashboardWidget(Guid.NewGuid(), "bar", "每月請購", f.Requests.Id, null, "count", GroupFieldId: F(f.Requests, "asked_on"), GroupBy: "month");
+
+        // 先列幾筆只給清單、1–20；依月份只給長條圖的日期分組；和今天比只給日期欄、不能再帶數字或另一欄。
+        await Rejected(list with { RowLimit = 0 });
+        await Rejected(list with { RowLimit = 21 });
+        await Rejected(bar with { RowLimit = 5 });
+        await Rejected(bar with { GroupFieldId = F(f.Requests, "status") });
+        await Rejected(bar with { GroupBy = "week" });
+        await Rejected(list with { GroupBy = "month" });
+        await Rejected(list with { Highlights = [new(F(f.Requests, "qty").ToString("D"), "lt", Today: true)] });
+        await Rejected(list with { Highlights = [new(F(f.Requests, "asked_on").ToString("D"), "lt", 1m, Today: true)] });
+
+        var page = await pages.SaveAsync(null, new("頁", [list with { RowLimit = 5, Highlights = [new(F(f.Requests, "asked_on").ToString("D"), "lt", Today: true)] }, bar]), default);
+        Assert.Equal((5, true, "month"), (page.Widgets[0].RowLimit, page.Widgets[0].Highlights![0].Today == true, page.Widgets[1].GroupBy));
+
+        // 和今天比：昨天的那筆標紅、今天的不標。
+        var records = Records(db, f.Tenant);
+        var product = await records.CreateAsync(f.Products.Id, new(J(new { name = "A4" })));
+        var today = FormRules.Today(DateTimeOffset.UtcNow);
+        var late = await records.CreateAsync(f.Requests.Id, new(J(new { qty = 1, status = "open", product = product.Id, asked_on = today.AddDays(-1).ToString("yyyy-MM-dd") })));
+        await records.CreateAsync(f.Requests.Id, new(J(new { qty = 1, status = "open", product = product.Id, asked_on = today.ToString("yyyy-MM-dd") })));
+        var flags = (await pages.QueryListAsync(page.Id, list.Id, new(), default)).Flags!;
+        Assert.Equal([late.Id], flags.Rows.Keys);
+    }
 }

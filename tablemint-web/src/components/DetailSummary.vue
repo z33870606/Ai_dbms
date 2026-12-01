@@ -71,9 +71,10 @@ async function run(action) {
     if (action.kind === 'create') {
       // 新增一筆〔另一張表〕：建好後打開那筆，讓人補上其他欄位（例如請購的數量）。
       const target = store.tables.find(t => t.id === result.tableId);
-      showToast(`${name}：已新增一筆「${target?.name || '資料'}」`);
+      showToast(`${name}：已建立一筆「${target?.name || '資料'}」`);
       emit('changed');
-      emit('open-record', { tableId: result.tableId, recordId: result.id });
+      // 已經建立了：打開那筆時上方寫明「已建立，可以直接修改」，不會以為還沒存。
+      emit('open-record', { tableId: result.tableId, recordId: result.id, created: true });
     } else {
       record.value = result;
       showToast(`${name}：已${action.label}`);
@@ -104,7 +105,7 @@ async function run(action) {
         </div>
       </dl>
       <div class="summary-actions">
-        <button v-for="action in actions" :key="action.id" type="button" class="btn btn-mint" :disabled="busy || already(action)"
+        <button v-for="(action, index) in actions" :key="action.id" type="button" class="btn" :class="index === 0 ? 'btn-mint' : 'btn-outline-secondary'" :disabled="busy || already(action)"
           :title="already(action) ? `已經是「${optionLabel(action)}」` : undefined" @click="run(action)">{{ busy ? '處理中…' : action.label }}</button>
         <button type="button" class="btn btn-outline-secondary" @click="emit('open-record', { tableId, recordId })">{{ canEditRecords() ? '修改' : '查看全部' }}</button>
       </div>

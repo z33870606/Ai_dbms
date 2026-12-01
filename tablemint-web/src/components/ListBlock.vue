@@ -18,7 +18,7 @@ const props = defineProps({
   busyId: { type: String, default: '' },
 });
 // flagged：全部資料有幾筆標紅（後端算，例如數量比庫存多），頁面上的按鈕按下前用來提醒。
-const emit = defineEmits(['select', 'open', 'loaded', 'flagged', 'action']);
+const emit = defineEmits(['select', 'open', 'loaded', 'flagged', 'action', 'flag-details']);
 const rowActions = computed(() => props.preview ? [] : props.widget.actions || []);
 const rows = ref([]), total = ref(0), page = ref(1), loading = ref(false), error = ref(''), names = ref({});
 // 後端回傳的標紅：rows＝這一頁哪幾列哪幾欄標紅；count＝全部資料的標紅筆數；error＝too_many（資料太多，無法計算）。
@@ -27,7 +27,11 @@ const serverFlags = ref(null);
 const entries = computed(() => listEntries(props.widget, props.table, store.tables));
 const columns = computed(() => entries.value.filter(entry => !entry.linked).map(entry => entry.field));
 const linkedRecords = ref({}); // 連結欄 Id → { 資料 Id → 資料 }
-const pages = computed(() => Math.max(1, Math.ceil(total.value / LIST_PAGE_SIZE)));
+// rowLimit：先只列最近幾筆（例如 5），「看全部」才分頁列出全部（2026-12-01）。
+const expanded = ref(false);
+const limited = computed(() => !!props.widget.rowLimit && !expanded.value && !props.preview);
+const size = computed(() => limited.value ? props.widget.rowLimit : LIST_PAGE_SIZE);
+const pages = computed(() => Math.max(1, Math.ceil(total.value / size.value)));
 const waiting = computed(() => props.following && !props.followRecordId && !props.preview);
 
 let seq = 0;
@@ -41,7 +45,7 @@ async function load() {
         definition: { filters: props.widget.filters || [], sorts: props.widget.sorts || [], visibleFieldIds: props.widget.visibleFieldIds?.length ? props.widget.visibleFieldIds : null, newestFirst: !!props.widget.newestFirst },
         page: page.value, pageSize: 5 } })
       : await api(`/api/dashboards/${props.pageId}/widgets/${props.widget.id}/records`, { method: 'POST', body: {
-        followRecordId: props.followRecordId || null, page: page.value, pageSize: LIST_PAGE_SIZE } });
+        followRecordId: props.followRecordId || null, page: page.value, pageSize: size.value } });
     if (current !== seq) return;
     rows.value = result.items; total.value = result.totalCount; serverFlags.value = result.flags || null;
     emit('loaded', result.items);
@@ -108,6 +112,20 @@ function cell(record, field) {
 
 watch(() => [props.followRecordId, JSON.stringify(props.widget), props.table?.version], () => { page.value = 1; load(); }, { immediate: true });
 watch(() => props.revision, () => load());
+// 標紅的列寫成白話（例如「碳粉匣 數量 3、庫存 2」），頁面上的按鈕確認時用，不寫「有 N 項標紅」這種系統用語。
+const flagDetails = computed(() => rows.value.filter(record => flags.value[record.id]).map(record => {
+  const entryOf = key => entries.value.find(entry => columnKey(entry) === key);
+  const text = entry => entry ? (entry.linked ? linkedCell(record, entry.linked) : cell(record, entry.field)) : '';
+  const parts = [];
+  for (const rule of props.widget.highlights || []) {
+    if (!flags.value[record.id].has(rule.key)) continue;
+    const entry = entryOf(rule.key), other = rule.compareKey ? entryOf(rule.compareKey) : null;
+    const part = `${columnLabel(props.widget, entry)} ${text(entry)}${other ? `、${columnLabel(props.widget, other)} ${text(other)}` : rule.today ? '（已過）' : ''}`;
+    if (!parts.includes(part)) parts.push(part);
+  }
+  return `${text(entries.value[0])} ${parts.join('、')}`.trim();
+}));
+watch(flagDetails, details => emit('flag-details', details), { immediate: true });
 function go(delta) { page.value = Math.min(pages.value, Math.max(1, page.value + delta)); load(); }
 function keySelect(event, record) {
   if (event.key === 'Enter') emit('open', record.id);
@@ -139,7 +157,9 @@ function keySelect(event, record) {
     </div>
     <footer v-if="!waiting && !error && total" class="list-block-foot">
       <span>共 {{ total }} 筆<template v-if="tooMany">・<span class="list-flag-count">資料太多，無法計算標紅</span></template><template v-else-if="flaggedCount">・<span class="list-flag-count">{{ flaggedCount }} 筆標紅</span></template></span>
-      <template v-if="!preview && pages > 1">
+      <button v-if="limited && total > widget.rowLimit" type="button" class="btn btn-sm btn-link" @click="expanded = true; page = 1; load()">看全部（{{ total }} 筆）</button>
+      <button v-else-if="widget.rowLimit && expanded" type="button" class="btn btn-sm btn-link" @click="expanded = false; page = 1; load()">只看最近 {{ widget.rowLimit }} 筆</button>
+      <template v-if="!preview && !limited && pages > 1">
         <button type="button" class="btn btn-sm btn-light" :disabled="page <= 1 || loading" aria-label="上一頁" @click="go(-1)">‹</button>
         <span>{{ page }} / {{ pages }}</span>
         <button type="button" class="btn btn-sm btn-light" :disabled="page >= pages || loading" aria-label="下一頁" @click="go(1)">›</button>

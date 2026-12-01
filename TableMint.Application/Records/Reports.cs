@@ -18,7 +18,8 @@ public sealed record TotalsResult(long Count, IReadOnlyDictionary<Guid, decimal>
 public sealed record ReportTotals(long Count, IReadOnlyList<decimal> Sums);
 public interface IReportRepository
 {
-    Task<ReportResult> AggregateAsync(Guid tenantId, Guid tableId, ValidatedQuery query, string? sumKey, string? groupKey, CancellationToken token);
+    /// <param name="groupByMonth">分組欄是日期時依月份（yyyy-MM）分組，依月份由舊到新排（頁面長條圖的趨勢）。</param>
+    Task<ReportResult> AggregateAsync(Guid tenantId, Guid tableId, ValidatedQuery query, string? sumKey, string? groupKey, CancellationToken token, bool groupByMonth = false);
     /// <summary>Sums are returned in the same order as <paramref name="sumKeys"/>.</summary>
     Task<ReportTotals> TotalsAsync(Guid tenantId, Guid tableId, ValidatedQuery query, IReadOnlyList<string> sumKeys, CancellationToken token);
 }

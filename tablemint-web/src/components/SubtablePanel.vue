@@ -14,6 +14,7 @@ import {
   store,
 } from '../store';
 import { subtableColumns } from '../subtables';
+import { cellText, summaryFields } from '../dataArea';
 import { defaultValues, hiddenFieldIds, layoutItems } from '../formLayout';
 import DataGrid from './DataGrid.vue';
 import InlineCell from './InlineCell.vue';
@@ -60,8 +61,15 @@ const editorConflict = ref(false);
 const editorBusy = ref(false);
 let openTimer = 0;
 
+// 「連到這筆的…」（2026-12-01）：小表格，新的在前，先只列 5 筆，「看全部」才分頁列出全部。
+const REFERENCE_FIRST = 5;
+const referenceAll = ref(false);
+const referencePreview = computed(() => props.reference && !referenceAll.value);
 const pageSize = 20;
+const size = computed(() => referencePreview.value ? REFERENCE_FIRST : pageSize);
 const page = ref(1);
+// 小表格的欄：日期、狀態等摘要欄位（不含指回這筆的連結），最多 3 欄。
+const referenceColumns = computed(() => summaryFields(props.table).filter(field => field.id !== props.linkField.id && field.type !== 'link').slice(0, 3));
 const serverItems = ref([]);
 const total = ref(0);
 const drafts = ref([]);
@@ -262,9 +270,9 @@ async function load() {
   try {
     const result = await api(`/api/tables/${props.table.id}/records?${buildQuery({
       page: page.value,
-      pageSize,
+      pageSize: size.value,
       sortBy: 'createdAt',
-      sortDirection: 'ascending',
+      sortDirection: props.reference ? 'descending' : 'ascending',
       filterField: props.linkField.fieldKey,
       filterValue: props.parentRecordId,
     })}`);
@@ -535,9 +543,16 @@ watch(() => store.linkedRevision, () => {
     <p v-else-if="loading && !rows.length" class="subtable-note">正在讀取…</p>
     <p v-else-if="!rows.length && !editorOpen && !(live && editable)" class="subtable-note">還沒有資料</p>
     <!-- 只是「連到這筆」的資料：名稱膠囊，點了打開；可編輯的格線只給子表格。 -->
-    <ul v-if="reference && live && !error && rows.length" class="reference-list">
-      <li v-for="item in serverItems" :key="item.id"><button type="button" class="reference-pill" @click="openRow(item)">{{ recordLabel(table, item, labels) }} ↗</button></li>
-    </ul>
+    <table v-if="reference && live && !error && rows.length" class="reference-table">
+      <thead><tr><th scope="col">{{ table.name }}</th><th v-for="field in referenceColumns" :key="field.id" scope="col">{{ field.label }}</th></tr></thead>
+      <tbody>
+        <tr v-for="item in serverItems" :key="item.id">
+          <td><button type="button" class="btn btn-link btn-sm p-0" @click="openRow(item)">{{ recordLabel(table, item, labels) }}</button></td>
+          <td v-for="field in referenceColumns" :key="field.id">{{ cellText(field, item, labels) }}</td>
+        </tr>
+      </tbody>
+    </table>
+    <button v-if="referencePreview && live && total > REFERENCE_FIRST" type="button" class="btn btn-sm btn-link px-0" @click="referenceAll = true; page = 1; load()">看全部（{{ total }} 筆）</button>
     <div v-if="!reference && live && !error && !(loading && !rows.length)" class="subtable-grid" @keydown.enter.prevent>
       <DataGrid
         ref="grid"
@@ -608,7 +623,7 @@ watch(() => store.linkedRevision, () => {
         </tbody>
       </table>
     </div>
-    <div v-if="live && total > pageSize" class="d-flex justify-content-between align-items-center pt-2">
+    <div v-if="live && !referencePreview && total > pageSize" class="d-flex justify-content-between align-items-center pt-2">
       <small class="text-secondary">共 {{ countLabel }} 筆</small>
       <div class="btn-group btn-group-sm">
         <button class="btn btn-outline-secondary" type="button" :disabled="page <= 1" @click="page--; load()">上一頁</button>

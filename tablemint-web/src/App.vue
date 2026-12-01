@@ -28,6 +28,7 @@ import MembersPanel from './components/MembersPanel.vue';
 import InboxArea from './components/InboxArea.vue';
 import ModalDialog from './components/ModalDialog.vue';
 import RecordPane from './components/RecordPane.vue';
+import { firstMainTable } from './dataArea';
 import RelationGraph from './components/RelationGraph.vue';
 import CreatePanel from './components/CreatePanel.vue';
 import DashboardPage from './components/DashboardPage.vue';
@@ -148,7 +149,7 @@ async function openArea(key) {
   if (key === 'members') { await openMembers(); return; }
   if (key === 'inbox') { await openInbox(); return; }
   if (key === 'rules') { await openRules(); return; }
-  const tableId = store.tables.some(t => t.id === (selectedTable.value?.id || lastTableId.value)) ? selectedTable.value?.id || lastTableId.value : store.tables[0]?.id;
+  const tableId = store.tables.some(t => t.id === (selectedTable.value?.id || lastTableId.value)) ? selectedTable.value?.id || lastTableId.value : firstMainTable(store.tables)?.id;
   if (key === 'flow') { if (tableId) await openFlow(tableId); else await goHome(); return; }
   if (tableId) await selectTable(tableId); else await goHome();
 }
@@ -975,7 +976,7 @@ async function deleteTable() {
     await loadTables();
     selectedTable.value = null;
     // 留在「資料」區，打開剩下的第一張表。
-    if (store.tables[0]) await selectTable(store.tables[0].id); else await goHome();
+    if (store.tables[0]) await selectTable(firstMainTable(store.tables).id); else await goHome();
   } catch (error) {
     showToast(error.message, 'error');
   }

@@ -196,7 +196,8 @@ export function widgetPayload(widget, table, tables = []) {
     return { id: widget.id, type: 'list', title, tableId: table.id, filters, metric: 'count', valueFieldId: null, groupFieldId: null, size: widget.size, sorts, visibleFieldIds, ...follow,
       linkedColumns: linkedColumns.length ? linkedColumns : null,
       labels: labelsPayload(widget.labels, entries), highlights: highlightsPayload(widget.highlights, entries), actions: actionsPayload(widget.actions, table),
-      newestFirst: widget.newestFirst ? true : null, emptyText: String(widget.emptyText || '').trim().slice(0, MAX_LABEL) || null };
+      newestFirst: widget.newestFirst ? true : null, emptyText: String(widget.emptyText || '').trim().slice(0, MAX_LABEL) || null,
+      rowLimit: Number(widget.rowLimit) >= 1 && Number(widget.rowLimit) <= 20 ? Math.round(Number(widget.rowLimit)) : null };
   }
   let valueFieldId = null, groupFieldId = null;
   if (widget.metric !== 'count') {
@@ -207,8 +208,10 @@ export function widgetPayload(widget, table, tables = []) {
     if (!groupFields(table).some(f => f.id === widget.groupFieldId)) throw new Error('長條圖請選擇分組欄位');
     groupFieldId = widget.groupFieldId;
   }
+  // 長條圖依日期分組時可以依月份（趨勢）。
+  const groupBy = widget.type === 'bar' && widget.groupBy === 'month' && groupFields(table).find(f => f.id === groupFieldId)?.type === 'date' ? 'month' : null;
   return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size,
-    alert: widget.type === 'kpi' && widget.alert ? true : null, unit: widget.type === 'kpi' ? unitPayload(widget.unit) : null };
+    alert: widget.type === 'kpi' && widget.alert ? true : null, unit: widget.type === 'kpi' ? unitPayload(widget.unit) : null, groupBy };
 }
 function unitPayload(unit) {
   const text = String(unit || '').trim();
@@ -226,9 +229,12 @@ function labelsPayload(labels, entries) {
 // 標色：比較的欄要在區塊上而且是數字；和數字比時要填數字。
 function highlightsPayload(highlights, entries) {
   const numeric = new Set(numericEntries(entries).map(columnKey));
+  const dates = new Set(entries.filter(entry => entry.field.type === 'date').map(columnKey));
   const rules = (highlights || []).filter(r => r.key);
   if (rules.length > MAX_HIGHLIGHTS) throw new Error(`標色最多 ${MAX_HIGHLIGHTS} 條`);
   const kept = rules.map(rule => {
+    // 日期欄和今天比（例如出貨日期早於今天＝延遲）。
+    if (dates.has(rule.key)) return { key: rule.key, operator: rule.operator === 'gt' ? 'gt' : 'lt', threshold: null, compareKey: null, today: true };
     if (!numeric.has(rule.key)) throw new Error('標色要選數字欄');
     const operator = rule.operator === 'lt' ? 'lt' : 'gt';
     if (rule.compareKey) {
@@ -333,9 +339,11 @@ export function groupLabel(key, field, names = null) {
 }
 
 // 長條依數值由大到小；超過 limit 組時，筆數與加總把其餘合併成「其他」，平均不能直接相加所以只註明未顯示組數。
-export function chartRows(groups, field, metric, limit = 10, names = null) {
-  const rows = (groups || []).map(g => ({ key: g.key, label: groupLabel(g.key, field, names), value: g.value, count: g.count }))
-    .sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity) || a.label.localeCompare(b.label, 'zh-TW'));
+export function chartRows(groups, field, metric, limit = 10, names = null, byMonth = false) {
+  const mapped = (groups || []).map(g => ({ key: g.key, label: byMonth && g.key ? `${g.key.slice(0, 4)} 年 ${Number(g.key.slice(5, 7))} 月` : groupLabel(g.key, field, names), value: g.value, count: g.count }));
+  // 依月份（趨勢）照時間排、全部列出；其他分組依數值大到小。
+  const rows = byMonth ? mapped : mapped.sort((a, b) => (b.value ?? -Infinity) - (a.value ?? -Infinity) || a.label.localeCompare(b.label, 'zh-TW'));
+  if (byMonth) limit = rows.length;
   const shown = rows.slice(0, limit), rest = rows.slice(limit);
   let hidden = 0;
   if (rest.length && metric !== 'avg') {

@@ -1156,7 +1156,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .views-side-list button:hover { background: var(--surface); }
 .views-side-list button.active { background: var(--mint-soft); color: var(--mint-dark); font-weight: 700; }
 .views-side-hint { margin: 12px 8px 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.data-layout .toolbar-view { display: none; }
+.data-layout .toolbar-view, .data-main .toolbar-view { display: none; }
 .flow-area { min-width: 0; }
 
 /* 就近彈出 */
@@ -1183,7 +1183,7 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
   .appbar .mobile-menu { display: inline-grid; place-items: center; }
   .data-layout { grid-template-columns: minmax(0, 1fr); }
   .views-side { display: none; }
-  .data-layout .toolbar-view { display: flex; }
+  .data-layout .toolbar-view, .data-main .toolbar-view { display: flex; }
   .appbar .brand-name, .appbar-help span, .appbar .user-chip > span:not(.user-avatar) { display: none; }
 }
 @media (max-width: 640px) {
@@ -1370,3 +1370,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .form-calc b { font-size: 15px; font-variant-numeric: tabular-nums; color: #26302b; }
 .form-calc.open { border-color: var(--mint); background: var(--mint-soft); }
 .form-calc-source { flex-basis: 100%; }
+
+/* 「連到這筆的…」小表格（2026-12-01）。 */
+.reference-table { width: 100%; font-size: 13px; border-collapse: collapse; }
+.reference-table th { color: var(--muted); font-weight: 700; text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.reference-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); }

@@ -49,7 +49,7 @@ public sealed class ListHighlighting(ITableRepository tables, IRecordRepository 
     // 區塊上的數字欄（Key → 欄位）：本表選定的欄位（沒選＝全部啟用的欄位）與連結帶來的欄位，只留數字與計算欄。
     private async Task<IReadOnlyDictionary<string, Column>> ColumnsAsync(DashboardWidget widget, Table table, CancellationToken token)
     {
-        static bool Numeric(FieldDefinition field) => field.IsActive && field.Type is FieldType.Number or FieldType.Formula;
+        static bool Numeric(FieldDefinition field) => field.IsActive && field.Type is FieldType.Number or FieldType.Formula or FieldType.Date;
         var active = table.Fields.Where(f => f.IsActive).ToDictionary(f => f.Id);
         var columns = new Dictionary<string, Column>();
         foreach (var id in widget.VisibleFieldIds is { Count: > 0 } visible ? visible : [.. active.Keys])
@@ -90,26 +90,27 @@ public sealed class ListHighlighting(ITableRepository tables, IRecordRepository 
                 if (LinkId(data, link) is not { } target || !linked[link.Id].TryGetValue(target, out var other)) return null;
                 data = other;
             }
-            return Number(data, column.Field.FieldKey);
+            return column.Field.Type == FieldType.Date ? DayNumber(data, column.Field.FieldKey) : Number(data, column.Field.FieldKey);
         }
 
+        var today = FormRules.Today(DateTimeOffset.UtcNow).DayNumber;
         var result = new Dictionary<Guid, IReadOnlyList<string>>();
         foreach (var (id, data) in rows)
         {
-            var keys = Flagged(rules, key => Value(data, key));
+            var keys = Flagged(rules, key => Value(data, key), today);
             if (keys.Count > 0) result[id] = keys;
         }
         return result;
     }
 
-    /// <summary>一列被哪些欄標紅：左邊或右邊沒有數字就不標（同前端以前的判斷）。</summary>
-    public static IReadOnlyList<string> Flagged(IReadOnlyList<ListHighlight> rules, Func<string, decimal?> value)
+    /// <summary>一列被哪些欄標紅：左邊或右邊沒有數字就不標（同前端以前的判斷）。日期欄以日數比，和今天比時 <paramref name="today"/> 是今天的日數。</summary>
+    public static IReadOnlyList<string> Flagged(IReadOnlyList<ListHighlight> rules, Func<string, decimal?> value, decimal? today = null)
     {
         var flagged = new List<string>();
         foreach (var rule in rules)
         {
             var left = value(rule.Key);
-            var right = rule.CompareKey is null ? rule.Threshold : value(rule.CompareKey);
+            var right = rule.Today == true ? today : rule.CompareKey is null ? rule.Threshold : value(rule.CompareKey);
             if (left is null || right is null) continue;
             if ((rule.Operator == "gt" ? left > right : rule.Operator == "lt" && left < right) && !flagged.Contains(rule.Key)) flagged.Add(rule.Key);
         }
@@ -119,6 +120,11 @@ public sealed class ListHighlighting(ITableRepository tables, IRecordRepository 
     private static Guid? LinkId(JsonElement data, FieldDefinition link) =>
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty(link.FieldKey, out var value) && value.ValueKind == JsonValueKind.String
         && Guid.TryParse(value.GetString(), out var id) ? id : null;
+
+    private static decimal? DayNumber(JsonElement data, string key) =>
+        data.ValueKind == JsonValueKind.Object && data.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.String
+        && DateOnly.TryParseExact(value.GetString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var date)
+            ? date.DayNumber : null;
 
     private static decimal? Number(JsonElement data, string key) =>
         data.ValueKind == JsonValueKind.Object && data.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number

@@ -27,12 +27,14 @@ public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid Ta
     Guid? FollowWidgetId = null, Guid? FollowFieldId = null, bool? Alert = null,
     IReadOnlyList<LinkedColumn>? LinkedColumns = null, string? DetailMode = null,
     IReadOnlyList<ColumnLabel>? Labels = null, IReadOnlyList<ListHighlight>? Highlights = null,
-    IReadOnlyList<BlockAction>? Actions = null, string? Source = null, string? Unit = null, bool? NewestFirst = null, string? EmptyText = null);
+    IReadOnlyList<BlockAction>? Actions = null, string? Source = null, string? Unit = null, bool? NewestFirst = null, string? EmptyText = null,
+    string? GroupBy = null, int? RowLimit = null);
 public sealed record ColumnLabel(string Key, string Label);
 /// <param name="Operator">gt（大於）或 lt（小於）。</param>
 /// <param name="Threshold">和固定數字比；與 <paramref name="CompareKey"/> 二選一。</param>
 /// <param name="CompareKey">和同一列的另一欄比（欄的 Key 同 <see cref="ColumnLabel.Key"/>）。</param>
-public sealed record ListHighlight(string Key, string Operator, decimal? Threshold = null, string? CompareKey = null);
+/// <param name="Today">日期欄和今天比（例如出貨日期早於今天＝延遲）；與 Threshold、CompareKey 都不填。</param>
+public sealed record ListHighlight(string Key, string Operator, decimal? Threshold = null, string? CompareKey = null, bool? Today = null);
 /// <param name="FieldId">要改的單選欄（Kind＝set）。</param>
 /// <param name="Value">改成哪個選項（選項的 value；Kind＝set）。</param>
 /// <param name="Kind">set（預設，改單選欄）或 create（在另一張表新增一筆）。</param>
@@ -45,7 +47,8 @@ public sealed record RunBlockActionRequest(Guid RecordId, int ExpectedVersion);
 public sealed record LinkedColumn(Guid LinkFieldId, Guid FieldId);
 // Size：quarter／small／medium／wide／large＝四分之一／三分之一／一半／三分之二／整列。Unit：數字卡數字後面的單位（例如「項低於最低庫存」），沒填＝「筆數」。
 // 清單也可以放按鈕（每一列一個，例如「入庫」），規則同摘要上的按鈕。NewestFirst：清單在排序條件之後依建立時間新到舊（例如「最近出貨」）。
-// EmptyText：清單沒有資料時顯示的一句話（例如「今天沒有要進的貨」），沒填用預設。Alert：數字卡「大於 0 時標示為提醒」。
+// EmptyText：清單沒有資料時顯示的一句話（例如「今天沒有要進的貨」），沒填用預設。
+// GroupBy：長條圖的分組欄是日期時，month＝依月份分組、依月份排（趨勢）。RowLimit：清單先只列最近幾筆（1–20），旁邊「看全部」。Alert：數字卡「大於 0 時標示為提醒」。
 /// <param name="RoleIds">給哪些職務看；空的代表全部成員。</param>
 /// <param name="Position">工作區共用的頁面順序（管理者排）；也決定成員先進哪一頁。新頁面排最後。</param>
 public sealed record Dashboard(Guid Id, Guid TenantId, string Name, IReadOnlyList<DashboardWidget> Widgets, int Version, IReadOnlyList<Guid> RoleIds, int Position = 0);
@@ -189,7 +192,8 @@ public sealed class DashboardManagement(
                     continue;
                 }
                 var resolved = await ResolveAsync(widget, token);
-                var report = await reports.AggregateAsync(tenant.TenantId, widget.TableId, resolved.Query, resolved.ValueKey, resolved.GroupKey, token);
+                var report = await reports.AggregateAsync(tenant.TenantId, widget.TableId, resolved.Query, resolved.ValueKey, resolved.GroupKey, token,
+                    resolved.Widget.GroupBy == "month");
                 var metric = resolved.Widget.Metric;
                 results.Add(new(widget.Id, report.Count, Value(metric, report.Count, report.Sum),
                     resolved.GroupKey is null ? null : report.Groups.Select(g => new WidgetGroup(g.Key, g.Count, Value(metric, g.Count, g.Sum))).ToArray()));
@@ -297,6 +301,7 @@ public sealed class DashboardManagement(
     }
 
     private static string? Unit(DashboardWidget widget) => Short(widget.Unit, MaxUnit, "A unit");
+    private static int? RowLimit(int? limit) => limit is null ? null : limit is >= 1 and <= 20 ? limit : throw Invalid("A list can show 1 to 20 rows first.");
 
     private static string? Short(string? value, int max, string what)
     {
@@ -315,7 +320,8 @@ public sealed class DashboardManagement(
         if (!Sizes.Contains(widget.Size)) throw Invalid("Widget size must be quarter, small, medium, wide or large.");
         if (widget.Filters is { Count: > 0 } || widget.Sorts is { Count: > 0 } || widget.VisibleFieldIds is { Count: > 0 } || widget.ValueFieldId is not null || widget.GroupFieldId is not null
             || widget.FollowWidgetId is not null || widget.FollowFieldId is not null || widget.LinkedColumns is { Count: > 0 } || widget.DetailMode is not null
-            || widget.Labels is { Count: > 0 } || widget.Highlights is { Count: > 0 } || widget.Actions is { Count: > 0 } || widget.Metric is not (null or "count"))
+            || widget.Labels is { Count: > 0 } || widget.Highlights is { Count: > 0 } || widget.Actions is { Count: > 0 } || widget.Metric is not (null or "count")
+            || widget.GroupBy is not null || widget.RowLimit is not null)
             throw Invalid("The inbox card only counts messages waiting to be confirmed.");
         return widget with { Title = title, TableId = Guid.Empty, Metric = "count", Filters = null, Alert = widget.Alert == true ? true : null, Unit = Unit(widget), EmptyText = null };
     }
@@ -416,6 +422,8 @@ public sealed class DashboardManagement(
                 Actions = summary || widget.Type == "list" ? await ValidateActionsAsync(widget.Actions, table, token) : null,
                 Unit = null,
                 NewestFirst = widget.Type == "list" && widget.NewestFirst == true ? true : null,
+                RowLimit = widget.Type == "list" ? RowLimit(widget.RowLimit) : null,
+                GroupBy = widget.GroupBy is null ? null : throw Invalid("Only bar charts can group by month."),
                 EmptyText = widget.Type == "list" ? Short(widget.EmptyText, MaxLabel, "An empty list message") : null,
             }, table, listQuery, null, null);
         }
@@ -441,27 +449,33 @@ public sealed class DashboardManagement(
             if (widget.Metric == "avg") query = query with { Filters = [.. query.Filters, new QueryFilter(field.FieldKey, field.Type, "notEmpty", null)] };
         }
 
-        string? groupKey = null;
+        string? groupKey = null, groupBy = null;
         if (widget.Type == "kpi")
         {
-            if (widget.GroupFieldId is not null) throw Invalid("KPI widgets do not use a grouping field.");
+            if (widget.GroupFieldId is not null || widget.GroupBy is not null) throw Invalid("KPI widgets do not use a grouping field.");
         }
         else
         {
             var field = table.Fields.SingleOrDefault(f => f.Id == widget.GroupFieldId && f.IsActive && f.Type is FieldType.Text or FieldType.SingleSelect or FieldType.Link or FieldType.Date)
                 ?? throw Invalid("Bar charts need an active text, select, link or date field of this table to group by.");
             groupKey = field.FieldKey;
+            if (widget.GroupBy is not null)
+            {
+                if (widget.GroupBy != "month" || field.Type != FieldType.Date) throw Invalid("Only a date field can be grouped by month.");
+                groupBy = "month";
+            }
         }
         if (widget.Type != "kpi" && !string.IsNullOrWhiteSpace(widget.Unit)) throw Invalid("Only number cards have a unit.");
         return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, LinkedColumns = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null,
-            Unit = Unit(widget), NewestFirst = null, EmptyText = null }, table, query, valueKey, groupKey);
+            Unit = Unit(widget), NewestFirst = null, EmptyText = null, RowLimit = widget.RowLimit is null ? null : throw Invalid("Only lists show a few rows."),
+            GroupBy = groupBy }, table, query, valueKey, groupKey);
     }
 
     // 區塊顯示的欄（Key → 是不是數字）：選定的欄位（沒選＝這張表全部啟用的欄位），加上連結帶來的欄位。
-    private async Task<IReadOnlyDictionary<string, bool>> ColumnsAsync(Table table, IReadOnlyList<Guid>? visible, IReadOnlyList<LinkedColumn>? linked, CancellationToken token)
+    private async Task<IReadOnlyDictionary<string, FieldType>> ColumnsAsync(Table table, IReadOnlyList<Guid>? visible, IReadOnlyList<LinkedColumn>? linked, CancellationToken token)
     {
-        static bool Numeric(FieldDefinition field) => field.Type is FieldType.Number or FieldType.Formula;
-        var columns = new Dictionary<string, bool>();
+        static FieldType Numeric(FieldDefinition field) => field.Type;
+        var columns = new Dictionary<string, FieldType>();
         var active = table.Fields.Where(f => f.IsActive).ToDictionary(f => f.Id);
         foreach (var fieldId in visible ?? [.. active.Keys])
             if (active.TryGetValue(fieldId, out var field)) columns[fieldId.ToString("D")] = Numeric(field);
@@ -477,7 +491,7 @@ public sealed class DashboardManagement(
     }
 
     // 欄名改短：欄已不在區塊上（被取消顯示或欄位刪除）就略過；名稱空白代表用原名。
-    private static IReadOnlyList<ColumnLabel>? ValidateLabels(IReadOnlyList<ColumnLabel>? labels, IReadOnlyDictionary<string, bool> columns)
+    private static IReadOnlyList<ColumnLabel>? ValidateLabels(IReadOnlyList<ColumnLabel>? labels, IReadOnlyDictionary<string, FieldType> columns)
     {
         if (labels is not { Count: > 0 }) return null;
         if (labels.Any(l => l is null) || labels.Select(l => l.Key).Distinct().Count() != labels.Count) throw Invalid("Each column can be renamed once.");
@@ -492,7 +506,7 @@ public sealed class DashboardManagement(
     }
 
     // 標色：只比數字欄；比較的欄不在區塊上就略過這條（同連結帶來的欄位被刪），欄不是數字才拒絕。
-    private static IReadOnlyList<ListHighlight>? ValidateHighlights(IReadOnlyList<ListHighlight>? highlights, IReadOnlyDictionary<string, bool> columns)
+    private static IReadOnlyList<ListHighlight>? ValidateHighlights(IReadOnlyList<ListHighlight>? highlights, IReadOnlyDictionary<string, FieldType> columns)
     {
         if (highlights is not { Count: > 0 }) return null;
         if (highlights.Count > MaxHighlights) throw Invalid($"A list can have at most {MaxHighlights} highlight rules.");
@@ -500,12 +514,22 @@ public sealed class DashboardManagement(
         foreach (var rule in highlights)
         {
             if (rule is null || rule.Operator is not ("gt" or "lt")) throw Invalid("A highlight compares with greater than or less than.");
+            static bool Numeric(FieldType type) => type is FieldType.Number or FieldType.Formula;
+            if (rule.Today == true)
+            {
+                // 日期欄和今天比（例如出貨日期早於今天＝延遲）。
+                if (rule.Threshold is not null || rule.CompareKey is not null) throw Invalid("A date highlight compares with today only.");
+                if (rule.Key is null || !columns.TryGetValue(rule.Key, out var type)) continue;
+                if (type != FieldType.Date) throw Invalid("Only a date column can be compared with today.");
+                kept.Add(rule with { Today = true });
+                continue;
+            }
             if ((rule.Threshold is null) == (rule.CompareKey is null)) throw Invalid("A highlight compares with a number or another column.");
             var keys = rule.CompareKey is null ? [rule.Key] : new[] { rule.Key, rule.CompareKey };
             if (keys.Any(key => key is null || !columns.ContainsKey(key))) continue;
-            if (keys.Any(key => !columns[key])) throw Invalid("A highlight can only compare number or formula columns.");
+            if (keys.Any(key => !Numeric(columns[key]))) throw Invalid("A highlight can only compare number or formula columns.");
             if (rule.CompareKey == rule.Key) throw Invalid("A highlight compares two different columns.");
-            kept.Add(rule);
+            kept.Add(rule with { Today = null });
         }
         return kept.Count > 0 ? kept : null;
     }

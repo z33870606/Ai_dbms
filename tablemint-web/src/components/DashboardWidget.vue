@@ -30,7 +30,7 @@ watch(() => [groupField.value?.type === 'link' ? groupField.value.linkedTableId 
     if (!stale) names.value = found;
   } catch { /* 讀不到名稱時維持「…」，數字不受影響 */ }
 }, { immediate: true });
-const chart = computed(() => chartRows(props.result?.groups, groupField.value, props.widget.metric, 10, names.value));
+const chart = computed(() => chartRows(props.result?.groups, groupField.value, props.widget.metric, 10, names.value, props.widget.groupBy === 'month'));
 const errorText = computed(() => {
   if (props.problem) return props.problem;
   const code = props.result?.errorCode;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cellText, dataDirectory, neighbour, newestSort, summaryFields, toggleSummary } from './dataArea.js';
+import { cellText, dataDirectory, firstMainTable, neighbour, newestSort, summaryFields, toggleSummary } from './dataArea.js';
 
 const link = (id, target, isDetail = false) => ({ id, fieldKey: id, type: 'link', linkedTableId: target, isDetail, isActive: true });
 const text = (id, extra = {}) => ({ id, fieldKey: id, label: id, type: 'text', isActive: true, ...extra });
@@ -21,6 +21,9 @@ test('the directory nests detail tables under their main table and groups shared
   assert.deepEqual(show(groups[1]), ['供應商', '商品']);
   // 參照自己、停用的連結不算；沒有表時沒有任何分組。
   assert.deepEqual(dataDirectory([]), []);
+  // 一進資料區先開第一張有明細表的主表（出貨單），不是基本資料或沒有明細的客戶。
+  assert.equal(firstMainTable([suppliers, products, customers, shipments, lines, purchases, poLines]).name, '出貨單');
+  assert.equal(firstMainTable([]), null);
 });
 
 test('the list shows the chosen summary fields or picks the first link, required, date, status and number fields', () => {

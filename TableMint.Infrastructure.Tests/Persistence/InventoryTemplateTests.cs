@@ -51,7 +51,7 @@ public sealed class InventoryTemplateTests
         Assert.Equal(3, byTitle["今天要補"]);
         Assert.Equal(1, byTitle["逾期未出貨"]);
 
-        // 倉管看得到總覽與倉管頁，看不到出貨頁；「快沒了」最快撐不住的排前面。
+        // 倉管看得到總覽與倉管頁，看不到出貨頁；「快沒了」還沒叫貨的排前面（A4），已叫的排後面（碳粉匣已叫 8、便利貼已叫 30）。
         var asWarehouse = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(warehouse.Id));
         Assert.Equal(["倉管頁", "總覽"], (await asWarehouse.ListAsync(null, default)).Select(p => p.Name).Order(StringComparer.Ordinal));
         var shippingPage = pages.Single(p => p.Name == "出貨頁");
@@ -59,7 +59,7 @@ public sealed class InventoryTemplateTests
         var warehousePage = pages.Single(p => p.Name == "倉管頁");
         var restock = warehousePage.Widgets.Single(w => w.Title == "快沒了" && w.Type == "list");
         var restockRows = await asWarehouse.QueryListAsync(warehousePage.Id, restock.Id, new(), default);
-        Assert.Equal(["便利貼", "A4 影印紙（箱）", "碳粉匣"], restockRows.Items.Select(r => r.Data.GetProperty("product_name").GetString()));
+        Assert.Equal(["A4 影印紙（箱）", "碳粉匣", "便利貼"], restockRows.Items.Select(r => r.Data.GetProperty("product_name").GetString()));
 
         // A4 影印紙：期初＋已入庫－已出貨；建議最低庫存＝日均用量 × 交期＋安全量，附依據（近 90 天 27 筆）。
         var records = Records(db, tenant);
@@ -80,10 +80,10 @@ public sealed class InventoryTemplateTests
         // 右邊是選中那張的撿貨單（唯讀摘要＋「標為已出貨」）與品項（庫存從商品表帶來，數量比庫存多的標紅）；沒有建議最低庫存與商品明細。
         var lines = tables.Single(t => t.Name == "出貨明細");
         var shipments = tables.Single(t => t.Name == "出貨單");
-        Assert.Equal(["要出貨的單", "撿貨單", "今天已出貨", "品項"], shippingPage.Widgets.Select(w => w.Title));
-        var todo = shippingPage.Widgets[0];
-        var pick = shippingPage.Widgets[1];
-        var items = shippingPage.Widgets[3];
+        Assert.Equal(["要出貨", "庫存不夠出", "延遲", "今天已出", "要出貨的單", "撿貨單", "今天已出貨", "品項"], shippingPage.Widgets.Select(w => w.Title));
+        var todo = shippingPage.Widgets[4];
+        var pick = shippingPage.Widgets[5];
+        var items = shippingPage.Widgets[7];
         var product = lines.Fields.Single(f => f.FieldKey == "product_id").Id;
         var onHand = products.Fields.Single(f => f.FieldKey == "on_hand").Id;
         Assert.Equal([new LinkedColumn(product, onHand)], items.LinkedColumns);
@@ -102,8 +102,8 @@ public sealed class InventoryTemplateTests
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asWarehouse.QueryListAsync(shippingPage.Id, items.Id, new(todayPending.Id), default))).Code);
         // 第二張今天的單有碳粉匣 3 個，庫存只有 2 個（出貨頁會標紅）。
         var tonerOrder = await asShipping.QueryListAsync(shippingPage.Id, items.Id, new(todoRows[2].Id), default);
-        var tonerLine = tonerOrder.Items.Single(r => r.Lookups!["product_name"] == "碳粉匣");
         var toner = all.Single(r => r.Data.GetProperty("product_name").GetString() == "碳粉匣");
+        var tonerLine = tonerOrder.Items.Single(r => r.Data.GetProperty("product_id").GetString() == toner.Id.ToString("D"));
         Assert.True(N(tonerLine, "quantity") > N(toner, "on_hand"));
         // 標紅由後端算：這張單只有碳粉匣那一列，標的是數量欄。
         Assert.Equal(1, tonerOrder.Flags!.Count);
@@ -192,6 +192,14 @@ public sealed class InventoryTemplateTests
         Assert.Equal(2, progress.Flags!.Count);
         Assert.Equal("page_forbidden", (await Assert.ThrowsAsync<ForbiddenException>(() => asSales.ComputePageAsync(pages["老闆頁"].Id, default))).Code);
 
+        // 出貨頁：四張卡；要出貨的單逾期的日期與庫存不夠出標紅。
+        var asShipper = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["出貨"]));
+        var shippingCards = await CardsAsync(asShipper, pages["出貨頁"]);
+        Assert.Equal((3L, 1L, 1L, 2L), (shippingCards["要出貨"]!.Value, shippingCards["庫存不夠出"]!.Value, shippingCards["延遲"]!.Value, shippingCards["今天已出"]!.Value));
+        var todo = pages["出貨頁"].Widgets.Single(w => w.Title == "要出貨的單");
+        var todoFlags = (await asShipper.QueryListAsync(pages["出貨頁"].Id, todo.Id, new(), default)).Flags!;
+        Assert.Equal(2, todoFlags.Count);
+
         // 老闆：本月出貨金額（已出貨、出貨日期 ≥ 本月 1 日的金額合計）、延遲、缺貨品項、今天的異常。
         var asBoss = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["老闆"]));
         var boss = pages["老闆頁"];
@@ -212,11 +220,23 @@ public sealed class InventoryTemplateTests
         Assert.True(expected > 0);
         var bossCards = await CardsAsync(asBoss, boss);
         Assert.Equal((1L, 2L), (bossCards["延遲出貨"]!.Value, bossCards["缺貨品項"]!.Value));
-        Assert.Equal(2, (await asBoss.QueryListAsync(boss.Id, boss.Widgets.Single(w => w.Type == "list").Id, new(), default)).TotalCount);
+        Assert.Equal(2, (await asBoss.QueryListAsync(boss.Id, boss.Widgets.Single(w => w.Title == "庫存不夠出的單").Id, new(), default)).TotalCount);
+        // 近 6 個月出貨金額：依月份由舊到新，6 組，本月那組等於本月出貨金額。
+        var trend = boss.Widgets.Single(w => w.Type == "bar");
+        Assert.Equal("month", trend.GroupBy);
+        var months = bossNumbers.Single(n => n.WidgetId == trend.Id).Groups!;
+        Assert.Equal(6, months.Count);
+        Assert.Equal(months.Select(g => g.Key).Order(StringComparer.Ordinal), months.Select(g => g.Key));
+        Assert.Equal(expected, months[^1].Value);
+        Assert.Equal(monthStart[..7], months[^1].Key);
 
         // 倉管：今天要進 1、今天要出 3（含逾期）、快沒了 3、逾期未到 1。
         var asWarehouse = TemplateCenterTests.Pages(db, tenant, FixedViewer.Member(roles["倉管"]));
         var warehouse = pages["倉管頁"];
+        // 快沒了：還沒叫貨的排前面，已叫的（便利貼已叫 30）排後面。
+        var restockRows = (await asWarehouse.QueryListAsync(warehouse.Id, warehouse.Widgets.Single(w => w.Title == "快沒了" && w.Type == "list").Id, new(), default)).Items;
+        Assert.Equal("便利貼", restockRows[^1].Data.GetProperty("product_name").GetString());
+        Assert.Equal(5, warehouse.Widgets.Single(w => w.Title.StartsWith("最近出貨", StringComparison.Ordinal)).RowLimit);
         var cards = await CardsAsync(asWarehouse, warehouse);
         Assert.Equal((1L, 3L, 3L, 1L), (cards["今天要進"]!.Value, cards["今天要出"]!.Value, cards["快沒了"]!.Value, cards["逾期未到"]!.Value));
         Assert.Equal(["quarter", "quarter", "quarter", "quarter"], warehouse.Widgets.Take(4).Select(w => w.Size));

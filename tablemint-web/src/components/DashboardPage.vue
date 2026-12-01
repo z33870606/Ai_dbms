@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api } from '../api';
 import { canBuild, canManageSchema, confirmAction, showToast, store } from '../store';
 import { fetchRecordNames } from '../linkNames';
@@ -62,6 +62,10 @@ async function load() {
 watch(() => props.pageId, () => { selection.value = {}; listRows.value = {}; editorTarget.value = null; renaming.value = false; load(); }, { immediate: true });
 // 在別處（詳情面板）改了資料，清單與數字跟著重讀。
 watch(() => store.linkedRevision, () => { revision.value++; });
+// 使用時不放「重新整理」：切回這個分頁（例如在別的視窗改過資料）就自動重讀數字與清單。
+function refreshWhenVisible() { if (document.visibilityState === 'visible') revision.value++; }
+onMounted(() => document.addEventListener('visibilitychange', refreshWhenVisible));
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', refreshWhenVisible));
 
 let seq = 0;
 // 數字卡與長條圖：後端依保存的頁面計算（先檢查這個人看得到這頁）；清單與明細自己讀。
@@ -153,14 +157,20 @@ function openCard(widget) {
   cardList.value = { ...widget, type: 'list', visibleFieldIds: cardColumns(widget, tableOf(widget.tableId)), linkedColumns: [], labels: [], highlights: [], followWidgetId: null, followFieldId: null };
 }
 // 清單標紅的筆數（後端對全部資料算，例如品項數量比庫存多；null＝讀取中、too_many＝資料太多、error＝讀取失敗）。明細上的按鈕按下前提醒。
-const flagged = ref({});
+const flagged = ref({}), flagDetails = ref({});
 function detailWarning(widget) {
   if (!widget.followWidgetId) return '';
   const state = w => flagged.value[w.id];
   const lists = widgets.value.filter(w => w.type === 'list' && w.id !== widget.id && w.followWidgetId === widget.followWidgetId
     && (state(w) === null || typeof state(w) === 'string' || state(w) > 0));
   const text = { too_many: '資料太多，無法計算標紅', error: '讀取失敗' };
-  return lists.map(w => state(w) === null ? `「${w.title}」還在讀取` : text[state(w)] ? `「${w.title}」${text[state(w)]}` : `「${w.title}」有 ${state(w)} 項標紅`).join('、');
+  // 白話寫出哪一項有問題（例如「碳粉匣 數量 3、庫存 2」）；這一頁看不到的其他列只說還有幾項。
+  const plain = w => {
+    const details = flagDetails.value[w.id] || [];
+    if (!details.length) return `「${w.title}」有 ${state(w)} 項要注意`;
+    return details.join('；') + (state(w) > details.length ? `，另有 ${state(w) - details.length} 項` : '');
+  };
+  return lists.map(w => state(w) === null ? `「${w.title}」還在讀取` : text[state(w)] ? `「${w.title}」${text[state(w)]}` : plain(w)).join('；');
 }
 
 // ---- 直接保存 ----
@@ -277,7 +287,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
               <option v-for="role in store.jobRoles" :key="role.id" :value="role.id">以「{{ role.name }}」預覽</option>
             </select>
           </label>
-          <button type="button" class="btn btn-outline-secondary" :disabled="loading || computing" @click="revision++">{{ computing ? '計算中…' : '重新整理' }}</button>
+          <button v-if="canManage" type="button" class="btn btn-outline-secondary" :disabled="loading || computing" @click="revision++">{{ computing ? '計算中…' : '重新整理' }}</button>
           <button v-if="!canManage && canBuild()" type="button" class="btn btn-outline-secondary" @click="emit('edit')"><AppIcon name="pencil" /> 編輯這一頁</button>
           <template v-if="canManage">
             <button type="button" class="btn btn-mint" :disabled="saving || widgets.length >= MAX_WIDGETS || !store.tables.length" @click="editorTarget = { widget: null }">＋ 新增區塊</button>
@@ -326,7 +336,7 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
             <p v-if="widgetProblem(widget, store.tables)" class="dash-state dash-error" role="alert">{{ widgetProblem(widget, store.tables) }}</p>
             <ListBlock v-else-if="widget.type === 'list'" :page-id="page.id" :widget="widget" :table="tableOf(widget.tableId)"
               :following="!!widget.followWidgetId" :follow-record-id="followRecord(widget)" :selected-id="selection[widget.id] || ''" :revision="revision"
-              :busy-id="rowBusy" @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" @flagged="flagged = { ...flagged, [widget.id]: $event }"
+              :busy-id="rowBusy" @select="select(widget, $event)" @open="openRecord(widget, $event)" @loaded="loaded(widget, $event)" @flagged="flagged = { ...flagged, [widget.id]: $event }" @flag-details="flagDetails = { ...flagDetails, [widget.id]: $event }"
               @action="runRowAction(widget, $event)" />
             <DetailBlock v-else :ref="el => el ? detailRefs.set(widget.id, el) : detailRefs.delete(widget.id)" :page-id="page.id" :widget="widget" :editing="canManage"
               :table-id="widget.tableId" :record-id="detailRecord(widget)" :empty-text="detailEmpty(widget)" :warning="detailWarning(widget)" :revision="revision"

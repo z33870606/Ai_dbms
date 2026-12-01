@@ -126,10 +126,12 @@ public sealed record TemplateWidget(
     string? Source = null,
     string? Unit = null,
     bool Newest = false,
-    string? Empty = null);
+    string? Empty = null,
+    string? GroupBy = null,
+    int? Limit = null);
 
 /// <summary>清單標色：欄（代號，連結帶來的寫「連結欄/對方欄位」）大於或小於固定數字或另一欄。</summary>
-public sealed record TemplateHighlight(string Column, string Operator, decimal? Threshold = null, string? Compare = null);
+public sealed record TemplateHighlight(string Column, string Operator, decimal? Threshold = null, string? Compare = null, bool Today = false);
 
 /// <summary>
 /// 按鈕：把本表的單選欄 <paramref name="Field"/> 改成選項 <paramref name="Value"/>；
