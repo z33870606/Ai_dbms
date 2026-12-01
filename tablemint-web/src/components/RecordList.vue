@@ -7,7 +7,7 @@ import { allocateFieldKey, canEditRecords, canManageSchema, confirmAction, displ
 import { fixedNumber } from '../fieldTypes';
 import { listWorkspaceTables, subtablesOf } from '../subtables';
 import { fieldSource } from '../fieldSource';
-import { cellText, summaryFields, toggleSummary } from '../dataArea';
+import { cellText, newestSort, summaryFields, toggleSummary } from '../dataArea';
 import DataGrid from './DataGrid.vue';
 import GridFormulaBar from './GridFormulaBar.vue';
 import GridSourceBar from './GridSourceBar.vue';
@@ -55,7 +55,7 @@ function openGroup(field) {
   groupStart.value = numeric ? { sumId: field.id, groupId: firstGroup?.id || '' } : { sumId: '', groupId: field?.id || firstGroup?.id || '' };
 }
 watch(() => props.table.id, () => { groupStart.value = null; });
-watch(() => props.mode, mode => { if (mode === 'grid') loadTotals(); });
+watch(() => props.mode, () => { page.value = 1; load(); });
 // 只換了欄位順序或顯示欄位時不重讀資料（拖拉表頭不會閃一下「正在讀取」）。
 function applyView(definition) {
   const query = d => JSON.stringify(d ? { ...d, visibleFieldIds: undefined } : null);
@@ -287,7 +287,7 @@ const summary = computed(() => summaryFields(props.table));
 const summaryIds = computed(() => props.table.summaryFieldIds?.length ? props.table.summaryFieldIds : summary.value.map(field => field.id));
 async function toggleSummaryField(field) {
   const next = toggleSummary(props.table, field.id);
-  if (!next) { showToast('清單最多顯示 4 個摘要欄位，先拿掉一個。', 'error'); return; }
+  if (!next) { showToast('清單最多顯示 8 個摘要欄位，先拿掉一個。', 'error'); return; }
   try {
     const table = await api(`/api/tables/${props.table.id}`, { method: 'PATCH', body: { expectedVersion: props.table.version, summaryFieldIds: next } });
     emit('table-updated', table);
@@ -346,9 +346,12 @@ async function load() {
       sortDirection: 'ascending',
     };
     let result;
-    if (viewDefinition.value || searchText.value) {
+    // 清單頁沒有自己排序時，有日期的表依日期新的在前，其餘依建立時間新的在前（格線維持建立順序）。
+    const listDefault = props.mode === 'list' && !viewDefinition.value?.sorts?.length;
+    if (viewDefinition.value || searchText.value || listDefault) {
       const definition = viewDefinition.value ? JSON.parse(JSON.stringify(viewDefinition.value)) : {};
       if (searchText.value) definition.search = searchText.value;
+      if (listDefault) { definition.sorts = newestSort(props.table); definition.newestFirst = true; }
       result = await api(`/api/tables/${props.table.id}/records/query`, { method: 'POST', body: { definition, page: page.value, pageSize } });
     } else result = await api(`/api/tables/${props.table.id}/records?${buildQuery(query)}`);
     if (seq !== loadSeq) return;

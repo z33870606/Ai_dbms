@@ -117,7 +117,7 @@ onMounted(load);
         <ul><li v-for="(failure, index) in failures" :key="index">{{ Object.values(failure.data).join(' · ') }}：{{ failure.error }}</li></ul>
         <button type="button" class="btn btn-outline-secondary" :disabled="busy" @click="retryChildren">重試未儲存的子表格資料</button>
       </section>
-      <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy" :simple="simple"
+      <RecordForm v-if="table" ref="form" :table="table" :record="record" :readonly="!canEditRecords() || conflict" :busy="busy" :simple="simple" :compact-calc="!simple"
 
         @save="save" @synced="synced" @schema-changed="table = $event" @open-source="emit('open-source', $event)" @close="emit('close')" />
       <RecordHistory v-if="table && record" :table="table" :record="record" />

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cellText, dataDirectory, neighbour, summaryFields, toggleSummary } from './dataArea.js';
+import { cellText, dataDirectory, neighbour, newestSort, summaryFields, toggleSummary } from './dataArea.js';
 
 const link = (id, target, isDetail = false) => ({ id, fieldKey: id, type: 'link', linkedTableId: target, isDetail, isActive: true });
 const text = (id, extra = {}) => ({ id, fieldKey: id, label: id, type: 'text', isActive: true, ...extra });
@@ -23,7 +23,7 @@ test('the directory nests detail tables under their main table and groups shared
   assert.deepEqual(dataDirectory([]), []);
 });
 
-test('the list shows the chosen summary fields or picks required, date and status fields', () => {
+test('the list shows the chosen summary fields or picks the first link, required, date, status and number fields', () => {
   const table = { displayFieldId: 'no', fields: [
     { id: 'no', fieldKey: 'no', type: 'text', isActive: true, position: 0 },
     { id: 'memo', fieldKey: 'memo', type: 'text', isActive: true, position: 1 },
@@ -33,12 +33,18 @@ test('the list shows the chosen summary fields or picks required, date and statu
     { id: 'qty', fieldKey: 'qty', type: 'number', required: true, isActive: true, position: 5 },
     { id: 'old', fieldKey: 'old', type: 'date', isActive: false, position: 6 },
   ] };
-  assert.deepEqual(summaryFields(table).map(f => f.id), ['date', 'status', 'qty']);
+  assert.deepEqual(summaryFields(table).map(f => f.id), ['cus', 'date', 'status', 'qty']);
   assert.deepEqual(summaryFields({ ...table, summaryFieldIds: ['memo', 'no', 'old', 'qty'] }).map(f => f.id), ['memo', 'qty']);
-  // 勾選：加在後面、再按一次拿掉；最多 4 個。
-  assert.deepEqual(toggleSummary(table, 'memo'), ['date', 'status', 'qty', 'memo']);
-  assert.deepEqual(toggleSummary(table, 'status'), ['date', 'qty']);
-  assert.equal(toggleSummary({ ...table, summaryFieldIds: ['memo', 'date', 'status', 'qty'] }, 'cus'), null);
+  // 勾選：加在後面、再按一次拿掉；最多 8 個。
+  assert.deepEqual(toggleSummary(table, 'memo'), ['cus', 'date', 'status', 'qty', 'memo']);
+  assert.deepEqual(toggleSummary(table, 'status'), ['cus', 'date', 'qty']);
+  const many = { ...table, fields: [...table.fields, ...'abcdefgh'.split('').map((id, i) => ({ id, fieldKey: id, type: 'text', isActive: true, position: 10 + i }))] };
+  assert.equal(toggleSummary({ ...many, summaryFieldIds: 'abcdefgh'.split('') }, 'cus'), null);
+  // 自動挑最多 7 個；清單頁預設依必填的日期欄新的在前，沒有日期欄就不排。
+  const wide = { fields: ['n', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((id, i) => ({ id, fieldKey: id, type: i ? 'number' : 'text', isActive: true, position: i })) };
+  assert.equal(summaryFields(wide).length, 7);
+  assert.deepEqual(newestSort(table), [{ fieldId: 'date', direction: 'desc' }]);
+  assert.deepEqual(newestSort(wide), []);
 });
 
 test('list cells show option names, link names and fixed decimals', () => {

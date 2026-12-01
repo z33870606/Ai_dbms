@@ -39,7 +39,7 @@ public sealed class TableSettingsTests
             AddFieldRequest.Text("name", "名稱", false, 1),
             AddFieldRequest.Date("due", "日期", false, 1),
             AddFieldRequest.Number("qty", "數量", false, 1, NumberMode.Integer),
-            AddFieldRequest.Text("a", "A", false, 1), AddFieldRequest.Text("b", "B", false, 1), AddFieldRequest.Text("c", "C", false, 1)]));
+            .. "abcdefg".Select(c => AddFieldRequest.Text(c.ToString(), c.ToString().ToUpperInvariant(), false, 1))]));
         var ids = table.Fields.Select(f => f.Id).ToArray();
         Assert.Empty(table.SummaryFieldIds!);
 
@@ -48,8 +48,10 @@ public sealed class TableSettingsTests
         Assert.Equal([ids[2], ids[1]], updated.SummaryFieldIds);
         Assert.Equal([ids[2], ids[1]], (await tables.GetAsync(table.Id))!.SummaryFieldIds);
 
-        // 最多 4 個、不重複、必須是這張表啟用中的欄位。
+        // 最多 8 個、不重複、必須是這張表啟用中的欄位。
         await Assert.ThrowsAsync<RequestValidationException>(() => tables.UpdateAsync(table.Id, new(null, updated.Version, SummaryFieldIds: ids[1..])));
+        Assert.Equal(8, (await tables.UpdateAsync(table.Id, new(null, updated.Version, SummaryFieldIds: ids[1..9]))).SummaryFieldIds!.Count);
+        updated = (await tables.GetAsync(table.Id))!;
         await Assert.ThrowsAsync<RequestValidationException>(() => tables.UpdateAsync(table.Id, new(null, updated.Version, SummaryFieldIds: [ids[1], ids[1]])));
         await Assert.ThrowsAsync<RequestValidationException>(() => tables.UpdateAsync(table.Id, new(null, updated.Version, SummaryFieldIds: [Guid.NewGuid()])));
         var cleared = await tables.UpdateAsync(table.Id, new(null, updated.Version, SummaryFieldIds: []));

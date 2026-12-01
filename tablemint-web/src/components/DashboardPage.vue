@@ -11,7 +11,6 @@ import ListBlock from './ListBlock.vue';
 import AppIcon from './AppIcon.vue';
 import DetailBlock from './DetailBlock.vue';
 import ModalDialog from './ModalDialog.vue';
-import SidePanel from './SidePanel.vue';
 
 // 一個頁面：由區塊組成（數字卡、長條圖、清單、明細）。清單點一筆，跟著它的明細與清單就換成那筆的資料。
 // 使用時（所有人，含管理者）只有區塊本身；管理者按「編輯這一頁」進建置，才出現新增區塊、給誰看、區塊的條件說明與調整按鈕。
@@ -115,12 +114,15 @@ function loaded(widget, items) {
   selection.value = { ...selection.value, [widget.id]: items[0]?.id || '' };
 }
 function openRecord(widget, recordId) { emit('open-record', { tableId: widget.tableId, recordId }); }
-// 數字卡的清單欄位：名稱欄（第一欄）、條件用到的欄、計算的欄；不到 3 欄再補前面的欄位。
+// 數字卡展開的清單欄位，照卡片的用途挑：名稱欄、第一個連結欄（例如延遲出貨的客戶）、第一個日期欄、
+// 條件用到的欄、計算的欄；不到 3 欄再補前面的欄位，最多 6 欄。
 function cardColumns(widget, table) {
-  const active = (table?.fields || []).filter(f => f.isActive);
-  const ids = new Set([active[0]?.id, ...(widget.filters || []).map(f => f.fieldId), widget.valueFieldId].filter(id => id && active.some(f => f.id === id)));
+  const active = (table?.fields || []).filter(f => f.isActive).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const firstOf = type => active.find(f => f.type === type)?.id;
+  const ids = new Set([active[0]?.id, firstOf('link'), firstOf('date'), ...(widget.filters || []).map(f => f.fieldId), widget.valueFieldId]
+    .filter(id => id && active.some(f => f.id === id)));
   for (const field of active) { if (ids.size >= 3) break; ids.add(field.id); }
-  return [...ids].slice(0, 8);
+  return [...ids].slice(0, 6);
 }
 // 清單每一列的按鈕（例如「入庫」）：同摘要上的按鈕，後端照保存的設定改這一列或新增一筆。
 const rowBusy = ref('');
@@ -138,10 +140,16 @@ async function runRowAction(widget, { record, action }) {
     if (caught.body?.code === 'record_version_conflict') revision.value++;
   } finally { rowBusy.value = ''; }
 }
-// 點數字卡：收件匣來源打開收件匣；資料表來源在旁邊列出同條件的資料（後端 widgets/{id}/records，篩選、分頁、筆數都在後端）。
-const cardList = ref(null);
+// 點數字卡：收件匣來源打開收件匣；資料表來源在頁面裡展開同條件的資料（2026-12-01 不開側欄），
+// 放在這排數字卡的後面（後端 widgets/{id}/records，篩選、分頁、筆數都在後端）；再點一次或「收起」關掉。
+const cardList = ref(null), cardListAfter = ref('');
 function openCard(widget) {
   if (widget.source === 'inbox') { emit('open-inbox'); return; }
+  if (cardList.value?.id === widget.id) { cardList.value = null; return; }
+  const list = widgets.value, start = list.findIndex(w => w.id === widget.id);
+  let end = start;
+  while (end + 1 < list.length && ['kpi', 'bar'].includes(list[end + 1].type)) end++;
+  cardListAfter.value = list[end].id;
   cardList.value = { ...widget, type: 'list', visibleFieldIds: cardColumns(widget, tableOf(widget.tableId)), linkedColumns: [], labels: [], highlights: [], followWidgetId: null, followFieldId: null };
 }
 // 清單標紅的筆數（後端對全部資料算，例如品項數量比庫存多；null＝讀取中、too_many＝資料太多、error＝讀取失敗）。明細上的按鈕按下前提醒。
@@ -325,6 +333,14 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
               @changed="revision++" @open-source="emit('open-record', $event)" @open-record="emit('open-record', $event)" />
 
           </article>
+          <article v-if="cardList && cardListAfter === widget.id" class="dash-card dash-block dash-large dash-card-list" :aria-label="`${cardList.title}的資料`">
+            <header class="dash-card-head">
+              <h3>{{ cardList.title }}</h3>
+              <button type="button" class="btn btn-sm btn-light" @click="cardList = null">收起</button>
+            </header>
+            <ListBlock :page-id="page.id" :widget="cardList" :table="tableOf(cardList.tableId)" :revision="revision"
+              @select="openRecord(cardList, $event)" @open="openRecord(cardList, $event)" />
+          </article>
         </template>
       </div>
     </template>
@@ -332,10 +348,6 @@ defineExpose({ hasDraft: () => anyDetail('hasDraft'), isBusy: () => saving.value
     <DashboardWidgetEditor v-if="editorTarget" :widget="editorTarget.widget" :widgets="widgets" :saving="saving"
       :default-table-id="widgets.at(-1)?.tableId || ''" @apply="saveWidget" @close="editorTarget = null" />
 
-    <SidePanel v-if="cardList" :title="cardList.title" wide @close="cardList = null">
-      <ListBlock :page-id="page.id" :widget="cardList" :table="tableOf(cardList.tableId)" :revision="revision"
-        @select="openRecord(cardList, $event)" @open="openRecord(cardList, $event)" />
-    </SidePanel>
 
     <ModalDialog v-if="rolesOpen" title="誰看得到這個頁面" @close="rolesOpen = false">
       <form @submit.prevent="saveRoles">

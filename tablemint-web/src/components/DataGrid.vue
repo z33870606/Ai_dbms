@@ -806,7 +806,7 @@ function cellClass(row, col) {
         <hr class="grid-menu-sep">
         <button type="button" role="menuitem" @click="chooseColumn('settings')"><AppIcon name="pencil" :size="14" /> {{ columnMenu.field.type === 'formula' && columnMenu.field.expression ? '修改算式' : '欄位設定（名稱、類型、規則）' }}</button>
         <button v-if="canBeName(columnMenu.field)" type="button" role="menuitem" @click="chooseColumn('name')"><AppIcon name="star" :size="14" /> 設為名稱欄<small>別的表連到這裡時顯示這欄</small></button>
-        <button v-if="columnMenu.field.id !== nameFieldId" type="button" role="menuitem" @click="chooseColumn('summary')"><AppIcon name="check" :size="14" /> {{ summaryIds.includes(columnMenu.field.id) ? '不顯示在清單' : '顯示在清單' }}<small>清單＋表單的左欄，名稱後面最多 4 欄</small></button>
+        <button v-if="columnMenu.field.id !== nameFieldId" type="button" role="menuitem" @click="chooseColumn('summary')"><AppIcon name="check" :size="14" /> {{ summaryIds.includes(columnMenu.field.id) ? '不顯示在清單' : '顯示在清單' }}<small>清單頁在名稱後面顯示，最多 8 欄</small></button>
         <button v-if="['number', 'formula'].includes(columnMenu.field.type)" type="button" role="menuitem" @click="chooseColumn('total')">{{ hiddenTotals.includes(columnMenu.field.id) ? '顯示合計' : '不顯示合計' }}</button>
         <button type="button" role="menuitem" class="text-danger" @click="chooseColumn('delete')"><AppIcon name="trash" :size="14" /> 刪除欄位</button>
       </template>

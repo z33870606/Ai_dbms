@@ -109,8 +109,8 @@ public sealed class TableManagement
         return tenantTables.Select(ToView).ToArray();
     }
 
-    /// <summary>資料區清單的摘要欄位上限（加上名稱欄共 5 欄）。</summary>
-    public const int MaxSummaryFields = 4;
+    /// <summary>資料區清單頁的摘要欄位上限（加上名稱欄共 9 欄）。</summary>
+    public const int MaxSummaryFields = 8;
 
     public async Task<TableView> UpdateAsync(
         Guid tableId,

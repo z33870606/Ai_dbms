@@ -17,7 +17,8 @@ public static partial class TemplateCatalog
         var received = new TemplateFilter("po_status", "eq", "received");
         var pending = new TemplateFilter("ship_status", "eq", "pending");
         var poPending = new TemplateFilter("po_status", "eq", "pending");
-        // 缺貨（2026-12-01 確認）＝這一行商品的可出貨是負的（全部未出的單加起來比現有庫存多），畫面寫「庫存不夠出」；
+        // 缺貨（2026-12-01 確認）＝還沒出貨的單裡，這一行商品的可出貨是負的（全部未出的單加起來比現有庫存多），畫面寫「庫存不夠出」；
+        // 已出貨、已取消的單不算。
         // 出貨頁的標紅是另一件事：這一行數量比現有庫存多。
         var short_ = new TemplateFilter("product_available", "lt", 0);
         return new(
@@ -82,7 +83,7 @@ public static partial class TemplateCatalog
                     Lookup("customer_address", "送貨地址", "customer_id", "address"),
                     Of(Select("status", "狀態", true, ("pending", "待出貨"), ("shipped", "已出貨"), ("cancelled", "已取消"))),
                     Rollup("item_count", "品項數", "lines", "shipment_id", "shipment_id"),
-                    Rollup("short_items", "庫存不夠出的品項", "lines", "shipment_id", "shipment_id", new(Filters: [short_])),
+                    Rollup("short_items", "庫存不夠出的品項", "lines", "shipment_id", "shipment_id", new(Filters: [short_, pending])),
                     Rollup("amount", "金額 (NT$)", "lines", "shipment_id", "amount"),
                 ]),
                 new("lines", "出貨明細",
@@ -164,6 +165,14 @@ public static partial class TemplateCatalog
                     new("shipments", "kpi", "今天要出", Filters: [new("status", "eq", "pending"), new("ship_date", "lte", "today")], Size: "quarter", Unit: "張出貨單（含逾期）"),
                     new("products", "kpi", "快沒了", Filters: [new("shortage", "gt", 0)], Size: "quarter", Alert: true, Unit: "項低於最低庫存"),
                     new("purchases", "kpi", "逾期未到", Filters: [new("status", "eq", "pending"), new("expected_date", "lt", "today")], Size: "quarter", Alert: true, Unit: "張進貨單過了預計到貨日"),
+                    new("purchases", "list", "今天要進", Filters: [new("status", "eq", "pending"), new("expected_date", "eq", "today")], Size: "medium",
+                        Sorts: [new("po_no")], Columns: ["po_no", "supplier_id", "item_count"],
+                        Labels: new Dictionary<string, string> { ["po_no"] = "單號", ["item_count"] = "品項" },
+                        Actions: [new("入庫", "status", "received")], Empty: "今天沒有要進的貨"),
+                    new("purchases", "list", "逾期未到", Filters: [new("status", "eq", "pending"), new("expected_date", "lt", "today")], Size: "medium",
+                        Sorts: [new("expected_date")], Columns: ["po_no", "supplier_id", "supplier_phone", "expected_date"],
+                        Labels: new Dictionary<string, string> { ["po_no"] = "單號", ["supplier_phone"] = "電話", ["expected_date"] = "預計到貨" },
+                        Actions: [new("入庫", "status", "received")], Empty: "沒有逾期未到的進貨"),
                     new("products", "list", "快沒了", Filters: [new("shortage", "gt", 0)], Size: "wide", Key: "restock",
                         Sorts: [new("days_left"), new("shortage", "desc")], Columns: ["product_name", "on_hand", "available", "reorder_point", "days_left"],
                         Labels: new Dictionary<string, string> { ["product_name"] = "商品", ["reorder_point"] = "最低庫存", ["days_left"] = "還能撐（天）" },
@@ -184,14 +193,6 @@ public static partial class TemplateCatalog
                         Columns: ["purchase_id", "po_expected", "po_status", "quantity"],
                         Labels: new Dictionary<string, string> { ["purchase_id"] = "進貨單", ["po_expected"] = "預計到貨", ["po_status"] = "狀態" },
                         Empty: "這樣商品還沒有進貨紀錄"),
-                    new("purchases", "list", "今天要進", Filters: [new("status", "eq", "pending"), new("expected_date", "eq", "today")], Size: "medium",
-                        Sorts: [new("po_no")], Columns: ["po_no", "supplier_id", "item_count"],
-                        Labels: new Dictionary<string, string> { ["po_no"] = "單號", ["item_count"] = "品項" },
-                        Actions: [new("入庫", "status", "received")], Empty: "今天沒有要進的貨"),
-                    new("purchases", "list", "逾期未到", Filters: [new("status", "eq", "pending"), new("expected_date", "lt", "today")], Size: "medium",
-                        Sorts: [new("expected_date")], Columns: ["po_no", "supplier_id", "supplier_phone", "expected_date"],
-                        Labels: new Dictionary<string, string> { ["po_no"] = "單號", ["supplier_phone"] = "電話", ["expected_date"] = "預計到貨" },
-                        Actions: [new("入庫", "status", "received")], Empty: "沒有逾期未到的進貨"),
                 ]),
                 // 出貨人員的工作：今天要出哪幾張 → 這張出什麼 → 夠不夠 → 出完標記。
                 // 左邊是要出的單（今天與逾期的待出貨；已出貨的另外列），右邊是選中那張的撿貨單與品項，數量比庫存多的標紅。

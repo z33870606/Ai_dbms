@@ -3,8 +3,9 @@ import { tableTree } from './tableRelations.js';
 import { displayFieldOf } from './recordNames.js';
 import { fixedNumber } from './fieldTypes.js';
 
-/** 清單在名稱欄後面最多幾個摘要欄位（加上名稱共 5 欄，與後端 MaxSummaryFields 相同）。 */
-export const MAX_SUMMARY_FIELDS = 4;
+/** 清單在名稱欄後面最多幾個摘要欄位（與後端 MaxSummaryFields 相同）；自動挑最多 AUTO_SUMMARY_FIELDS 個。 */
+export const MAX_SUMMARY_FIELDS = 8;
+export const AUTO_SUMMARY_FIELDS = 7;
 
 /**
  * 樹狀目錄的分組：明細表（isDetail 連結）縮排在主表底下；被兩張以上的表參照、本身不是明細的表歸進「基本資料」。
@@ -33,9 +34,9 @@ export function dataDirectory(tables) {
   ].filter(group => group.rows.length);
 }
 
-const autoTypes = ['date', 'singleSelect'];
 /**
- * 左欄清單在名稱欄後面顯示的欄位：管理者勾選的（依順序），沒勾就自動挑必填、日期、單選（狀態）欄，最多 4 個。
+ * 清單頁在名稱欄後面顯示的欄位：管理者勾選的（依順序，最多 8 個）；沒勾就自動挑最多 7 個（2026-12-01）：
+ * 第一個連結欄（例如出貨單的客戶）、必填、日期、單選（狀態）、數字與計算欄，依表上的欄位順序排。
  */
 export function summaryFields(table) {
   const active = (table?.fields || []).filter(field => field.isActive);
@@ -43,8 +44,19 @@ export function summaryFields(table) {
   const chosen = (table?.summaryFieldIds || []).map(id => active.find(field => field.id === id)).filter(field => field && field.id !== name?.id);
   if (chosen.length) return chosen.slice(0, MAX_SUMMARY_FIELDS);
   const ordered = [...active].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).filter(field => field.id !== name?.id);
-  const picked = ordered.filter(field => (field.required && field.type !== 'link' && field.type !== 'lookup') || autoTypes.includes(field.type));
-  return picked.slice(0, MAX_SUMMARY_FIELDS);
+  const firstLink = ordered.find(field => field.type === 'link');
+  const rank = field => field === firstLink ? 0
+    : field.required && !['link', 'lookup'].includes(field.type) ? 1
+      : field.type === 'date' ? 2 : field.type === 'singleSelect' ? 3 : ['number', 'formula'].includes(field.type) ? 4 : 9;
+  const picked = ordered.filter(field => rank(field) < 9).sort((a, b) => rank(a) - rank(b)).slice(0, AUTO_SUMMARY_FIELDS);
+  return ordered.filter(field => picked.includes(field));
+}
+
+/** 清單頁預設的排序：有日期欄的表依第一個日期欄（必填的優先）新的在前；沒有就依建立時間新的在前。 */
+export function newestSort(table) {
+  const dates = (table?.fields || []).filter(field => field.isActive && field.type === 'date').sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+  const field = dates.find(item => item.required) || dates[0];
+  return field ? [{ fieldId: field.id, direction: 'desc' }] : [];
 }
 
 /** 清單一格的文字：單選顯示選項名稱、連結顯示對方名稱（labels：`${fieldKey}:${id}` → 名稱）、帶入用讀出的值、計算欄照小數位數。 */

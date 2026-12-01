@@ -18,6 +18,8 @@ const props = defineProps({
   preview: { type: Boolean, default: false },
   // 頁面上使用時的精簡版：算式點數字才出現，不列「連到這筆的…」清單（只留子表格）。
   simple: { type: Boolean, default: false },
+  // 計算欄縮成表單上方一行摘要（資料區與整頁的單筆，2026-12-01），點一個才出現怎麼算。
+  compactCalc: { type: Boolean, default: false },
 });
 const emit = defineEmits(['save', 'close', 'open-source', 'synced', 'schema-changed']);
 const subtableRefs = ref([]);
@@ -72,13 +74,17 @@ layout.value.forEach((item, index) => { if (!item.fieldId && item.collapsed) col
 function fieldsOfGroup(index) {
   return layout.value.filter((item, i) => item.fieldId && groups.value[i] === index);
 }
+const inStrip = item => props.compactCalc && item.field?.type === 'formula';
 function headingVisible(index) {
   const members = fieldsOfGroup(index);
-  return members.length === 0 ? !layout.value[index].visibleWhen : members.some(item => !hidden.value.has(item.fieldId));
+  return members.length === 0 ? !layout.value[index].visibleWhen : members.some(item => !hidden.value.has(item.fieldId) && !inStrip(item));
 }
 function fieldVisible(item, index) {
-  return !hidden.value.has(item.fieldId) && !collapsed[groups.value[index]];
+  return !hidden.value.has(item.fieldId) && !collapsed[groups.value[index]] && !inStrip(item);
 }
+// 一行摘要：版面上看得到的計算欄（依版面順序）；點一個展開它的算式，再點一次收起。
+const calcFields = computed(() => props.compactCalc ? layout.value.filter(item => item.field?.type === 'formula' && !hidden.value.has(item.fieldId)).map(item => item.field) : []);
+const openCalc = ref('');
 function toggleGroup(index) { collapsed[index] = !collapsed[index]; }
 /** 收合的群組裡有沒填的必填欄位時先展開並提示，否則瀏覽器無法檢查看不到的欄位。 */
 function expandMissingRequired() {
@@ -313,6 +319,13 @@ onBeforeUnmount(() => { clearTimeout(previewTimer); previewSeq++; lookupGenerati
   <form ref="formRef" class="record-fields" @submit.prevent="submit">
     <fieldset class="record-form-controls" :disabled="busy || preparing">
     <ApprovalPanel ref="approvalRef" v-if="record && !preview && (table.approvalEnabled || (record.approval?.state || 'draft') !== 'draft')" :table="table" :record="record" :dirty="hasDataDraft() || busy" @changed="syncRecord" />
+    <div v-if="calcFields.length" class="form-calc-strip wide" aria-label="計算結果">
+      <button v-for="field in calcFields" :key="field.id" type="button" class="form-calc" :class="{ open: openCalc === field.id }"
+        :aria-expanded="String(openCalc === field.id)" title="點一下看怎麼算" @click.prevent="openCalc = openCalc === field.id ? '' : field.id">
+        <span>{{ field.label }}</span><b>{{ fixedNumber(field, values[field.fieldKey]) || '—' }}</b>
+      </button>
+      <small v-if="openCalc && explanations[openCalc]" class="form-source form-calc-source">＝ {{ explanations[openCalc].text }}<template v-if="explanations[openCalc].steps"><br>{{ explanations[openCalc].steps }}</template></small>
+    </div>
     <template v-for="(item, index) in layout" :key="item.fieldId || `heading-${index}`">
     <h3 v-if="!item.fieldId && headingVisible(index)" class="wide h5 form-section-title">
       <button type="button" class="section-toggle" :class="{ closed: collapsed[index] }" :aria-expanded="String(!collapsed[index])" @click="toggleGroup(index)">{{ item.title }}</button>

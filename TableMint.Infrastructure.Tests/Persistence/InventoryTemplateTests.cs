@@ -204,6 +204,8 @@ public sealed class InventoryTemplateTests
             if (batch.Count == 0) break;
             allShipments.AddRange(batch);
         }
+        // 庫存不夠出只算還沒出貨的單：已出貨的單一律是 0。
+        Assert.All(allShipments, r => Assert.Equal(0m, N(r, "short_items")));
         var expected = allShipments.Where(r => string.CompareOrdinal(r.Data.GetProperty("ship_date").GetString(), monthStart) >= 0).Sum(r => N(r, "amount"));
         var bossNumbers = await asBoss.ComputePageAsync(boss.Id, default);
         Assert.Equal(expected, bossNumbers.Single(n => n.WidgetId == boss.Widgets[0].Id).Value);
