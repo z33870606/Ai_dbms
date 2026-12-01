@@ -135,6 +135,10 @@ test('compatible and mappingSources mirror the server rules', () => {
   assert.deepEqual(mappingSources(orders, by(ships, '工單')).map(s => s.value), ['value', 'record']);
   assert.deepEqual(mappingSources(orders, by(ships, '出貨日')).map(s => s.value), ['value', 'field', 'today']);
   assert.deepEqual(mappingSources(orders, by(ships, '數量')).map(s => s.value), ['value', 'field']);
+  // 同一條規則前面新增了某張表，連到那張表的連結欄可以「連到前面新增的那筆」（明細連到剛新增的單頭）。
+  const header = field('單頭', 'link', { linkedTableId: 'H' });
+  assert.deepEqual(mappingSources(orders, header, ['H']).map(s => s.value), ['value', 'created']);
+  assert.deepEqual(mappingSources(orders, header, ['Z']).map(s => s.value), ['value']);
   assert.deepEqual(sourceFieldsFor(orders, by(ships, '類型')).map(f => f.id), ['狀態', '標題']);
 });
 

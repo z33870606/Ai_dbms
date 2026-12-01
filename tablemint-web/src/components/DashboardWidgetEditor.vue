@@ -6,7 +6,7 @@ import { operators, operatorNames } from '../viewQuery';
 import LinkPicker from './LinkPicker.vue';
 import {
   actionFields, chartTypes, columnKey, defaultColumnLabel, detailLinks, filterFields, followLinks, groupFields, linkedChoices, linkedColumnDefs, listColumns, listEntries,
-  INBOX_SOURCE, MAX_UNIT, MONTH_START, MAX_ACTION_LABEL, MAX_ACTIONS, MAX_HIGHLIGHTS, MAX_LABEL, MAX_LINKED_COLUMNS, newId, newWidget, numericEntries, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
+  approvalStateNames, INBOX_SOURCE, MAX_UNIT, MONTH_START, MAX_ACTION_LABEL, MAX_ACTIONS, MAX_HIGHLIGHTS, MAX_LABEL, MAX_LINKED_COLUMNS, newId, newWidget, numericEntries, sizeNames, suggestTitle, TODAY, typeNames, valueFields, widgetPayload,
 } from '../dashboard';
 import SidePanel from './SidePanel.vue';
 import RuleValueInput from './RuleValueInput.vue';
@@ -27,7 +27,7 @@ const initial = copy
     detailMode: copy.type === 'detail' ? copy.detailMode || 'form' : null, labels: copy.labels || [],
     highlights: (copy.highlights || []).map(h => ({ ...h, threshold: h.threshold ?? '' })),
     actions: (copy.actions || []).map(a => a.kind === 'create' ? { ...a, create: { tableId: a.create?.tableId || '', values: (a.create?.values || []).map(m => ({ value: '', sourceFieldId: '', ...m })) } } : a),
-    source: copy.source || null, unit: copy.unit || '', newestFirst: !!copy.newestFirst, emptyText: copy.emptyText || '', rowLimit: copy.rowLimit || '', groupBy: copy.groupBy || null,
+    source: copy.source || null, unit: copy.unit || '', newestFirst: !!copy.newestFirst, emptyText: copy.emptyText || '', rowLimit: copy.rowLimit || '', groupBy: copy.groupBy || null, approvalStates: copy.approvalStates || [],
     // 已刪除的連結欄或對方欄位不留在草稿裡（畫面上也勾不掉它）。
     linkedColumns: linkedColumnDefs(copy, store.tables.find(t => t.id === copy.tableId), store.tables).map(d => ({ linkFieldId: d.link.id, fieldId: d.field.id })) }
   : newWidget('kpi', store.tables.find(t => t.id === props.defaultTableId) || store.tables[0]);
@@ -340,6 +340,13 @@ defineExpose({ requestClose });
             <button class="btn btn-outline-secondary flex-shrink-0 text-nowrap" type="button" :aria-label="`移除第 ${i + 1} 個條件`" @click="draft.filters.splice(i, 1)">移除</button>
           </div>
           <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="!fields.length || draft.filters.length >= 20" @click="draft.filters.push({ fieldId: fields[0].id, operator: 'eq', value: fields[0].type === 'date' ? TODAY : '' })">＋ 篩選</button>
+          <label v-if="table?.approvalEnabled && draft.type !== 'detail'" class="form-field mt-2">
+            <span>簽核狀態</span>
+            <select class="form-select w-auto" aria-label="簽核狀態" :value="draft.approvalStates?.[0] || ''" @change="draft.approvalStates = $event.target.value ? [$event.target.value] : []">
+              <option value="">不限</option>
+              <option v-for="(label, state) in approvalStateNames" :key="state" :value="state">{{ label }}</option>
+            </select>
+          </label>
         </fieldset>
 
         <template v-if="draft.type === 'list'">

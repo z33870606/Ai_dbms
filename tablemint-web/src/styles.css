@@ -1278,6 +1278,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .inbox-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .inbox-written li { display: flex; gap: 8px; align-items: center; }
 .inbox-rules { max-width: 960px; }
+.inbox-rules-summary { font-size: 15px; margin-bottom: 12px; padding: 8px 12px; border-radius: 8px; background: var(--mint-soft); }
+.inbox-rules-empty { padding: 4px 0; }
 @media (max-width: 900px) { .inbox-grid { grid-template-columns: minmax(0, 1fr); } }
 .history-source-link { margin-left: 4px; padding: 0; font-size: 12px; vertical-align: baseline; }
 
@@ -1377,3 +1379,25 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .reference-table { width: 100%; font-size: 13px; border-collapse: collapse; }
 .reference-table th { color: var(--muted); font-weight: 700; text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line); }
 .reference-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); }
+
+/* 流程圖（流程頁最上面，2026-12-01） */
+.flow-map { margin: 0 16px 8px; padding: 12px 14px; border: 1px solid var(--line, #dfe5e2); border-radius: 10px; background: var(--surface, #fff); }
+.flow-lanes { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.flow-lane { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.flow-lane-name { min-width: 72px; padding: 2px 6px; border: 0; border-radius: 6px; background: transparent; font-weight: 700; text-align: left; color: inherit; }
+.flow-lane.current .flow-lane-name { background: var(--mint-soft); color: var(--mint-dark); }
+.flow-lane-steps { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 0; }
+.flow-lane-steps li { display: flex; align-items: center; }
+.flow-lane-steps li + li::before { content: '→'; margin: 0 6px; color: #8a9a93; }
+.flow-node { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #cfd9d4; border-radius: 999px; background: #fff; color: inherit; font-size: 14px; }
+.flow-node.quiet { border-style: dashed; color: #5b6b64; }
+.flow-node.approval { border-color: #d9a441; background: #fff8e8; }
+.flow-node.open { outline: 2px solid var(--mint); outline-offset: 1px; }
+.flow-badge { padding: 0 6px; border-radius: 999px; background: var(--mint-soft); color: var(--mint-dark); font-size: 12px; }
+.flow-badge.approval { background: #fbe9c4; color: #7a5200; }
+.flow-badge.button { background: #e8eef9; color: #2c4a80; }
+.flow-badge.create { background: #f1ecf8; color: #5a3f86; }
+.flow-step-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid #e6ece9; }
+.flow-suggest-list { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 8px; }
+.flow-suggest-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border: 1px dashed #cfd9d4; border-radius: 8px; }
+.flow-suggest-list small { display: block; color: #5b6b64; }

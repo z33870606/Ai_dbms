@@ -150,7 +150,15 @@ public sealed record InboxAliasRuleView(
     string? ScopeLabel,
     DateTimeOffset CreatedAt,
     string? CreatedBy,
-    Guid? SourceItemId);
+    Guid? SourceItemId,
+    int Uses = 0,
+    DateTimeOffset? LastUsedAt = null);
+
+/// <summary>一條規則自動對上的次數：全部、最後一次（訊息的時間）、<c>since</c> 之後幾次。</summary>
+public sealed record InboxRuleUsage(Guid RuleId, int Uses, DateTimeOffset LastUsedAt, int Recent);
+
+/// <summary>說法規則頁上方的摘要：近 7 天有幾項提案靠規則自動對上（含之後被刪的規則）。</summary>
+public sealed record InboxRulesSummary(int MatchedThisWeek, int Rules);
 
 public sealed record SubmitInboxRequest(string? Source, string? Text);
 

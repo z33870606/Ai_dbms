@@ -51,6 +51,9 @@ public sealed class InboxController(InboxManagement inbox) : ControllerBase
     [HttpGet("rules"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     public async Task<IActionResult> Rules(CancellationToken token) => Ok(await inbox.ListRulesAsync(token));
 
+    [HttpGet("rules/summary"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
+    public async Task<IActionResult> RulesSummary(CancellationToken token) => Ok(await inbox.RulesSummaryAsync(token));
+
     [HttpDelete("rules/{id:guid}"), Authorize(Policy = AuthorizationPolicies.ManageSchema)]
     public async Task<IActionResult> DeleteRule(Guid id, CancellationToken token)
     {

@@ -28,7 +28,8 @@ public sealed record DashboardWidget(Guid Id, string Type, string Title, Guid Ta
     IReadOnlyList<LinkedColumn>? LinkedColumns = null, string? DetailMode = null,
     IReadOnlyList<ColumnLabel>? Labels = null, IReadOnlyList<ListHighlight>? Highlights = null,
     IReadOnlyList<BlockAction>? Actions = null, string? Source = null, string? Unit = null, bool? NewestFirst = null, string? EmptyText = null,
-    string? GroupBy = null, int? RowLimit = null);
+    string? GroupBy = null, int? RowLimit = null, IReadOnlyList<string>? ApprovalStates = null);
+// ApprovalStates：只算或只列這些簽核狀態的資料（draft／pending／approved／rejected），例如老闆頁「待我核准」＝pending；沒填就不限。
 public sealed record ColumnLabel(string Key, string Label);
 /// <param name="Operator">gt（大於）或 lt（小於）。</param>
 /// <param name="Threshold">和固定數字比；與 <paramref name="CompareKey"/> 二選一。</param>
@@ -236,7 +237,7 @@ public sealed class DashboardManagement(
                 return new ListBlockPage([], request.Page, request.PageSize, 0, widget.Highlights is { Count: > 0 } ? new ListFlags(new Dictionary<Guid, IReadOnlyList<string>>(), 0) : null);
             filters.Add(new ViewFilter(followField, "eq", JsonSerializer.SerializeToElement(selected.ToString("D"))));
         }
-        var definition = new ViewDefinition(filters, widget.Sorts, widget.VisibleFieldIds, NewestFirst: widget.Type == "list" && widget.NewestFirst == true);
+        var definition = new ViewDefinition(filters, widget.Sorts, widget.VisibleFieldIds, ApprovalStates: widget.ApprovalStates, NewestFirst: widget.Type == "list" && widget.NewestFirst == true);
         var page = await records.QueryViewAsync(widget.TableId, new ViewQueryRequest(definition, request.Page, request.PageSize), token);
         ListFlags? flags = null;
         if (widget.Highlights is { Count: > 0 })
@@ -409,13 +410,14 @@ public sealed class DashboardManagement(
                 : null;
             if (visible is { Length: 0 }) visible = null;
             if (summary && visible is null) throw Invalid("A summary shows at least one field.");
-            var listQuery = ViewQueryRules.Validate(table, new ViewDefinition(filters, sorts, visible));
+            var listQuery = ViewQueryRules.Validate(table, new ViewDefinition(filters, sorts, visible, ApprovalStates: widget.ApprovalStates));
             if (widget.FollowWidgetId is null && widget.FollowFieldId is not null) throw Invalid("A link filter needs a followed list.");
             var linked = widget.Type == "list" ? await ValidateLinkedColumnsAsync(table, widget.LinkedColumns, token) : null;
             var columns = await ColumnsAsync(table, visible, linked, token);
             return (widget with
             {
                 Title = title, Filters = filters, Sorts = sorts, VisibleFieldIds = visible, Metric = "count", Alert = null, LinkedColumns = linked,
+                ApprovalStates = widget.Type == "list" ? listQuery.ApprovalStates : (widget.ApprovalStates is { Count: > 0 } ? throw Invalid("A detail block only follows a list.") : null),
                 DetailMode = widget.Type == "detail" ? (summary ? "summary" : "form") : null,
                 Labels = ValidateLabels(widget.Labels, columns),
                 Highlights = widget.Type == "list" ? ValidateHighlights(widget.Highlights, columns) : null,
@@ -433,7 +435,7 @@ public sealed class DashboardManagement(
             throw Invalid("Charts do not list or follow records.");
         if (widget.DetailMode is not null || widget.Labels is { Count: > 0 } || widget.Highlights is { Count: > 0 } || widget.Actions is { Count: > 0 })
             throw Invalid("Charts do not have columns or buttons.");
-        var query = ViewQueryRules.Validate(table, new ViewDefinition(filters));
+        var query = ViewQueryRules.Validate(table, new ViewDefinition(filters, ApprovalStates: widget.ApprovalStates));
 
         string? valueKey = null;
         if (widget.Metric == "count")
@@ -468,7 +470,7 @@ public sealed class DashboardManagement(
         if (widget.Type != "kpi" && !string.IsNullOrWhiteSpace(widget.Unit)) throw Invalid("Only number cards have a unit.");
         return (widget with { Title = title, Filters = filters, Sorts = null, VisibleFieldIds = null, LinkedColumns = null, Alert = widget.Type == "kpi" && widget.Alert == true ? true : null,
             Unit = Unit(widget), NewestFirst = null, EmptyText = null, RowLimit = widget.RowLimit is null ? null : throw Invalid("Only lists show a few rows."),
-            GroupBy = groupBy }, table, query, valueKey, groupKey);
+            GroupBy = groupBy, ApprovalStates = query.ApprovalStates }, table, query, valueKey, groupKey);
     }
 
     // 區塊顯示的欄（Key → 是不是數字）：選定的欄位（沒選＝這張表全部啟用的欄位），加上連結帶來的欄位。

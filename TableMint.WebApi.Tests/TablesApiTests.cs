@@ -962,6 +962,11 @@ public sealed class TablesApiTests
         Assert.Equal(HttpStatusCode.Forbidden, (await editor.GetAsync("/api/inbox/rules")).StatusCode);
         var rules = await alice.GetFromJsonAsync<JsonElement>("/api/inbox/rules");
         var rule = Assert.Single(rules.EnumerateArray()).GetProperty("id").GetGuid();
+        Assert.Equal(0, rules[0].GetProperty("uses").GetInt32());
+        // 摘要也一樣只有管理者看得到。
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.GetAsync("/api/inbox/rules/summary")).StatusCode);
+        var summary = await alice.GetFromJsonAsync<JsonElement>("/api/inbox/rules/summary");
+        Assert.Equal((0, 1), (summary.GetProperty("matchedThisWeek").GetInt32(), summary.GetProperty("rules").GetInt32()));
         Assert.Equal(HttpStatusCode.Forbidden, (await editor.DeleteAsync($"/api/inbox/rules/{rule}")).StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, (await alice.DeleteAsync($"/api/inbox/rules/{rule}")).StatusCode);
         Assert.Empty((await alice.GetFromJsonAsync<JsonElement>("/api/inbox/rules")).EnumerateArray());

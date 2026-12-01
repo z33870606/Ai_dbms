@@ -124,14 +124,27 @@ public static partial class TemplateCatalog
                     Lookup("po_status", "進貨狀態", "purchase_id", "status"),
                     Lookup("po_expected", "預計到貨日", "purchase_id", "expected_date"),
                 ], HiddenTotals: ["unit_cost"]),
-                // 倉管在「快沒了」按「請購」建一筆（數量帶建議訂購），採購再依請購單開進貨單。
+                // 倉管在「快沒了」按「請購」建一筆（數量帶建議訂購、供應商帶主要供應商）並送審；老闆核准後，
+                // 規則自動建立進貨單（待到貨）與明細，並給倉管一筆「請準備收貨」待辦（2026-12-01 確認：簽核放在請購單）。
                 new("requests", "請購單",
                 [
                     Link("product_id", "商品", "products"),
                     Of(Int("quantity", "數量", true, 1)),
+                    Link("supplier_id", "供應商", "suppliers", required: false),
                     Of(Day("requested_on", "請購日期", true)),
                     Of(Select("status", "狀態", true, ("open", "待處理"), ("ordered", "已下單"))),
                     Of(Text("note", "備註", max: 200)),
+                ], Approval: true),
+                // 規則交給人的事（第三批第 15 項）：請購核准後「請準備收貨」。連到商品與數量（不連進貨單：
+                // 被一般連結參照的表會歸進「基本資料」，進貨單是每天的單據，要留在主要的表）。倉管頁列出待處理的，按「完成」。
+                new("todos", "待辦",
+                [
+                    Of(Text("task", "事項", true, 100)),
+                    Link("product_id", "商品", "products", required: false),
+                    Of(Int("quantity", "數量")),
+                    Of(Text("assignee", "給誰（職務）", max: 40)),
+                    Of(Day("created_on", "日期")),
+                    Of(Select("status", "狀態", true, ("open", "待處理"), ("done", "完成"))),
                 ]),
                 // 盤點或報廢的差異（2026-12-01 確認）：數量可正可負，算進現有庫存。按「調整庫存」建一筆再填數量。
                 new("adjustments", "庫存調整",
@@ -168,6 +181,10 @@ public static partial class TemplateCatalog
                     new("shipments", "kpi", "今天要出", Filters: [new("status", "eq", "pending"), new("ship_date", "lte", "today")], Size: "quarter", Unit: "張出貨單（含逾期）"),
                     new("products", "kpi", "快沒了", Filters: [new("shortage", "gt", 0)], Size: "quarter", Alert: true, Unit: "項低於最低庫存"),
                     new("purchases", "kpi", "逾期未到", Filters: [new("status", "eq", "pending"), new("expected_date", "lt", "today")], Size: "quarter", Alert: true, Unit: "張進貨單過了預計到貨日"),
+                    new("todos", "list", "待辦", Filters: [new("status", "eq", "open"), new("assignee", "eq", "倉管")], Size: "large",
+                        Sorts: [new("created_on")], Columns: ["task", "product_id", "quantity", "created_on"],
+                        Labels: new Dictionary<string, string> { ["product_id"] = "商品", ["created_on"] = "日期" },
+                        Actions: [new("完成", "status", "done")], Empty: "沒有待辦", Limit: 5),
                     new("purchases", "list", "今天要進", Filters: [new("status", "eq", "pending"), new("expected_date", "eq", "today")], Size: "medium",
                         Sorts: [new("po_no")], Columns: ["po_no", "supplier_id", "item_count"],
                         Labels: new Dictionary<string, string> { ["po_no"] = "單號", ["item_count"] = "品項" },
@@ -186,7 +203,8 @@ public static partial class TemplateCatalog
                         Labels: new Dictionary<string, string> { ["product_name"] = "商品", ["pending_total"] = "在等它的出貨", ["on_order"] = "已叫未到", ["reorder_point"] = "最低庫存" },
                         Actions:
                         [
-                            new("請購", Create: new("requests", [new("product_id", "record"), new("quantity", "field", From: "suggest_order"), new("requested_on", "today"), new("status", "value", "open")])),
+                            new("請購", Create: new("requests", [new("product_id", "record"), new("quantity", "field", From: "suggest_order"), new("supplier_id", "field", From: "main_supplier"),
+                                new("requested_on", "today"), new("status", "value", "open")])),
                             new("調整庫存", Create: new("adjustments", [new("product_id", "record"), new("adjusted_on", "today"), new("reason", "value", "盤點調整")])),
                         ]),
                     new("lines", "list", "最近出貨（含待出貨）", Size: "medium", Follow: "restock", FollowField: "product_id", Newest: true, Limit: 5,
@@ -246,7 +264,8 @@ public static partial class TemplateCatalog
                 new("老闆頁", ["老闆"],
                 [
                     new("shipments", "kpi", "本月出貨金額", "sum", "amount", Filters: [new("status", "eq", "shipped"), new("ship_date", "gte", "monthStart")], Size: "quarter", Unit: "元（本月已出貨）"),
-                    new("", "kpi", "收件匣待確認", Size: "quarter", Source: "inbox", Alert: true, Unit: "則訊息還沒確認"),
+                    // 待我核准（2026-12-01）：送審中的請購單。收件匣待確認留在業務頁（業務處理客戶訊息，老闆核准請購）。
+                    new("requests", "kpi", "待我核准", Size: "quarter", Alert: true, Unit: "張請購單等你核准", Approval: ["pending"]),
                     new("shipments", "kpi", "延遲出貨", Filters: [new("status", "eq", "pending"), new("ship_date", "lt", "today")], Size: "quarter", Alert: true, Unit: "張過了出貨日"),
                     new("products", "kpi", "缺貨品項", Filters: [new("available", "lt", 0)], Size: "quarter", Alert: true, Unit: "項庫存不夠出（訂的比庫存多）"),
                     new("shipments", "bar", "近 6 個月出貨金額（不含本月）", "sum", "amount", "ship_date",
@@ -270,7 +289,21 @@ public static partial class TemplateCatalog
                 "shipments", "customer_id", "ship_no", "ship_date", "status", "pending", "cancelled",
                 "lines", "shipment_id", "product_id", "quantity", "note",
                 "products", "product_name", "aliases", "available",
-                InventoryHistory.Messages));
+                InventoryHistory.Messages),
+            // 會實際執行的規則（第三批第 15 項）：標為已出貨時出貨日期改成今天，逾期的單出貨後也算進「今天已出」。
+            Rules:
+            [
+                new("shipments", "出貨時填上出貨日期", "update", "status", [new("status", "eq", "shipped")], [new("ship_date", Today: true)]),
+                // 老闆核准請購：請購單改成已下單，建立進貨單（待到貨）與一行明細（商品、數量），並給倉管一筆「請準備收貨」。
+                // 進貨單號先填「請購轉入」：平台還沒有自動編號，採購拿到供應商單號再改。
+                new("requests", "核准後建立進貨單並通知倉管", "approve", Actions: [new("status", "ordered")], Creates:
+                [
+                    new("purchases", [new("po_no", "value", "請購轉入"), new("po_date", "today"), new("supplier_id", "field", From: "supplier_id"), new("status", "value", "pending")]),
+                    new("purchase_lines", [new("purchase_id", "created"), new("product_id", "field", From: "product_id"), new("quantity", "field", From: "quantity")]),
+                    new("todos", [new("task", "value", "請準備收貨"), new("product_id", "field", From: "product_id"), new("quantity", "field", From: "quantity"),
+                        new("assignee", "value", "倉管"), new("created_on", "today"), new("status", "value", "open")]),
+                ]),
+            ]);
     }
 
     /// <summary>

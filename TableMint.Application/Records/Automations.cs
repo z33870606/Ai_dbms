@@ -10,7 +10,8 @@ namespace TableMint.Application.Records;
 
 /// <summary>同筆動作：Source 省略或 "value" 為固定值；"today" 為台灣時間今天（只限日期欄）。</summary>
 public sealed record AutomationAction(Guid FieldId, JsonElement Value, string? Source = null);
-/// <summary>跨表新增的一個欄位對應。Source：value 固定值、field 本筆欄位、today 今天、record 連結到本筆。</summary>
+/// <summary>跨表新增的一個欄位對應。Source：value 固定值、field 本筆欄位、today 今天、record 連結到本筆、
+/// created 連到同一條規則前面新增的那筆（例如先新增進貨單，再新增連到它的進貨明細；2026-12-01）。</summary>
 public sealed record AutomationMapping(Guid FieldId, string Source, JsonElement? Value = null, Guid? SourceFieldId = null);
 public sealed record AutomationCreate(Guid TableId, IReadOnlyList<AutomationMapping>? Values);
 public sealed record AutomationDefinition(string Trigger, Guid? TriggerFieldId, IReadOnlyList<ViewFilter>? Conditions, IReadOnlyList<AutomationAction>? Actions, IReadOnlyList<AutomationCreate>? Creates = null);
@@ -109,13 +110,17 @@ public static class AutomationRules
                         if (field.Type != FieldType.Link || field.LinkedTableId != table.Id)
                             throw new RequestValidationException("invalid_automation", "Linking to this record needs a link field that points to this table.");
                         break;
+                    case "created":
+                        if (field.Type != FieldType.Link || !targets.Any(earlier => earlier.Id == field.LinkedTableId))
+                            throw new RequestValidationException("invalid_automation", "Linking to a created record needs a link field that points to a table created earlier by this rule.");
+                        break;
                     case "field":
                         var source = table.Fields.SingleOrDefault(f => f.Id == mapping.SourceFieldId && f.IsActive && f.Type != FieldType.Lookup)
                             ?? throw new RequestValidationException("invalid_automation_field", "Source fields must be active fields of this table (lookups are not supported).");
                         if (!Compatible(source, field)) throw new RequestValidationException("invalid_automation_mapping", "Source and target field types do not match.");
                         break;
                     default:
-                        throw new RequestValidationException("invalid_automation", "Value source must be value, field, today or record.");
+                        throw new RequestValidationException("invalid_automation", "Value source must be value, field, today, record or created.");
                 }
             }
             targets.Add(target);
@@ -228,7 +233,7 @@ public sealed class AutomationEngine(IAutomationStore store, ITableRepository ta
                     var computed = await FormulaApplier.ApplyAsync(tables, records, table.TenantId, table, recordId, proposed, token);
                     var creates = new List<PendingCreate>();
                     for (var i = 0; i < targets.Count; i++)
-                        creates.Add(await PrepareCreateAsync(rule, table, recordId, computed, targets[i], rule.Definition.Creates![i], today, token));
+                        creates.Add(await PrepareCreateAsync(rule, table, recordId, computed, targets[i], rule.Definition.Creates![i], today, creates, token));
                     candidate = proposed;
                     pending.AddRange(creates);
                     outcome = "success";
@@ -245,7 +250,8 @@ public sealed class AutomationEngine(IAutomationStore store, ITableRepository ta
         return new(candidate, pending);
     }
 
-    private async Task<PendingCreate> PrepareCreateAsync(AutomationRule rule, Table source, Guid recordId, JsonElement sourceData, Table target, AutomationCreate create, JsonElement today, CancellationToken token)
+    private async Task<PendingCreate> PrepareCreateAsync(AutomationRule rule, Table source, Guid recordId, JsonElement sourceData, Table target, AutomationCreate create, JsonElement today,
+        IReadOnlyList<PendingCreate> earlier, CancellationToken token)
     {
         var values = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
         var selfLinks = new HashSet<string>(StringComparer.Ordinal);
@@ -257,9 +263,11 @@ public sealed class AutomationEngine(IAutomationStore store, ITableRepository ta
                 "value" => mapping.Value,
                 "today" => today,
                 "record" => JsonSerializer.SerializeToElement(recordId.ToString()),
+                // 前面新增的那筆已預先給了 Id，依序寫入，所以這筆寫入時它已經存在。
+                "created" => JsonSerializer.SerializeToElement(earlier.First(item => item.Table.Id == field.LinkedTableId).RecordId.ToString()),
                 _ => AutomationRules.ConvertValue(source.Fields.Single(f => f.Id == mapping.SourceFieldId), field, sourceData),
             };
-            if (mapping.Source == "record") selfLinks.Add(field.FieldKey);
+            if (mapping.Source is "record" or "created") selfLinks.Add(field.FieldKey);
             if (value is JsonElement element && element.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)) values[field.FieldKey] = element.Clone();
         }
         var data = FormDefaults.Apply(target, JsonSerializer.SerializeToElement(values), clock.UtcNow);

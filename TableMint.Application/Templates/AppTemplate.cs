@@ -17,7 +17,20 @@ public sealed record AppTemplate(
     IReadOnlyList<TemplateWidget>? Dashboard = null,
     IReadOnlyList<string>? Roles = null,
     IReadOnlyList<TemplatePage>? Pages = null,
-    TemplateInbox? Inbox = null);
+    TemplateInbox? Inbox = null,
+    IReadOnlyList<TemplateRule>? Rules = null);
+
+/// <summary>
+/// 範本附帶的規則（「流程」裡的當 → 如果 → 就），欄位以範本代號表示，套用時換成實際 Id，
+/// 走「＋ 新增規則」同一條驗證（AutomationManagement.SaveAsync）。範例資料建好之後才建規則，範例資料不會觸發。
+/// <paramref name="Trigger"/>：create、update（<paramref name="TriggerField"/> 被修改時）、submit、approve、reject。
+/// </summary>
+public sealed record TemplateRule(string Table, string Name, string Trigger, string? TriggerField = null,
+    IReadOnlyList<TemplateFilter>? Conditions = null, IReadOnlyList<TemplateRuleAction>? Actions = null,
+    IReadOnlyList<TemplateCreate>? Creates = null);
+
+/// <summary>規則把本筆的欄位 <paramref name="Field"/> 設成 <paramref name="Value"/>；<paramref name="Today"/> 時設成今天（日期欄）。</summary>
+public sealed record TemplateRuleAction(string Field, object? Value = null, bool Today = false);
 
 /// <summary>
 /// 範本附帶的收件匣設定：以範本的表與欄位代號表示哪張是客戶、訂單、明細、商品，套用時換成實際 Id。
@@ -41,8 +54,9 @@ public sealed record TemplatePage(string Name, IReadOnlyList<string>? Roles, IRe
 /// <param name="Fields">依顯示順序；連結目標必須是排在前面的表，加總欄位在所有表建立後才補上。</param>
 /// <param name="Layout">表單版面（同「調整版面」）：依序列出欄位代號；以「# 標題」開頭的是群組標題，「#- 標題」是預設收合的群組。沒列到的欄位接在最後。</param>
 /// <param name="HiddenTotals">格線底部不顯示合計的數字欄（例如單價，加起來沒有意義）。</param>
+/// <param name="Approval">開啟簽核（表單上有「送審」，管理者核准或退回）。</param>
 public sealed record TemplateTable(string Key, string Name, IReadOnlyList<TemplateField> Fields, IReadOnlyList<string>? Layout = null,
-    IReadOnlyList<string>? HiddenTotals = null);
+    IReadOnlyList<string>? HiddenTotals = null, bool Approval = false);
 
 public enum TemplateFieldKind { Plain, Link, Lookup, Formula, Rollup }
 
@@ -131,7 +145,8 @@ public sealed record TemplateWidget(
     bool Newest = false,
     string? Empty = null,
     string? GroupBy = null,
-    int? Limit = null);
+    int? Limit = null,
+    IReadOnlyList<string>? Approval = null);
 
 /// <summary>清單標色：欄（代號，連結帶來的寫「連結欄/對方欄位」）大於或小於固定數字或另一欄。</summary>
 public sealed record TemplateHighlight(string Column, string Operator, decimal? Threshold = null, string? Compare = null, bool Today = false);

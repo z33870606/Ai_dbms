@@ -48,7 +48,8 @@ public sealed class TemplateCenter(
     ITenantContext tenant,
     IUnitOfWork transaction,
     IClock clock,
-    TableMint.Application.Inbox.IInboxRepository? inbox = null)
+    TableMint.Application.Inbox.IInboxRepository? inbox = null,
+    AutomationManagement? automations = null)
 {
     public async Task<IReadOnlyList<TemplatePreview>> ListAsync(CancellationToken token)
     {
@@ -159,6 +160,12 @@ public sealed class TemplateCenter(
                 new UpdateTableRequest(null, view.Version, HiddenTotalFieldIds: table.HiddenTotals!.Select(key => Field(view, key).Id).ToArray()), token);
         }
 
+        foreach (var table in template.Tables.Where(table => table.Approval))
+        {
+            var view = created[table.Key];
+            created[table.Key] = await tables.UpdateAsync(view.Id, new UpdateTableRequest(null, view.Version, ApprovalEnabled: true), token);
+        }
+
         foreach (var table in template.Tables.Where(table => table.Layout is { Count: > 0 }))
         {
             var view = created[table.Key];
@@ -234,7 +241,30 @@ public sealed class TemplateCenter(
                 await tables.RecomputeAsync(created[table.Key].Id, token);
         }
 
+        // 規則最後才建：範例資料（含「新增時」的規則）不會被觸發，和手動新增規則一樣只影響之後的操作。
+        if (template.Rules is { Count: > 0 } && automations is not null)
+            foreach (var rule in template.Rules)
+                await automations.SaveAsync(created[rule.Table].Id, null, new SaveAutomationRequest(rule.Name, true, Rule(rule, created)), token);
+
         return (await tables.GetAsync(created[template.MainTable].Id, token))!;
+    }
+
+    private static AutomationDefinition Rule(TemplateRule rule, IReadOnlyDictionary<string, TableView> created)
+    {
+        var table = created[rule.Table];
+        return new AutomationDefinition(rule.Trigger, rule.TriggerField is null ? null : Field(table, rule.TriggerField).Id,
+            rule.Conditions?.Select(filter => new ViewFilter(Field(table, filter.Field).Id, filter.Operator,
+                filter.Value is null ? null : JsonSerializer.SerializeToElement(filter.Value))).ToArray(),
+            rule.Actions?.Select(action => action.Today
+                ? new AutomationAction(Field(table, action.Field).Id, default, "today")
+                : new AutomationAction(Field(table, action.Field).Id, JsonSerializer.SerializeToElement(action.Value))).ToArray(),
+            rule.Creates?.Select(create =>
+            {
+                var target = created[create.Table];
+                return new AutomationCreate(target.Id, create.Values.Select(mapping => new AutomationMapping(Field(target, mapping.Field).Id, mapping.Source,
+                    mapping.Value is null ? null : JsonSerializer.SerializeToElement(mapping.Value),
+                    mapping.From is null ? null : Field(table, mapping.From).Id)).ToArray());
+            }).ToArray());
     }
 
     private async Task SaveInboxAsync(TemplateInbox definition, IReadOnlyDictionary<string, TableView> created, CancellationToken token)
@@ -346,7 +376,7 @@ public sealed class TemplateCenter(
                 widget.Highlights?.Select(rule => new ListHighlight(ColumnKey(table, rule.Column), rule.Operator, rule.Threshold,
                     rule.Compare is null ? null : ColumnKey(table, rule.Compare), rule.Today ? true : null)).ToArray(),
                 widget.Actions?.Select(action => Action(table, action)).ToArray(),
-                Unit: widget.Unit, NewestFirst: widget.Newest ? true : null, EmptyText: widget.Empty, GroupBy: widget.GroupBy, RowLimit: widget.Limit);
+                Unit: widget.Unit, NewestFirst: widget.Newest ? true : null, EmptyText: widget.Empty, GroupBy: widget.GroupBy, RowLimit: widget.Limit, ApprovalStates: widget.Approval);
         }).ToArray();
 
     }

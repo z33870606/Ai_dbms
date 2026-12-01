@@ -115,9 +115,11 @@ async function dismiss() {
   await act('dismiss', { expectedVersion: current.value.version });
 }
 
+// 說法規則頁上方的摘要：近 7 天有幾項提案靠規則自動對上（2026-12-01）。
+const rulesSummary = ref(null);
 async function loadRules() {
   rulesLoading.value = true;
-  try { rules.value = await api('/api/inbox/rules'); }
+  try { [rules.value, rulesSummary.value] = await Promise.all([api('/api/inbox/rules'), api('/api/inbox/rules/summary')]); }
   catch (error) { showToast(error.message, 'error'); }
   finally { rulesLoading.value = false; }
 }
@@ -324,19 +326,22 @@ onMounted(async () => { if (tab.value === 'rules') { await loadRules(); return; 
     </div>
 
     <div v-else class="inbox-card inbox-rules">
-      <p class="small text-secondary">人在提案上選定品項並勾「記住」就會存一條。下次同一個客戶這樣說，系統直接對到；別的客戶不受影響。</p>
+      <p v-if="rulesSummary?.rules" class="inbox-rules-summary" role="status">近 7 天有 <b>{{ rulesSummary.matchedThisWeek }}</b> 項提案靠規則自動對上，不必再選。</p>
       <p v-if="rulesLoading" class="small text-secondary">讀取中…</p>
-      <p v-else-if="!rules.length" class="small text-secondary mb-0">還沒有規則。</p>
+      <div v-else-if="!rules.length" class="inbox-rules-empty">
+        <p class="mb-1"><b>還沒有規則。</b>客戶常用自己的說法（例如「白紙」），系統第一次不知道是哪個商品，會列出候選讓人選。</p>
+        <p class="mb-0 small text-secondary">在收件匣確認訊息時，選好品項再勾「記住」，就會存成一條：下次同一個客戶這樣說，直接對上，別的客戶不受影響。</p>
+      </div>
       <table v-else class="table table-sm align-middle mb-0">
-        <thead><tr><th>說法</th><th>就是</th><th>適用</th><th>建立</th><th></th></tr></thead>
+        <thead><tr><th>說法</th><th>就是</th><th>適用</th><th>用過</th><th>建立</th><th></th></tr></thead>
         <tbody>
           <tr v-for="rule in rules" :key="rule.id">
             <td><b>「{{ rule.term }}」</b></td>
             <td>{{ rule.targetLabel }} <small class="text-secondary">{{ rule.targetTable }}</small></td>
             <td>{{ scopeText(rule) }}</td>
+            <td class="small">{{ rule.uses ? `${rule.uses} 次` : '還沒用過' }}<small v-if="rule.lastUsedAt" class="d-block text-secondary">最後 {{ time(rule.lastUsedAt) }}</small></td>
             <td class="small text-secondary">{{ rule.createdBy || '' }} {{ time(rule.createdAt) }}
-              <button v-if="rule.sourceItemId" type="button" class="btn btn-sm btn-link p-0 ms-1" @click="emit('select', rule.sourceItemId)">來自哪則訊息</button>
-
+              <button v-if="rule.sourceItemId" type="button" class="btn btn-sm btn-link p-0 ms-1" @click="emit('select', rule.sourceItemId)">看原始訊息</button>
             </td>
             <td class="text-end"><button v-if="canEdit" type="button" class="btn btn-sm btn-outline-danger" @click="deleteRule(rule)">刪除</button></td>
           </tr>

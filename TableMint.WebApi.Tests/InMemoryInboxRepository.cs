@@ -42,4 +42,27 @@ internal sealed class InMemoryInboxRepository : IInboxRepository
 
     public Task<bool> DeleteRuleAsync(Guid tenantId, Guid id, CancellationToken token) =>
         Task.FromResult(rules.TryGetValue(id, out var rule) && rule.TenantId == tenantId && rules.Remove(id));
+
+    // 和 PostgreSQL 版一樣：提案 JSON 裡任何一層的 ruleId。
+    public Task<IReadOnlyList<InboxRuleUsage>> RuleUsageAsync(Guid tenantId, DateTimeOffset since, CancellationToken token)
+    {
+        var hits = items.Values.Where(item => item.TenantId == tenantId && item.Proposal is not null)
+            .SelectMany(item => RuleIds(System.Text.Json.JsonSerializer.SerializeToElement(item.Proposal, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)))
+                .Select(rule => (Rule: rule, item.CreatedAt)));
+        return Task.FromResult<IReadOnlyList<InboxRuleUsage>>(hits.GroupBy(hit => hit.Rule)
+            .Select(group => new InboxRuleUsage(group.Key, group.Count(), group.Max(hit => hit.CreatedAt), group.Count(hit => hit.CreatedAt >= since))).ToArray());
+    }
+
+    private static IEnumerable<Guid> RuleIds(System.Text.Json.JsonElement element)
+    {
+        if (element.ValueKind == System.Text.Json.JsonValueKind.Object)
+            foreach (var property in element.EnumerateObject())
+            {
+                if (property.Name == "ruleId" && property.Value.ValueKind == System.Text.Json.JsonValueKind.String) yield return property.Value.GetGuid();
+                foreach (var nested in RuleIds(property.Value)) yield return nested;
+            }
+        else if (element.ValueKind == System.Text.Json.JsonValueKind.Array)
+            foreach (var entry in element.EnumerateArray())
+                foreach (var nested in RuleIds(entry)) yield return nested;
+    }
 }

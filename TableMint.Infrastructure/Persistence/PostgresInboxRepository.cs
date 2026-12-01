@@ -36,6 +36,28 @@ public sealed class PostgresInboxRepository(AppDbContext db) : IInboxRepository
         return row is null ? null : Map(row);
     }
 
+    // 提案裡任何一層的 ruleId（客戶、品項、訂單的對象）；strict + silent 避免 lax 模式的 .** 重複走訪陣列。
+    public async Task<IReadOnlyList<InboxRuleUsage>> RuleUsageAsync(Guid tenantId, DateTimeOffset since, CancellationToken token)
+    {
+        var rows = await db.Database.SqlQuery<RuleUsageRow>($$"""
+            SELECT (m.value #>> '{}')::uuid AS "RuleId", count(*)::int AS "Uses", max(i."CreatedAt") AS "LastUsedAt",
+                   (count(*) FILTER (WHERE i."CreatedAt" >= {{since}}))::int AS "Recent"
+            FROM inbox_items i
+            CROSS JOIN LATERAL jsonb_path_query(i."Proposal", 'strict $.**.ruleId', '{}'::jsonb, true) AS m(value)
+            WHERE i."TenantId" = {{tenantId}} AND i."Proposal" IS NOT NULL AND jsonb_typeof(m.value) = 'string'
+            GROUP BY 1
+            """).ToListAsync(token);
+        return rows.Select(row => new InboxRuleUsage(row.RuleId, row.Uses, row.LastUsedAt, row.Recent)).ToArray();
+    }
+
+    private sealed class RuleUsageRow
+    {
+        public Guid RuleId { get; set; }
+        public int Uses { get; set; }
+        public DateTimeOffset LastUsedAt { get; set; }
+        public int Recent { get; set; }
+    }
+
     public async Task<IReadOnlyList<InboxItem>> ListItemsAsync(Guid tenantId, bool pendingOnly, int limit, CancellationToken token)
     {
         var query = db.Set<InboxItemRow>().AsNoTracking().Where(r => r.TenantId == tenantId);

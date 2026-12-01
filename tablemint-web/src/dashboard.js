@@ -144,6 +144,10 @@ export function suggestTitle(widget, table) {
 /** 收件匣來源的數字卡沒有資料表；後端的 TableId 是 Guid，送空的 Guid。 */
 export const EMPTY_ID = '00000000-0000-0000-0000-000000000000';
 export const INBOX_SOURCE = 'inbox';
+// 只算或只列某個簽核狀態（例如「待我核准」＝待審）；這張表要開啟簽核才有意義，沒選＝不限。
+export const approvalStateNames = { pending: '待審', approved: '已核准', rejected: '已退回', draft: '還沒送審' };
+const approvalPayload = (widget, table) => table?.approvalEnabled && approvalStateNames[widget.approvalStates?.[0]] ? [widget.approvalStates[0]] : null;
+
 export function widgetPayload(widget, table, tables = []) {
   if (widget.type === 'kpi' && widget.source === INBOX_SOURCE) {
     const title = (widget.title || '').trim() || '收件匣待確認';
@@ -197,7 +201,8 @@ export function widgetPayload(widget, table, tables = []) {
       linkedColumns: linkedColumns.length ? linkedColumns : null,
       labels: labelsPayload(widget.labels, entries), highlights: highlightsPayload(widget.highlights, entries), actions: actionsPayload(widget.actions, table),
       newestFirst: widget.newestFirst ? true : null, emptyText: String(widget.emptyText || '').trim().slice(0, MAX_LABEL) || null,
-      rowLimit: Number(widget.rowLimit) >= 1 && Number(widget.rowLimit) <= 20 ? Math.round(Number(widget.rowLimit)) : null };
+      rowLimit: Number(widget.rowLimit) >= 1 && Number(widget.rowLimit) <= 20 ? Math.round(Number(widget.rowLimit)) : null,
+      approvalStates: approvalPayload(widget, table) };
   }
   let valueFieldId = null, groupFieldId = null;
   if (widget.metric !== 'count') {
@@ -211,7 +216,8 @@ export function widgetPayload(widget, table, tables = []) {
   // 長條圖依日期分組時可以依月份（趨勢）。
   const groupBy = widget.type === 'bar' && widget.groupBy === 'month' && groupFields(table).find(f => f.id === groupFieldId)?.type === 'date' ? 'month' : null;
   return { id: widget.id, type: widget.type, title, tableId: table.id, filters, metric: widget.metric, valueFieldId, groupFieldId, size: widget.size,
-    alert: widget.type === 'kpi' && widget.alert ? true : null, unit: widget.type === 'kpi' ? unitPayload(widget.unit) : null, groupBy };
+    alert: widget.type === 'kpi' && widget.alert ? true : null, unit: widget.type === 'kpi' ? unitPayload(widget.unit) : null, groupBy,
+    approvalStates: approvalPayload(widget, table) };
 }
 function unitPayload(unit) {
   const text = String(unit || '').trim();

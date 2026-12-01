@@ -24,7 +24,8 @@ public sealed class TemplateCenterTests
             tables, store ?? new PostgresTransferReceiptStore(db), repository, new Tenant(tenant), transaction);
         var views = new SavedViewManagement(new PostgresViewRepository(db), new PostgresTableRepository(db), new Tenant(tenant));
         var jobRoles = new JobRoleManagement(new PostgresJobRoleRepository(db), new Tenant(tenant));
-        return new(tables, records, views, Pages(db, tenant), new PostgresDashboardRepository(db), jobRoles, execution, repository, new Tenant(tenant), transaction, new Clock(), new PostgresInboxRepository(db));
+        return new(tables, records, views, Pages(db, tenant), new PostgresDashboardRepository(db), jobRoles, execution, repository, new Tenant(tenant), transaction, new Clock(), new PostgresInboxRepository(db),
+            new AutomationManagement(new PostgresAutomationStore(db), new PostgresTableRepository(db), new Tenant(tenant)));
     }
 
     internal static DashboardManagement Pages(AppDbContext db, Guid tenant, Application.JobRoles.IPageViewerContext? viewer = null) =>

@@ -6,9 +6,21 @@ import { canManageSchema, confirmAction, showToast, store } from '../store';
 import { fetchRecordNames } from '../linkNames';
 import RuleValueInput from './RuleValueInput.vue';
 import SidePanel from './SidePanel.vue';
+import { suggestRules } from '../flowMap';
 import { approvalTriggers, conditionNames, conditionOperators, createPayload, describeRule, friendlyError, logStats, mappingSources, ruleNotes, sortRules, sourceFieldsFor, suggestMappings, valuelessConditions, writableTarget } from '../flowDiagram';
 const props = defineProps({ active: Boolean, table: { type: Object, required: true } });
-const emit = defineEmits(['open-table', 'table-updated']);
+const emit = defineEmits(['open-table', 'table-updated', 'rules-changed']);
+// 還沒有規則時，從這張表的結構建議 2–3 條，一鍵加入（走一般的新增規則 API 與驗證）。
+const suggestions = computed(() => rules.value.length ? [] : suggestRules(props.table));
+async function addSuggestion(item) {
+  if (busy.value) return;
+  busy.value = true; error.value = ''; message.value = '';
+  try {
+    await api(`/api/tables/${props.table.id}/automations`, { method: 'POST', body: { name: item.name, enabled: true, expectedVersion: 0, definition: item.definition } });
+    message.value = `已加入規則「${item.name}」`; await load(); emit('rules-changed');
+  } catch (caught) { error.value = caught.status === 403 ? '你目前沒有管理規則的權限。' : friendlyError(caught.message); }
+  finally { busy.value = false; }
+}
 const rules = ref([]), logs = ref([]), busy = ref(false), loading = ref(false), loadError = ref(''), error = ref(''), message = ref(''), conflict = ref(false);
 const approvalBusy = ref(false);
 // 送審／核准／退回時的觸發只在這張表需要簽核時列出（已存的舊規則照樣顯示）。
@@ -151,7 +163,7 @@ async function save() {
         actions:filledActions.value.map(a=>a.source==='today'?{fieldId:a.fieldId,source:'today'}:{fieldId:a.fieldId,value:a.value}),
         creates:creates.value.map(createPayload)},
     } });
-    editorOpen.value=false;reset();message.value='規則已儲存';await load();
+    editorOpen.value=false;reset();message.value='規則已儲存';await load();emit('rules-changed');
   } catch(caught) { conflict.value=caught.status===409;error.value=saveError(caught); }
   finally { busy.value=false; }
 }
@@ -160,7 +172,7 @@ async function toggle(rule) {
   busy.value=true;error.value='';message.value='';
   try {
     await api(`/api/tables/${props.table.id}/automations/${rule.id}`, {method:'PUT',body:{name:rule.name,enabled:!rule.enabled,definition:rule.definition,expectedVersion:rule.version}});
-    message.value=rule.enabled?'規則已停用':'規則已啟用';await load();
+    message.value=rule.enabled?'規則已停用':'規則已啟用';await load();emit('rules-changed');
   } catch(caught) { if (caught.status===409) load(); error.value=caught.status===409?'規則剛被別人改過，已重新載入，請再試一次。':caught.status===403?'你目前沒有管理規則的權限。':friendlyError(caught.message); }
   finally { busy.value=false; }
 }
@@ -192,7 +204,15 @@ onBeforeUnmount(()=>{++loadSeq;});
     <p v-if="loading && !rules.length" role="status">載入中…</p><p v-if="loadError" role="alert" class="text-danger">{{loadError}} <button type="button" class="btn btn-sm btn-link p-0 align-baseline" @click="load">重試</button></p>
     <p v-if="error && !editorOpen" class="text-danger" role="alert">{{error}}</p><p v-if="message" role="status">{{message}}</p>
     <section v-if="!loadError" aria-label="規則">
-      <p v-if="!rules.length && !loading" class="text-secondary">還沒有規則。</p>
+      <div v-if="!rules.length && !loading" class="flow-suggest">
+        <p class="text-secondary mb-2">還沒有規則。{{ suggestions.length && canManageSchema() ? '可以從這幾條開始，加入後還能編輯：' : '' }}</p>
+        <ul v-if="canManageSchema() && suggestions.length" class="flow-suggest-list">
+          <li v-for="item in suggestions" :key="item.name">
+            <span><b>{{ item.name }}</b><small>{{ item.text }}</small></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" :disabled="busy" @click="addSuggestion(item)">加入</button>
+          </li>
+        </ul>
+      </div>
       <ol class="flow-rules">
         <li v-for="item in flowRules" :key="item.rule.id">
           <article :id="`flow-rule-${item.rule.id}`" tabindex="-1" class="flow-rule" :class="{ off: !item.rule.enabled, editing: editorOpen && id === item.rule.id }" :aria-label="`第 ${item.order} 條規則：${item.rule.name}`">
@@ -269,7 +289,7 @@ onBeforeUnmount(()=>{++loadSeq;});
                   <div v-for="(mapping, mi) in create.values" :key="mi" class="d-flex gap-2 mb-2 automation-row flow-mapping">
                     <select v-model="mapping.fieldId" aria-label="目標欄位" class="form-select" @change="changeTargetField(mapping)"><option v-for="f in targetFields(create)" :key="f.id" :value="f.id">{{f.label}}{{f.required ? '（必填）' : ''}}</option></select>
                     <span class="flow-mapping-eq" aria-hidden="true">＝</span>
-                    <select v-if="targetField(create, mapping.fieldId)" v-model="mapping.source" aria-label="值的來源" class="form-select" @change="changeSource(create, mapping)"><option v-for="s in mappingSources(table, targetField(create, mapping.fieldId))" :key="s.value" :value="s.value">{{s.label}}</option></select>
+                    <select v-if="targetField(create, mapping.fieldId)" v-model="mapping.source" aria-label="值的來源" class="form-select" @change="changeSource(create, mapping)"><option v-for="s in mappingSources(table, targetField(create, mapping.fieldId), creates.slice(0, ci).map(c => c.tableId))" :key="s.value" :value="s.value">{{s.label}}</option></select>
                     <RuleValueInput v-if="mapping.source==='value'" v-model="mapping.value" :field="targetField(create, mapping.fieldId)" label="新增的值"/>
                     <select v-else-if="mapping.source==='field'" v-model="mapping.sourceFieldId" aria-label="來源欄位" class="form-select"><option v-for="f in sourceFieldsFor(table, targetField(create, mapping.fieldId))" :key="f.id" :value="f.id">本筆「{{f.label}}」</option></select>
                     <button type="button" class="btn btn-outline-secondary" aria-label="移除這個欄位值" @click="create.values.splice(mi,1)">×</button>

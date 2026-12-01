@@ -75,6 +75,33 @@ public sealed class DashboardTests
         Assert.All(results, r => Assert.Null(r.ErrorCode));
     }
 
+    // 老闆頁「待我核准」（第三批第 15 項）：數字卡與清單可以只算某個簽核狀態，點下去的清單是同樣那幾筆。
+    [Fact]
+    public async Task Number_cards_and_lists_can_count_only_one_approval_state()
+    {
+        var (tenant, table) = await Seed();
+        await using var db = Db();
+        var records = new RecordManagement(new PostgresRecordRepository(db), new PostgresTableRepository(db), new Tenant(tenant), new Clock(), new DynamicValidator(), new EfUnitOfWork(db));
+        var rows = (await records.ListAsync(table.Id, new(PageSize: 20))).Items.OrderBy(r => r.Data.GetProperty("title").GetString()).ToArray();
+        var approvals = new PostgresApprovalRepository(db);
+        foreach (var row in rows.Take(3))
+            await approvals.TransitionAsync(tenant, table.Id, row.Id, new("submit", row.Version), "editor", false, default);
+        var pending = Kpi(table.Id) with { ApprovalStates = ["pending"] };
+        var all = Kpi(table.Id);
+        var management = Management(db, tenant);
+
+        var results = await management.ComputeAsync(new([pending, all]), default);
+        Assert.Equal((3m, 12m), (results[0].Value!.Value, results[1].Value!.Value));
+
+        // 存在頁面上照樣保留；點數字卡展開的清單也只有那 3 筆。
+        var page = await management.SaveAsync(null, new SaveDashboardRequest("老闆", [pending]), default);
+        Assert.Equal(["pending"], page.Widgets[0].ApprovalStates);
+        Assert.Equal(3, (await management.QueryListAsync(page.Id, page.Widgets[0].Id, new(), default)).TotalCount);
+        // 不認得的狀態照檢視的規則拒絕。
+        await Assert.ThrowsAsync<RequestValidationException>(() =>
+            management.SaveAsync(null, new SaveDashboardRequest("錯的", [pending with { Id = Guid.NewGuid(), ApprovalStates = ["waiting"] }]), default));
+    }
+
     [Fact]
     public async Task One_broken_widget_reports_its_own_error_without_failing_the_dashboard()
     {

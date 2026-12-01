@@ -22,6 +22,7 @@ import { fieldTypeNames, usageText } from './fieldTypes';
 import AuthGate from './components/AuthGate.vue';
 import AddFieldDialog from './components/AddFieldDialog.vue';
 import HelpPanel from './components/HelpPanel.vue';
+import FlowMap from './components/FlowMap.vue';
 import SchemaPanel from './components/SchemaPanel.vue';
 import FieldSettingsDialog from './components/FieldSettingsDialog.vue';
 import MembersPanel from './components/MembersPanel.vue';
@@ -95,6 +96,7 @@ const previewRole = computed(() => store.jobRoles.find(role => role.id === store
 // 預覽職務時照那個職務的使用端顯示。授權一律在後端，這裡只決定顯示什麼。
 const usingView = computed(() => !store.building || !!store.previewRoleId);
 const showFlow = ref(false), showMembers = ref(false), flowRef = ref(null);
+const flowVersion = ref(0); // 規則或簽核改了就重畫流程圖
 // 收件匣：工作區有設定（例如套用進銷存範本）才出現；#inbox 或 #inbox-{訊息 Id}。說法規則在建置端（#rules）。
 const showInbox = ref(false), inboxItemId = ref(''), inboxSettings = ref(null), showRules = ref(false);
 const area = computed(() => showMembers.value ? 'members' : showRules.value ? 'rules' : showInbox.value ? 'inbox' : pageId.value || emptyPages.value ? 'pages' : showFlow.value ? 'flow' : 'data');
@@ -1151,8 +1153,9 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
             @add-link="graphAddField($event, 'relation')" @add-detail="graphAddField($event, 'detail')" @field-settings="graphFieldSettings" @link-to="graphLinkTo" />
           <WelcomePanel v-else-if="!selectedTable" @create="openCreation" @open="selectTable" />
           <section v-else-if="showFlow" class="flow-area" :aria-label="`${selectedTable.name}的規則與簽核`">
-            <AutomationPanel ref="flowRef" active :table="selectedTable" @open-table="openFlow($event)"
-              @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event; loadTables()" />
+            <FlowMap :current-table-id="selectedTable.id" :version="flowVersion" @open-table="openFlow($event)" />
+            <AutomationPanel ref="flowRef" active :table="selectedTable" @open-table="openFlow($event)" @rules-changed="flowVersion++"
+              @table-updated="selectedTable = $event; store.tableCache[$event.id] = $event; loadTables(); flowVersion++" />
           </section>
           <TableWorkspace
             v-else

@@ -24,4 +24,7 @@ public interface IInboxRepository
     Task AddRuleAsync(InboxAliasRule rule, CancellationToken token);
 
     Task<bool> DeleteRuleAsync(Guid tenantId, Guid id, CancellationToken token);
+
+    /// <summary>每條規則在提案裡自動對上的次數（看每則訊息的提案裡有沒有這條規則），<paramref name="since"/> 之後的另計。</summary>
+    Task<IReadOnlyList<InboxRuleUsage>> RuleUsageAsync(Guid tenantId, DateTimeOffset since, CancellationToken token);
 }

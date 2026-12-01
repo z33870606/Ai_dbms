@@ -36,7 +36,7 @@ function fieldInfo(fields, id) {
   return { field, name: field.label, problem: null };
 }
 
-const sourceNames = { today: '今天', record: '連到本筆' };
+const sourceNames = { today: '今天', record: '連到本筆', created: '連到前面新增的那筆' };
 
 function describeCreate(create, fields, tables, issues) {
   const target = tables.find(t => t.id === create.tableId);
@@ -102,12 +102,13 @@ export function sourceFieldsFor(sourceTable, targetField) {
   return sourceTable.fields.filter(f => f.isActive && f.type !== 'lookup' && compatible(f, targetField));
 }
 
-// 目標欄位可用的值來源。
-export function mappingSources(sourceTable, targetField) {
+// 目標欄位可用的值來源。earlierTableIds：同一條規則前面新增的表（連結欄可以連到前面新增的那筆，例如明細連到剛新增的單頭）。
+export function mappingSources(sourceTable, targetField, earlierTableIds = []) {
   const sources = [{ value: 'value', label: '固定值' }];
   if (sourceFieldsFor(sourceTable, targetField).length) sources.push({ value: 'field', label: '本筆欄位' });
   if (targetField.type === 'date') sources.push({ value: 'today', label: '今天' });
   if (targetField.type === 'link' && targetField.linkedTableId === sourceTable.id) sources.push({ value: 'record', label: '連到本筆' });
+  if (targetField.type === 'link' && earlierTableIds.includes(targetField.linkedTableId)) sources.push({ value: 'created', label: '連到前面新增的那筆' });
   return sources;
 }
 

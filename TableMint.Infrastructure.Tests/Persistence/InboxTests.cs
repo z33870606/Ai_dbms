@@ -121,6 +121,12 @@ public sealed class InboxTests
         Assert.Equal("向陽補習班", school.Proposal!.Party.Options.Single(o => o.Id == school.Proposal.Party.Chosen).Label);
         Assert.Null(school.Proposal.Actions.Single(a => a.Kind == "add_line").Item!.Chosen);
 
+        // 說法規則頁：這條用過 1 次（晨光的第二則），最後一次是那則訊息的時間；近 7 天 1 項靠規則對上。
+        var used = (await inbox.ListRulesAsync(default)).Single();
+        Assert.Equal(1, used.Uses);
+        Assert.InRange((used.LastUsedAt!.Value - again.CreatedAt).Duration(), TimeSpan.Zero, TimeSpan.FromMilliseconds(1)); // PostgreSQL 存到微秒
+        Assert.Equal(new InboxRulesSummary(1, 1), await inbox.RulesSummaryAsync(default));
+
         // 同一則不能確認兩次。
         Assert.Equal("inbox_item_resolved", (await Assert.ThrowsAsync<ConflictException>(() =>
             inbox.ConfirmAsync(item.Id, new(choices, confirmed.Version), default))).Code);

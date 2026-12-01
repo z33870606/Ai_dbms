@@ -534,6 +534,7 @@ public sealed partial class InboxManagement(
     public async Task<IReadOnlyList<InboxAliasRuleView>> ListRulesAsync(CancellationToken token)
     {
         var rules = await inbox.ListRulesAsync(tenant.TenantId, token);
+        var usage = (await inbox.RuleUsageAsync(tenant.TenantId, WeekStart(), token)).ToDictionary(item => item.RuleId);
         var views = new List<InboxAliasRuleView>();
         var tableCache = new Dictionary<Guid, Table?>();
         async Task<(string Table, string Label)> DescribeAsync(Guid tableId, Guid recordId)
@@ -552,10 +553,21 @@ public sealed partial class InboxManagement(
             if (rule.ScopeTableId is Guid scopeTable && rule.ScopeRecordId is Guid scopeRecord)
                 scope = (await DescribeAsync(scopeTable, scopeRecord)).Label;
             views.Add(new InboxAliasRuleView(rule.Id, rule.Term, rule.TargetTableId, target.Table, rule.TargetRecordId, target.Label,
-                rule.ScopeTableId, rule.ScopeRecordId, scope, rule.CreatedAt, rule.CreatedBy, rule.SourceItemId));
+                rule.ScopeTableId, rule.ScopeRecordId, scope, rule.CreatedAt, rule.CreatedBy, rule.SourceItemId,
+                usage.GetValueOrDefault(rule.Id)?.Uses ?? 0, usage.GetValueOrDefault(rule.Id)?.LastUsedAt));
         }
         return views;
     }
+
+    /// <summary>說法規則頁上方：近 7 天有幾項提案靠規則自動對上。</summary>
+    public async Task<InboxRulesSummary> RulesSummaryAsync(CancellationToken token)
+    {
+        var usage = await inbox.RuleUsageAsync(tenant.TenantId, WeekStart(), token);
+        var rules = await inbox.ListRulesAsync(tenant.TenantId, token);
+        return new InboxRulesSummary(usage.Sum(item => item.Recent), rules.Count);
+    }
+
+    private DateTimeOffset WeekStart() => clock.UtcNow.AddDays(-7);
 
     public async Task DeleteRuleAsync(Guid id, CancellationToken token)
     {
