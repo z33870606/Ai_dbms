@@ -980,6 +980,8 @@ td:hover .edit-icon, .edit-icon:focus { opacity: 1; }
 .help-panel h3 { font-size: 16px; font-weight: 750; margin-bottom: 8px; }
 .help-panel ul { padding-left: 20px; margin-bottom: 0; }
 .help-panel li { margin-bottom: 4px; }
+.help-panel .help-steps { padding-left: 22px; margin-bottom: 0; }
+.help-panel .help-steps li { margin-bottom: 10px; line-height: 1.6; }
 .help-kinds th[scope=row] { white-space: nowrap; }
 /* 頁面：直接保存，管理者的「⋯」選單與區塊上的小按鈕 */
 .dash-more { position: relative; }

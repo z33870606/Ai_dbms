@@ -1074,7 +1074,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
 
         <button v-if="canBuild() && !store.building" class="btn btn-sm btn-outline-secondary build-toggle" type="button" title="頁面編輯、資料表、流程與規則、成員與職務" @click="enterBuild(pageId ? 'page' : 'pages', pageId)"><AppIcon name="sliders" /> 管理</button>
         <button v-else-if="canBuild()" class="btn btn-sm btn-mint build-toggle" type="button" @click="leaveBuild"><AppIcon name="check" /> 回到使用</button>
-        <button class="appbar-help" type="button" @click="helpOpen = true"><AppIcon name="help" /> <span>使用說明</span></button>
+        <button class="appbar-help" type="button" @click="helpOpen = true"><AppIcon name="help" /> <span>{{ usingView ? '使用說明' : '管理說明' }}</span></button>
         <div v-if="store.user?.id" class="user-chip" :title="userRoleText">
           <span class="user-avatar">{{ userName.trim().charAt(0).toUpperCase() }}</span>
           <span><b>{{ userName }}</b><small>{{ userRoleText }}</small></span>
@@ -1220,7 +1220,7 @@ onUnmounted(() => window.removeEventListener('hashchange', onHash));
     </fieldset>
   </SchemaPanel>
 
-  <HelpPanel v-if="helpOpen" @close="helpOpen = false" />
+  <HelpPanel v-if="helpOpen" :building="!usingView" @close="helpOpen = false" />
 
 
   <ModalDialog v-if="dialog === 'deleted-workspaces'" title="已刪除的工作區" @close="dialog = null">
